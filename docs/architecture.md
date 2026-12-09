@@ -223,6 +223,46 @@ curve, write only what changed. Writes never happen on the UI thread. See [fans.
 ignored and missing ones get defaults, so older and newer versions can share the file. User themes
 live in `%APPDATA%\ObsoHwAssistant\themes`.
 
+The file is untrusted input (see below): it is read only up to 1 MB, parsed with a maximum depth of 16,
+and nulls are repaired field by field. A file that can't be read as settings is renamed to
+`settings.json.corrupt-<date>-<time>` (never deleted) and the app starts from defaults.
+
+### Where files live
+
+| What | Where | Why |
+| --- | --- | --- |
+| Settings, user themes | `%APPDATA%\ObsoHwAssistant` | Per user: each Windows user has their own settings, the uninstaller's `--hand-back-all` reads the uninstalling user's takeover records from there, and the uninstaller offers to remove that folder. |
+| Fan-control marker (`fan-control.active`) | `%ProgramData%\ObsoHwAssistant` | Machine-wide: the fans belong to the PC, so another user signing in must see the unclean-exit warning too. |
+| Startup task XML (seconds, random name) | `%ProgramData%\ObsoHwAssistant` | `schtasks` reads it while it registers an elevated task, so nothing but admins may be able to change it. |
+
+**Per-user state stays per user.** Moving settings to an admin-only folder would mix every user's
+settings into one machine-wide file and break hand-back and uninstall, so they stay in `%APPDATA%`,
+which any program running as the user can change while the app runs elevated. That folder is treated
+as hostile instead. Every read, write, rename and delete there goes through `SafeFile` (SDK,
+`Obso.HwAssistant.Sdk.IO`):
+
+- the root (`%APPDATA%`), every folder above it and every folder from it down to the file must not be
+  a junction, symbolic link or other reparse point;
+- on Windows, each folder from the root down is held open (without following links, without delete
+  sharing) for the whole operation, so none can be renamed or swapped for a junction half way;
+- an existing target that is a link or has more than one hard link is refused;
+- writes go to a new random temp file in the same folder (`CreateNew`), are flushed to disk and then
+  moved over the target; the old file is untouched if anything fails, and the temp file is removed;
+- reads check the size, link and hard-link count on the handle they then read from, and never read
+  past the limit;
+- deletes and renames act on a link itself, never on what it points to.
+
+**Machine state lives in an admin-only folder.** `%ProgramData%\ObsoHwAssistant` gets an explicit,
+non-inherited ACL: Administrators and SYSTEM full control, Users read. Anyone can create folders in
+ProgramData, so an existing one is used only if it is owned by Administrators, SYSTEM or
+TrustedInstaller and isn't a link (a wrong ACL is replaced); a folder made by another account is
+refused and fan control stays off with a message, rather than adopted (`AdminOnlyFolder`).
+
+**Known limit.** `%APPDATA%` itself comes from `HKCU\...\User Shell Folders`, which the user can point
+anywhere without admin rights. `SafeFile` refuses links on the way, but a redirected `%APPDATA%` that
+is a real folder is still written to. The app only ever writes its own fixed file names with its own
+content under `ObsoHwAssistant` there.
+
 ### Untested drivers (developer override)
 
 A device entry whose `support` is `planned` is never opened, even if a driver for it exists and the
@@ -242,5 +282,6 @@ for normal use: an untested driver may send bytes a device doesn't expect.
 ## Security boundaries
 
 The app runs elevated. See [SECURITY.md](../SECURITY.md); in short: no runtime code loading, themes
-are validated data, downloads are https-only and size-capped, and the startup task should point at an
-exe in `Program Files`.
+are validated data, downloads are https-only and size-capped, files in user-writable folders are
+handled through `SafeFile` (see [Where files live](#where-files-live)), and the startup task should
+point at an exe in `Program Files`.
