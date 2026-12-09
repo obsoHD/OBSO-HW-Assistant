@@ -244,6 +244,7 @@ public partial class LightingPage : UserControl
                 DeviceState.Lit => ("LIT", Color.FromRgb(0x1d, 0x3b, 0x2c), Color.FromRgb(64, 214, 140)),
                 DeviceState.Blocked => ("IN USE ELSEWHERE", Color.FromRgb(0x40, 0x33, 0x14), Color.FromRgb(255, 200, 80)),
                 DeviceState.Failed => ("ERROR", Color.FromRgb(0x45, 0x1d, 0x1d), Color.FromRgb(255, 110, 110)),
+                DeviceState.Off => ("OFF", Color.FromRgb(0x2c, 0x2c, 0x2a), Color.FromRgb(0xc3, 0xc2, 0xb7)),
                 _ => ("DRIVER PLANNED", Color.FromRgb(0x2d, 0x24, 0x45), Color.FromRgb(0xb5, 0x8c, 0xff)),
             };
             var chip = new Border
@@ -255,6 +256,18 @@ public partial class LightingPage : UserControl
             DockPanel.SetDock(chip, Dock.Right);
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
             row.Children.Add(chip);
+            if (Module.HasDriver(d))
+            {
+                var device = d;
+                var toggle = new CheckBox
+                {
+                    Style = (Style)FindResource("Toggle"), IsChecked = Module.IsEnabled(d), VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 12, 0), ToolTip = "Let OBSO HW Assistant control this device",
+                };
+                toggle.Click += (_, _) => Module.SetEnabled(device, toggle.IsChecked == true);
+                DockPanel.SetDock(toggle, Dock.Right);
+                row.Children.Add(toggle);
+            }
             row.Children.Add(new StackPanel
             {
                 Children =
