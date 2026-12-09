@@ -4,7 +4,7 @@
   "vendor": "Razer",
   "product": "Basilisk V3",
   "kind": "mouse",
-  "support": "planned",
+  "support": "preview",
   "protocol": "razer-hid",
   "match": {
     "usb": [
