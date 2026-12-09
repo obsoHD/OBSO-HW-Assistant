@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "fireworks",
+  "name": "Fireworks",
+  "author": "OBSO Digital",
+  "description": "Rockets climb and burst into colourful sparks.",
+  "category": "party",
+  "palette": ["#FF1744", "#FFEA00", "#00E5FF", "#76FF03", "#D500F9", "#FFFFFF"],
+  "effect": "fireworks",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.55
+}

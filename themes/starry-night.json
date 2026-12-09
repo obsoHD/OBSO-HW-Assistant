@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "starry-night",
+  "name": "Starry Night",
+  "author": "OBSO Digital",
+  "description": "A clear sky full of stars quietly twinkling.",
+  "category": "nature",
+  "palette": ["#FFFFFF", "#BFD7FF", "#FFE9B0"],
+  "effect": "twinkle",
+  "speed": 0.3,
+  "brightness": 1,
+  "intensity": 0.4
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "vaporwave",
+  "name": "Vaporwave",
+  "author": "OBSO Digital",
+  "description": "Pastel neon melting into itself.",
+  "category": "neon",
+  "palette": ["#FF71CE", "#01CDFE", "#05FFA1", "#B967FF", "#FFFB96"],
+  "effect": "plasma",
+  "speed": 0.3,
+  "brightness": 1,
+  "intensity": 0.35
+}

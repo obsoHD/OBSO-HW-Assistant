@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "fireplace",
+  "name": "Fireplace",
+  "author": "OBSO Digital",
+  "description": "A crackling log fire: embers at the base, flickering flames above.",
+  "category": "nature",
+  "palette": ["#140300", "#6E1300", "#D63A08", "#FF8A1E", "#FFD27A"],
+  "effect": "fire",
+  "speed": 0.45,
+  "brightness": 1,
+  "intensity": 0.6
+}

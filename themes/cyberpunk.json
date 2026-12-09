@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "cyberpunk",
+  "name": "Cyberpunk",
+  "author": "OBSO Digital",
+  "description": "Yellow, cyan and magenta streaks racing through the city.",
+  "category": "neon",
+  "palette": ["#FCEE0A", "#00F0FF", "#FF2DAA"],
+  "effect": "comet",
+  "speed": 0.65,
+  "brightness": 1,
+  "intensity": 0.65
+}

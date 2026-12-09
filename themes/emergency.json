@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "emergency",
+  "name": "Emergency",
+  "author": "OBSO Digital",
+  "description": "Red and blue double flashes.",
+  "category": "party",
+  "palette": ["#FF0000", "#0033FF"],
+  "effect": "police",
+  "speed": 0.55,
+  "brightness": 1,
+  "intensity": 0.9
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "forest-canopy",
+  "name": "Forest Canopy",
+  "author": "OBSO Digital",
+  "description": "Sunlight moving through layers of leaves.",
+  "category": "nature",
+  "palette": ["#06200A", "#1B5E20", "#43A047", "#9CCC65", "#E6EE9C"],
+  "effect": "ocean",
+  "speed": 0.25,
+  "brightness": 0.9,
+  "intensity": 0.4
+}

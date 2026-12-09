@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "bouncing-balls",
+  "name": "Bouncing Balls",
+  "author": "OBSO Digital",
+  "description": "Coloured balls dropping, bouncing and settling.",
+  "category": "party",
+  "palette": ["#FF1744", "#00E676", "#2979FF", "#FFEA00", "#D500F9"],
+  "effect": "bounce",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.6
+}

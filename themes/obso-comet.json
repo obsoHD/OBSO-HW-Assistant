@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "obso-comet",
+  "name": "OBSO Comet",
+  "author": "OBSO Digital",
+  "description": "Violet comets streaking around the case with sparkling tails.",
+  "category": "signature",
+  "palette": ["#8B3DFF", "#C77DFF", "#5A189A"],
+  "effect": "comet",
+  "speed": 0.55,
+  "brightness": 1,
+  "intensity": 0.35
+}

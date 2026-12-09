@@ -3,9 +3,11 @@
   "id": "obso-violet",
   "name": "OBSO Violet",
   "author": "OBSO Digital",
-  "description": "The OBSO shield glow: deep violet flowing into ultraviolet.",
+  "description": "The OBSO house colours: deep violet flowing into lavender.",
+  "category": "signature",
   "palette": ["#3A0CA3", "#7B2CFF", "#B57BFF", "#7B2CFF"],
   "effect": "wave",
   "speed": 0.35,
-  "brightness": 1
+  "brightness": 1,
+  "intensity": 0.5
 }

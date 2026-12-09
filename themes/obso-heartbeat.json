@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "obso-heartbeat",
+  "name": "OBSO Pulse",
+  "author": "OBSO Digital",
+  "description": "A calm violet heartbeat spreading out from the middle.",
+  "category": "signature",
+  "palette": ["#8B3DFF"],
+  "effect": "heartbeat",
+  "speed": 0.3,
+  "brightness": 1,
+  "intensity": 0.6
+}

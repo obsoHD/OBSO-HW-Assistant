@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "cozy-evening",
+  "name": "Cozy Evening",
+  "author": "OBSO Digital",
+  "description": "Warm 2700K light with the gentlest flicker.",
+  "category": "ambient",
+  "palette": ["#7A2E00", "#FF9A3C", "#FFC285"],
+  "effect": "candle",
+  "speed": 0.25,
+  "brightness": 0.8,
+  "intensity": 0.25
+}

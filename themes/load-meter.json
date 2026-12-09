@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "load-meter",
+  "name": "Load Meter",
+  "author": "OBSO Digital",
+  "description": "Colour follows CPU load: green when idle, red at full load.",
+  "category": "sensor",
+  "palette": ["#00E676", "#C6FF00", "#FFEA00", "#FF9100", "#FF1744"],
+  "effect": "sensor",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.5,
+  "sensor": "cpu.load",
+  "sensorMin": 0,
+  "sensorMax": 100
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "blue-flame",
+  "name": "Blue Flame",
+  "author": "OBSO Digital",
+  "description": "A gas-burner flame: deep blue base, white-hot tips.",
+  "category": "nature",
+  "palette": ["#000814", "#001D6E", "#0050FF", "#38B6FF", "#E8F8FF"],
+  "effect": "fire",
+  "speed": 0.55,
+  "brightness": 1,
+  "intensity": 0.7
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "confetti",
+  "name": "Confetti",
+  "author": "OBSO Digital",
+  "description": "Bright specks of every colour popping in and out.",
+  "category": "party",
+  "palette": ["#FF595E", "#FFCA3A", "#8AC926", "#1982C4", "#6A4C93"],
+  "effect": "twinkle",
+  "speed": 0.85,
+  "brightness": 1,
+  "intensity": 0.95
+}

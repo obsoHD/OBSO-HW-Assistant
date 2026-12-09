@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "rave",
+  "name": "Rave",
+  "author": "OBSO Digital",
+  "description": "Fast, every LED for itself. Not for the faint-hearted.",
+  "category": "party",
+  "palette": ["#00FFFF", "#FF00FF", "#FFFF00", "#00FF66"],
+  "effect": "disco",
+  "speed": 0.9,
+  "brightness": 1,
+  "intensity": 0
+}

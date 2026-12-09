@@ -32,20 +32,46 @@ a theme you download can't run anything on your PC.
 | `effect` | yes | One of the effects below. |
 | `speed` | no | `0` (slowest) to `1` (fastest). Default `0.5`. |
 | `brightness` | no | `0` to `1`. Default `1`. |
+| `intensity` | no | `0` to `1`, the effect's own extra knob (see the table below). Default `0.5`. |
+| `category` | no | Gallery group: `signature`, `nature`, `ambient`, `party`, `neon`, `seasonal` or `sensor`. |
 | `sensor` | for `sensor` | `cpu.temp`, `cpu.load`, `cpu.power`, `gpu.temp`, `gpu.load` or `fan.max`. |
 | `sensorMin` / `sensorMax` | for `sensor` | Reading shown as the first / last palette colour. Defaults `35` / `85`. |
 
-Files over 64 KB are rejected. Unknown fields are ignored.
+Files over 64 KB are rejected. Unknown fields are ignored, so a theme written for a newer version still
+loads in an older one.
 
 ## Effects
 
-| Id | What it does |
-|---|---|
-| `static` | One colour, or the palette spread across the LEDs. |
-| `breathing` | Fades in and out, one palette colour per breath. |
-| `cycle` | All LEDs blend through the palette together. |
-| `wave` | The palette flows along the LEDs. |
-| `sensor` | Colour follows a sensor: first colour = `sensorMin`, last = `sensorMax`. Needs the Monitors feature on. |
+Effects work on any strip or zone. LED 0 is the start (the bottom of a fan or strip), so rising
+effects like fire start there.
+
+| Group | Id | What it does | `intensity` controls |
+|---|---|---|---|
+| Classics | `static` | Solid colour, or the palette spread across the LEDs. | – |
+| Classics | `breathing` | Fades in and out, one palette colour per breath. | – |
+| Classics | `cycle` | All LEDs blend through the palette together. | – |
+| Classics | `wave` | The palette flows along the LEDs. | – |
+| Classics | `rainbow` | The full spectrum flowing along the LEDs. Ignores the palette. | Colour saturation |
+| Nature | `fire` | Flickering flames rising from the start of the strip. Palette runs from embers to the hottest colour. | Flame height |
+| Nature | `candle` | Warm, irregular flicker like a candle or a fireplace glow. | Flicker strength |
+| Nature | `lightning` | Dark storm clouds with sudden multi-flash strikes. First colour is the sky, last colour the bolt. | How often it strikes |
+| Nature | `rain` | Drops fall along the strip with fading trails. First colour is the background, the rest are drops. | Rain density |
+| Nature | `ocean` | Layered waves rolling along the strip, with light catching the crests. Palette runs from deep water to foam. | Wave height |
+| Nature | `aurora` | Soft curtains of colour drifting and folding, like the northern lights. | Curtain contrast |
+| Nature | `twinkle` | Stars fade in and out at random, each in a palette colour. | How many stars |
+| Nature | `sunrise` | Slowly moves from night to day and back, light rising from the start of the strip. Palette: night → dawn → day. | Glow spread |
+| Nature | `lava` | Blobs drift, merge and split. First colour is the liquid, the rest are the blobs. | Number of blobs |
+| Motion | `comet` | Bright heads racing along the strip with long fading tails, one palette colour each. | Number of comets |
+| Motion | `scanner` | A light sweeps back and forth leaving a fading trail. | Trail length |
+| Motion | `ripple` | Rings of light spread out from random points, like drops on a pond. | How many drops |
+| Motion | `plasma` | Psychedelic, smoothly swirling colour field through the palette. | Pattern scale |
+| Motion | `bounce` | Balls drop, bounce and settle, then launch again. One palette colour each. | Number of balls |
+| Party | `disco` | A disco floor: tiles jump to a new colour on every beat and pulse with it. | Tile size |
+| Party | `popcorn` | Kernels pop from the bottom with a flash, fly up and fall back down. | How much is popping |
+| Party | `fireworks` | Rockets climb, burst into sparks that spread out, flicker and fade. | Rockets per minute |
+| Party | `police` | The two halves double-flash in alternating colours. Uses the first two palette colours. | Flash sharpness |
+| Party | `heartbeat` | Lub-dub: a strong pulse, a softer echo, a rest. Spreads out from the middle. | Pulse spread |
+| Sensor | `sensor` | Colour follows a sensor, e.g. CPU temperature. | – |
 
 ## Installing
 

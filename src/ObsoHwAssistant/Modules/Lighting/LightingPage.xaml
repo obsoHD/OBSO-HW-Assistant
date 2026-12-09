@@ -33,6 +33,9 @@
                         </StackPanel>
                         <TextBlock Text="Themes" Style="{StaticResource H2}" Margin="0" VerticalAlignment="Center"/>
                     </DockPanel>
+                    <Border Style="{StaticResource SegGroup}" HorizontalAlignment="Left" Margin="0,0,0,14">
+                        <WrapPanel x:Name="Categories"/>
+                    </Border>
                     <WrapPanel x:Name="Gallery"/>
                     <TextBlock Text="Download a theme (https link to a .json file)" Style="{StaticResource Label}"/>
                     <DockPanel>

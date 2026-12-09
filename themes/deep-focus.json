@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "deep-focus",
+  "name": "Deep Focus",
+  "author": "OBSO Digital",
+  "description": "Very slow, dim indigo breathing. Stays out of your way.",
+  "category": "ambient",
+  "palette": ["#1A237E", "#283593"],
+  "effect": "breathing",
+  "speed": 0.08,
+  "brightness": 0.6,
+  "intensity": 0.5
+}

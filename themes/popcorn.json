@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "popcorn",
+  "name": "Popcorn",
+  "author": "OBSO Digital",
+  "description": "Kernels popping out of a hot pan and flying everywhere.",
+  "category": "party",
+  "palette": ["#FF8C00", "#FFF3B0", "#FFFFFF", "#FFE066"],
+  "effect": "popcorn",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.6
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "spring-rain",
+  "name": "Spring Rain",
+  "author": "OBSO Digital",
+  "description": "Light rain: cool drops falling through a night sky.",
+  "category": "nature",
+  "palette": ["#04121F", "#6EC6FF", "#B3E5FC", "#FFFFFF"],
+  "effect": "rain",
+  "speed": 0.45,
+  "brightness": 1,
+  "intensity": 0.5
+}

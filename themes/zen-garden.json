@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "zen-garden",
+  "name": "Zen Garden",
+  "author": "OBSO Digital",
+  "description": "Soft sage greens drifting very slowly.",
+  "category": "ambient",
+  "palette": ["#A3B18A", "#588157", "#DAD7CD", "#3A5A40"],
+  "effect": "aurora",
+  "speed": 0.15,
+  "brightness": 0.75,
+  "intensity": 0.35
+}

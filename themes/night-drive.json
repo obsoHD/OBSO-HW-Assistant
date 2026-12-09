@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "night-drive",
+  "name": "Night Drive",
+  "author": "OBSO Digital",
+  "description": "A red scanner light sweeping back and forth.",
+  "category": "neon",
+  "palette": ["#12001F", "#FF2A6D"],
+  "effect": "scanner",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.7
+}

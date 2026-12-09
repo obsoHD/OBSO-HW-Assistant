@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "sunrise",
+  "name": "Sunrise",
+  "author": "OBSO Digital",
+  "description": "Night to day and back: violet dusk, a red horizon, warm daylight.",
+  "category": "nature",
+  "palette": ["#050314", "#2B1055", "#D53A6B", "#FF8C42", "#FFE0A3", "#FFFFFF"],
+  "effect": "sunrise",
+  "speed": 0.45,
+  "brightness": 1,
+  "intensity": 0.5
+}

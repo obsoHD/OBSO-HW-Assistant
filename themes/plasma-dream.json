@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "plasma-dream",
+  "name": "Plasma Dream",
+  "author": "OBSO Digital",
+  "description": "Slow, hypnotic swirls from violet to mint.",
+  "category": "ambient",
+  "palette": ["#7400B8", "#5E60CE", "#48BFE3", "#64DFDF", "#80FFDB"],
+  "effect": "plasma",
+  "speed": 0.25,
+  "brightness": 1,
+  "intensity": 0.4
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "synthwave",
+  "name": "Synthwave",
+  "author": "OBSO Digital",
+  "description": "Retro-futuristic sunset: hot pink, orange, violet and cyan.",
+  "category": "neon",
+  "palette": ["#FF007C", "#FF9F1C", "#7B2FF7", "#2DE2E6"],
+  "effect": "wave",
+  "speed": 0.35,
+  "brightness": 1,
+  "intensity": 0.5
+}

@@ -21,6 +21,15 @@ public partial class LightingPage : UserControl
 
     LightingModule Module => _app.Lighting;
 
+    /// <summary>Gallery filter: null = all, "mine" = imported/downloaded, otherwise a theme category.</summary>
+    string? _category;
+
+    static readonly Dictionary<string, string> CategoryNames = new()
+    {
+        ["signature"] = "OBSO", ["nature"] = "Nature", ["ambient"] = "Ambient", ["party"] = "Party",
+        ["neon"] = "Neon", ["seasonal"] = "Seasonal", ["sensor"] = "Sensor",
+    };
+
     public LightingPage(AppController app)
     {
         _app = app;
@@ -54,9 +63,11 @@ public partial class LightingPage : UserControl
     {
         Gallery.Children.Clear();
         _previews.Clear();
+        BuildCategories();
         var activeId = Module.ActiveTheme?.Id;
         foreach (var entry in Module.Library.Themes)
         {
+            if (!InFilter(entry)) continue; // hidden previews aren't rendered either
             var t = entry.Theme;
             var strip = new LedStrip(16, 10, 2) { Margin = new Thickness(0, 0, 0, 10) };
             _previews.Add((t, strip));
@@ -83,12 +94,40 @@ public partial class LightingPage : UserControl
         UpdateActive();
     }
 
+    bool InFilter(ThemeEntry entry) => _category switch
+    {
+        null => true,
+        "mine" => !entry.BuiltIn,
+        var c => entry.Theme.Category == c,
+    };
+
+    void BuildCategories()
+    {
+        Categories.Children.Clear();
+        var themes = Module.Library.Themes;
+        void Add(string label, string? key, int count)
+        {
+            if (count == 0 && key != null) return;
+            var b = new RadioButton
+            {
+                Style = (Style)FindResource("SegButton"), GroupName = "category",
+                Content = key == null ? $"All {count}" : $"{label} {count}", IsChecked = _category == key,
+            };
+            b.Checked += (_, _) => { if (_category == key) return; _category = key; BuildGallery(); };
+            Categories.Children.Add(b);
+        }
+        Add("All", null, themes.Count);
+        foreach (var c in Obso.HwAssistant.Sdk.Lighting.ThemeFile.Categories)
+            Add(CategoryNames.GetValueOrDefault(c, c), c, themes.Count(e => e.Theme.Category == c));
+        Add("My themes", "mine", themes.Count(e => !e.BuiltIn));
+    }
+
     void UpdateActive()
     {
         var t = Module.ActiveTheme;
         ActiveName.Text = t?.Name ?? "No theme";
         ActiveDescription.Text = t?.Description ?? "";
-        ActiveEffect.Text = t == null ? "" : $"{Effects.Find(t.Effect)?.Name} · speed {t.Speed:0.##} · brightness {t.Brightness:P0}";
+        ActiveEffect.Text = t == null ? "" : $"{Effects.Find(t.Effect)?.Name} · speed {t.Speed:0.##} · intensity {t.Intensity:0.##} · brightness {t.Brightness:P0}";
         var needsSensor = t?.Sensor != null;
         SensorNote.Visibility = needsSensor ? Visibility.Visible : Visibility.Collapsed;
         SensorNote.Text = !needsSensor ? "" : _app.Monitoring.IsRunning

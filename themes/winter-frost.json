@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "winter-frost",
+  "name": "Winter Frost",
+  "author": "OBSO Digital",
+  "description": "Frost glittering on a window.",
+  "category": "seasonal",
+  "palette": ["#E0FFFF", "#A0D8FF", "#FFFFFF"],
+  "effect": "twinkle",
+  "speed": 0.3,
+  "brightness": 1,
+  "intensity": 0.6
+}
