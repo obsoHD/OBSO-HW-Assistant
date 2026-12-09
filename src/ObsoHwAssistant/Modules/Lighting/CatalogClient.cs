@@ -53,16 +53,18 @@ public static class CatalogClient
         return (data, ThemeCatalog.Verify(entry, data));
     }
 
-    static async Task<byte[]> GetBytesAsync(string relative, int max, CancellationToken ct)
+    static async Task<byte[]> GetBytesAsync(string relative, int max, CancellationToken callerCt)
     {
         var uri = new Uri(new Uri(BaseUrl), relative);
         if (uri.Scheme != Uri.UriSchemeHttps || !uri.AbsoluteUri.StartsWith(BaseUrl, StringComparison.Ordinal))
             throw new CatalogException("The catalog address was rejected.");
         // One overall deadline for connecting, headers and the whole body, so a server that trickles
         // bytes can't hold the window open; the caller's token (window closed) still cancels at once.
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // (Not unit-tested: the client uses one static HttpClient. The timeout branch below is the
+        // one that distinguishes "our deadline fired" from "the caller cancelled".)
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(callerCt);
         cts.CancelAfter(TimeSpan.FromSeconds(15));
-        ct = cts.Token;
+        var ct = cts.Token;
         try
         {
             using var resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -79,7 +81,7 @@ public static class CatalogClient
         {
             throw new CatalogException("Couldn't reach the theme catalog. Check your internet connection and try again.");
         }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!callerCt.IsCancellationRequested)
         {
             throw new CatalogException("The theme catalog took too long to answer. Try again in a moment.");
         }
