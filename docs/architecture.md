@@ -89,7 +89,14 @@ engine thread, every frame:  for each device → for each zone → effect.Render
 - Animated looks run at the configured fps (default 30); still ones (static, sensor) twice a second.
 - No devices attached → no thread.
 - A device that fails `MaxFailures` frames in a row is dropped and reported; the others keep going.
-- `Pause(blackout)` on sleep and lock, `Resume()` after.
+- `Pause(blackout)` on sleep, lock, screen off or "lights off", `Resume()` when none of those
+  applies any more (the Lighting module decides from all of them together).
+- Brightness is theme × `MasterBrightness` × `GlobalBrightness` (the dimming schedule) × the
+  device's own brightness (`SetDeviceBrightness`, per slot); all are read without allocating.
+
+The app keeps a hidden window for the whole run (`Services/SystemWindow`) for messages that need a
+window handle: display on/off (`GUID_CONSOLE_DISPLAY_STATE`) and global hotkeys (`RegisterHotKey`).
+The main window can't hold them because it's destroyed when the user closes it.
 
 The Lighting module owns the engine: it opens devices whose driver is in `DriverRegistry`, feeds the
 sensor reading, and checks every ~15 s which other RGB programs are running (`RgbConflicts`). A
