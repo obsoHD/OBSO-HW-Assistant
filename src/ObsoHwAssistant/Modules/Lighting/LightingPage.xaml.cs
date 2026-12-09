@@ -419,11 +419,68 @@ public partial class LightingPage : UserControl
                 var held = Module.DevicesHeldBy(c);
                 var which = held.Count == 0 ? "none of the devices OBSO can light here"
                     : string.Join(", ", held.Select(d => $"{d.Entry.Vendor} {d.Entry.Product}").Distinct());
-                banner.Children.Add(new TextBlock { Text = $"{c.Name} (controls {which})", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
+                var head = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+                if (c.CanTakeOver)
+                {
+                    var app = c;
+                    var take = new Button
+                    {
+                        Content = "Take over…", Style = (Style)FindResource("GhostButton"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
+                        ToolTip = $"Stop {c.Name}'s lighting parts so OBSO can light these devices. Shows exactly what happens first; you can hand back any time.",
+                    };
+                    System.Windows.Automation.AutomationProperties.SetName(take, $"Take over from {c.Name}");
+                    take.Click += async (_, _) => { take.IsEnabled = false; try { await TakeoverDialog.TakeOverAsync(_app, app, this); } finally { take.IsEnabled = true; } };
+                    DockPanel.SetDock(take, Dock.Right);
+                    head.Children.Add(take);
+                }
+                head.Children.Add(new TextBlock { Text = $"{c.Name} (controls {which})", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+                banner.Children.Add(head);
                 banner.Children.Add(new TextBlock { Text = c.Advice, Style = (Style)FindResource("Hint"), Foreground = (Brush)FindResource("Text2") });
             }
             banner.Children.Add(new TextBlock { Text = "Once it's closed, its devices are picked up within about 15 seconds, or click Rescan.", Style = (Style)FindResource("Hint"), Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 8, 0, 0) });
             DeviceList.Children.Add(new Border { Style = (Style)FindResource("WarnBanner"), Margin = new Thickness(0, 0, 0, 14), Child = banner });
+        }
+        if (Module.DevicesHeldByDynamicLighting() is { Count: > 0 } lamp)
+        {
+            var off = new Button { Content = "Turn off for OBSO…", Style = (Style)FindResource("GhostButton"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            off.Click += async (_, _) => { off.IsEnabled = false; try { await TakeoverDialog.TurnOffDynamicLightingAsync(_app, this); } finally { off.IsEnabled = true; } };
+            DockPanel.SetDock(off, Dock.Right);
+            var names = string.Join(", ", lamp.Select(d => $"{d.Entry.Vendor} {d.Entry.Product}").Distinct());
+            DeviceList.Children.Add(new Border
+            {
+                Style = (Style)FindResource("WarnBanner"), Margin = new Thickness(0, 0, 0, 14),
+                Child = new DockPanel
+                {
+                    Children =
+                    {
+                        off,
+                        new StackPanel
+                        {
+                            Children =
+                            {
+                                new TextBlock { Text = "Windows Dynamic Lighting is on", Style = (Style)FindResource("BannerTitle"), Foreground = (Brush)FindResource("WarnText") },
+                                new TextBlock { Text = $"Windows itself lights {names}, so OBSO HW Assistant leaves {(lamp.Count == 1 ? "it" : "them")} alone. Turn off \"Use Dynamic Lighting on my devices\" (Settings → Personalisation → Dynamic Lighting), or let OBSO do it.", Style = (Style)FindResource("Hint"), Foreground = (Brush)FindResource("Text2") },
+                            },
+                        },
+                    },
+                },
+            });
+        }
+        foreach (var r in _app.Takeover.Active)
+        {
+            var name = r.App;
+            var back = new Button { Content = "Hand back", Style = (Style)FindResource("LinkButton"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(back, $"Hand back to {name}");
+            back.Click += async (_, _) => { back.IsEnabled = false; try { await TakeoverDialog.HandBackAsync(_app, name, this); } finally { back.IsEnabled = true; } };
+            DeviceList.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10),
+                Children =
+                {
+                    new TextBlock { Text = r.IsDynamicLighting ? "OBSO has turned off Windows Dynamic Lighting ·" : $"OBSO has taken over from {name} ·", Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center },
+                    back,
+                },
+            });
         }
         foreach (var d in Module.Devices)
         {
@@ -432,6 +489,7 @@ public partial class LightingPage : UserControl
             {
                 // The banner above already has the steps: one short line per row instead of repeating them
                 var holders = Module.Conflicts.Where(c => Module.DevicesHeldBy(c).Contains(d)).Select(c => c.Name).ToList();
+                if (Module.DynamicLightingControls(d.Entry)) holders.Add("Windows Dynamic Lighting");
                 if (holders.Count > 0) detail = $"{string.Join(" and ", holders)} {(holders.Count == 1 ? "controls" : "control")} this device. How to free it is in the note above.";
             }
             var (label, bg, fg, tip) = state switch
