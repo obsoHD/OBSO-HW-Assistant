@@ -15,6 +15,8 @@
     <SolidColorBrush x:Key="CardHover" Color="#2c2c2a"/>
     <SolidColorBrush x:Key="Line" Color="#383835"/>
     <SolidColorBrush x:Key="LineStrong" Color="#5a5a56"/>
+    <!-- Check box borders: at least 3:1 against Field, Card and CardHover (WCAG 1.4.11) -->
+    <SolidColorBrush x:Key="ControlBorder" Color="#808079"/>
     <SolidColorBrush x:Key="Text" Color="#ffffff"/>
     <SolidColorBrush x:Key="Text2" Color="#c3c2b7"/>
     <SolidColorBrush x:Key="Muted" Color="#9a9990"/>
@@ -341,7 +343,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
                     <StackPanel Orientation="Horizontal" Background="Transparent">
-                        <Border x:Name="box" Width="16" Height="16" CornerRadius="4" BorderThickness="1.5" BorderBrush="{StaticResource LineStrong}" Background="{StaticResource Field}" VerticalAlignment="Center">
+                        <Border x:Name="box" Width="16" Height="16" CornerRadius="4" BorderThickness="1.5" BorderBrush="{StaticResource ControlBorder}" Background="{StaticResource Field}" VerticalAlignment="Center">
                             <Path x:Name="mark" Data="M 3,8 L 6.5,11.5 L 13,4.5" Stroke="#141413" StrokeThickness="2" Visibility="Collapsed" Margin="-1.5"/>
                         </Border>
                         <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center"/>
