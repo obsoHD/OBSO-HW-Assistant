@@ -69,7 +69,7 @@ Only the latest release gets security fixes.
   against the allow-list on load and again right before use. Services are addressed by key name
   only (never a display name). A process is closed only if its name and start time still match what
   the user confirmed, so a reused process id can't redirect it. A closed program is started again
-  only from a plain path to its own exe under Program Files or ProgramData, with no links along the
+  only from a plain path to its own exe under Program Files (never ProgramData), with no links along the
   way, through Explorer, without admin rights.
 - **Dependencies** are audited on every build (NuGet audit fails the build on known-vulnerable
   packages) and kept current by Dependabot. CI actions are pinned to commit SHAs.

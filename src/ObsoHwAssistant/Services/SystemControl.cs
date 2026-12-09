@@ -165,9 +165,12 @@ public sealed class WindowsProcessControl : IProcessControl
     /// <summary>How long a program gets to close on its own before it's ended.</summary>
     static readonly TimeSpan Grace = TimeSpan.FromSeconds(4);
 
-    /// <summary>Program Files, Program Files (x86) and ProgramData: the only places a closed program is started again from.</summary>
+    /// <summary>
+    /// Program Files and Program Files (x86): the only places a closed program is started again from.
+    /// Not ProgramData: any user can create folders there.
+    /// </summary>
     public static IReadOnlyList<string> RelaunchRoots { get; } =
-        new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData }
+        new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
             .Select(Environment.GetFolderPath)
             .Where(p => !string.IsNullOrEmpty(p))
             .Select(p => Path.GetFullPath(p).TrimEnd('\\'))

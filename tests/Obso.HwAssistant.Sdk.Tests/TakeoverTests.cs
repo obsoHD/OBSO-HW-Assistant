@@ -10,7 +10,7 @@ public class TakeoverTests
     static RgbApp App(string name) => RgbConflicts.Find(name)!;
     static readonly RgbApp Signal = App("signalrgb");
     static readonly RgbApp Asus = App("asus-aura");
-    static readonly string[] Roots = [@"C:\Program Files", @"C:\Program Files (x86)", @"C:\ProgramData"];
+    static readonly string[] Roots = [@"C:\Program Files", @"C:\Program Files (x86)"];
 
     /// <summary>A pretend Service Control Manager that logs every call.</summary>
     sealed class FakeServices : IServiceControl
@@ -155,7 +155,7 @@ public class TakeoverTests
         var procs = new FakeProcesses();
         svc.States["SignalRgb.Service"] = new(true, ServiceStart.AutomaticDelayed);
         procs.Running.Add(new(7, "SignalRgb"));
-        procs.Paths[7] = @"C:\ProgramData\WhirlwindFX\SignalRgb\SignalRgb.exe";
+        procs.Paths[7] = @"C:\Program Files\WhirlwindFX\SignalRgb\SignalRgb.exe";
         var runner = new TakeoverRunner(svc, procs);
 
         var plan = TakeoverPlan.Build(Signal, svc.Query, procs.List());
@@ -176,7 +176,7 @@ public class TakeoverTests
         Assert.Equal(ServiceStart.AutomaticDelayed, taken.OriginalStart);
         Assert.True(taken.WasRunning);
         Assert.Equal(record.TakenUtc, merged.TakenUtc);
-        Assert.Equal(@"C:\ProgramData\WhirlwindFX\SignalRgb\SignalRgb.exe", Assert.Single(merged.Processes).ExePath);
+        Assert.Equal(@"C:\Program Files\WhirlwindFX\SignalRgb\SignalRgb.exe", Assert.Single(merged.Processes).ExePath);
     }
 
     [Fact]
@@ -315,7 +315,7 @@ public class TakeoverTests
             {
                 App = "signalrgb", TakenUtc = new DateTime(2026, 12, 9, 10, 0, 0, DateTimeKind.Utc),
                 Services = [new() { Name = "SignalRgb.Service", OriginalStart = ServiceStart.AutomaticDelayed, WasRunning = true }],
-                Processes = [new() { Name = "SignalRgb", ExePath = @"C:\ProgramData\WhirlwindFX\SignalRgb\SignalRgb.exe" }],
+                Processes = [new() { Name = "SignalRgb", ExePath = @"C:\Program Files\WhirlwindFX\SignalRgb\SignalRgb.exe" }],
             },
             new() { App = DynamicLighting.Id, DynamicLightingWas = 1 },
         };
@@ -368,7 +368,8 @@ public class TakeoverTests
         bool Safe(string name, string path) => Takeovers.IsSafeExePath(icue, name, path, Roots);
         Assert.True(Safe("iCUE", @"C:\Program Files\Corsair\Corsair iCUE5 Software\iCUE.exe"));
         Assert.True(Safe("iCUE", @"C:\Program Files (x86)\Corsair\iCUE.exe"));
-        Assert.True(Safe("iCUE", @"c:\programdata\Corsair\iCUE.exe"));
+        Assert.True(Safe("iCUE", @"c:\program files\Corsair\iCUE.exe"));
+        Assert.False(Safe("iCUE", @"C:\ProgramData\Corsair\iCUE.exe")); // anyone can create folders there
         Assert.False(Safe("iCUE", @"C:\Users\me\AppData\Local\Corsair\iCUE.exe")); // user-writable: not a root
         Assert.False(Safe("iCUE", @"C:\Program FilesX\iCUE.exe")); // prefix of a root isn't the root
         Assert.False(Safe("iCUE", @"C:\Program Files\iCUE.exe.bat"));
@@ -480,6 +481,42 @@ public class TakeoverTests
         Assert.Empty(keptOffDuring); // the service it just started wasn't stopped again
         Assert.Equal(["set SignalRgb.Service Automatic", "start SignalRgb.Service"], inner.Log);
         Assert.Empty(set.Snapshot());
+    }
+
+    /// <summary>A service control whose stop blocks until released.</summary>
+    sealed class BlockingStop(FakeServices inner) : IServiceControl
+    {
+        public ManualResetEventSlim Entered { get; } = new();
+        public ManualResetEventSlim Release { get; } = new();
+        public ServiceState? Query(string name) => inner.Query(name);
+        public void StopService(string name) { Entered.Set(); Release.Wait(TimeSpan.FromSeconds(10)); inner.StopService(name); }
+        public void StartService(string name) => inner.StartService(name);
+        public void SetStart(string name, ServiceStart start) => inner.SetStart(name, start);
+    }
+
+    [Fact]
+    public async Task Adding_a_record_never_waits_for_a_keep_off_pass()
+    {
+        var inner = new FakeServices();
+        inner.States["SignalRgb.Service"] = new(true, ServiceStart.Manual);
+        var svc = new BlockingStop(inner);
+        using var set = new TakeoverSet(new TakeoverRunner(svc, new FakeProcesses()));
+        set.Reset([new TakeoverRecord { App = Signal.Id, Services = [new() { Name = "SignalRgb.Service", OriginalStart = ServiceStart.Automatic, WasRunning = true }] }]);
+        var pass = Task.Run(() => set.KeepOff([], DateTime.UtcNow));
+        try
+        {
+            Assert.True(svc.Entered.Wait(TimeSpan.FromSeconds(5)), "the pass should be stopping the service");
+            // What the UI thread does on a takeover or Dynamic Lighting: must return at once
+            var put = Task.Run(() =>
+            {
+                set.Put(new TakeoverRecord { App = DynamicLighting.Id, DynamicLightingWas = 1 });
+                return set.Snapshot().Count;
+            });
+            Assert.Equal(2, await put.WaitAsync(TimeSpan.FromSeconds(2))); // throws TimeoutException if Put waited for the pass
+            Assert.True(set.HasWatched);
+        }
+        finally { svc.Release.Set(); }
+        Assert.Single(await pass);
     }
 
     /// <summary>Service control whose start always fails.</summary>
