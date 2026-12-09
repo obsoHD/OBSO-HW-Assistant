@@ -12,6 +12,8 @@ public static class BuiltInDrivers
     public static IReadOnlyList<IDeviceDriver> Create(IHidHost hid, II2cHost? i2c) =>
     [
         new Razer.RazerDriver(hid),
+        // Drivers are added here as their protocols land.
+        new Asus.AuraUsbDriver(hid),
     ];
 
     public static DriverRegistry CreateRegistry() => new(Create(new HidSharpHost(), null));
