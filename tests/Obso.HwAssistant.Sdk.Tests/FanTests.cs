@@ -70,7 +70,7 @@ public class FanCurveTests
     [InlineData(9)]
     public void Point_count_must_be_2_to_8(int n)
     {
-        var pts = Enumerable.Range(0, n).Select(i => new FanCurvePoint(20 + i * 5, 50));
+        var pts = Enumerable.Range(0, n).Select(i => new FanCurvePoint(20.0 + i * 5.0, 50));
         Assert.Throws<FanCurveException>(() => new FanCurve(pts));
     }
 
@@ -396,7 +396,7 @@ public class FanControllerTests
     public void Dispose_stops_the_thread_and_restores()
     {
         var hub = new FakeFans(1);
-        var c = new FanController { Interval = TimeSpan.FromMilliseconds(10) };
+        using var c = new FanController { Interval = TimeSpan.FromMilliseconds(10) };
         c.Set("f0", hub, 0, FanPresets.Silent, () => new TemperatureReading(40, DateTime.UtcNow));
         using var ticked = new ManualResetEventSlim();
         c.Ticked += ticked.Set;
