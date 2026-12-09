@@ -1,9 +1,11 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Obso.HwAssistant.Drivers/Obso.HwAssistant.Drivers.csproj" />
     <Project Path="src/Obso.HwAssistant.Sdk/Obso.HwAssistant.Sdk.csproj" />
     <Project Path="src/ObsoHwAssistant/ObsoHwAssistant.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Obso.HwAssistant.Drivers.Tests/Obso.HwAssistant.Drivers.Tests.csproj" />
     <Project Path="tests/Obso.HwAssistant.Sdk.Tests/Obso.HwAssistant.Sdk.Tests.csproj" />
   </Folder>
 </Solution>

@@ -8,7 +8,7 @@ using ObsoHwAssistant.Core;
 namespace ObsoHwAssistant.Modules.Lighting;
 
 /// <summary>What the app is doing with one detected device.</summary>
-public enum DeviceState { NoDriver, Blocked, Lit, Failed }
+public enum DeviceState { NoDriver, Off, Blocked, Lit, Failed }
 
 /// <summary>
 /// RGB lighting: themes, effects, the lighting engine and device drivers. Devices with a driver are
@@ -23,6 +23,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     public override string Description => "RGB themes and effects for keyboard, mouse, fans, GPU and case lights, without a heavyweight RGB suite.";
 
     LightingPage? _page;
+    readonly DriverRegistry _drivers = Obso.HwAssistant.Drivers.BuiltInDrivers.CreateRegistry();
     LightingEngine? _engine;
     readonly Dictionary<string, ILightingDevice> _open = [];
     readonly Dictionary<string, string> _failed = [];
@@ -95,7 +96,8 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         foreach (var d in Devices)
         {
             var id = d.Entry.Id;
-            if (_open.ContainsKey(id) || _failed.ContainsKey(id) || DriverRegistry.For(d.Entry) is not { } driver) continue;
+            if (_open.ContainsKey(id) || _failed.ContainsKey(id) || _drivers.For(d.Entry) is not { } driver) continue;
+            if (!IsEnabled(d)) continue;
             if (RgbConflicts.For(d.Entry, _conflicts).Count > 0) continue;
             try
             {
@@ -133,11 +135,36 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         var id = d.Entry.Id;
         if (_open.ContainsKey(id)) { detail = "Lit by OBSO HW Assistant."; return DeviceState.Lit; }
         if (_failed.TryGetValue(id, out var err)) { detail = $"Stopped after errors: {err}"; return DeviceState.Failed; }
-        if (DriverRegistry.For(d.Entry) is null) { detail = d.Entry.Notes; return DeviceState.NoDriver; }
+        if (_drivers.For(d.Entry) is null) { detail = d.Entry.Notes; return DeviceState.NoDriver; }
         var blocking = RgbConflicts.For(d.Entry, _conflicts);
         if (blocking.Count > 0) { detail = $"{string.Join(" and ", blocking.Select(b => b.Name))} is using it. {blocking[0].Advice}"; return DeviceState.Blocked; }
+        if (!IsEnabled(d)) { detail = "Driver ready. Switch it on to let OBSO HW Assistant control this device."; return DeviceState.Off; }
         detail = d.Entry.Notes;
         return DeviceState.NoDriver;
+    }
+
+    public bool HasDriver(FoundDevice d) => _drivers.For(d.Entry) is not null;
+
+    public bool IsEnabled(FoundDevice d) => App.Settings.Lighting.EnabledDevices.Contains(d.Entry.Id);
+
+    /// <summary>Switches OBSO's control of one device on or off.</summary>
+    public void SetEnabled(FoundDevice d, bool on)
+    {
+        var list = App.Settings.Lighting.EnabledDevices;
+        if (on && !list.Contains(d.Entry.Id)) list.Add(d.Entry.Id);
+        if (!on)
+        {
+            list.Remove(d.Entry.Id);
+            if (_open.Remove(d.Entry.Id, out var dev))
+            {
+                _engine?.Detach(dev);
+                try { dev.Dispose(); } catch (Exception) { /* best effort; the driver returns the device to its own mode */ }
+            }
+        }
+        _failed.Remove(d.Entry.Id);
+        App.SettingsEdited();
+        if (on) Connect();
+        DevicesChanged?.Invoke();
     }
 
     void OnDeviceFailed(ILightingDevice device, Exception e) =>
