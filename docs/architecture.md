@@ -91,7 +91,9 @@ engine thread, every frame:  for each device → for each zone → effect.Render
 
 The Lighting module owns the engine: it opens devices whose driver is in `DriverRegistry`, feeds the
 sensor reading, and checks every ~15 s which other RGB programs are running (`RgbConflicts`). A
-device another program is using is not opened; the UI says which program to close.
+device another program is using is not opened; the UI says which program to close. Opening and
+closing devices talks to hardware, so it runs on one background worker, one job at a time; the
+results are handed back to the UI thread, and stopping the module waits up to 3 s for jobs in flight.
 
 ### Drivers
 
@@ -125,6 +127,22 @@ probe unknown addresses, and return the device to its own mode on `Dispose`.
 `%APPDATA%\ObsoHwAssistant\settings.json`, saved atomically (temp file, then move). Unknown fields are
 ignored and missing ones get defaults, so older and newer versions can share the file. User themes
 live in `%APPDATA%\ObsoHwAssistant\themes`.
+
+### Untested drivers (developer override)
+
+A device entry whose `support` is `planned` is never opened, even if a driver for it exists and the
+user switched the device on; the Lighting page says the driver is waiting for a hardware test. The
+Corsair iCUE LINK hub is held back this way because taking over its lighting may stop its stored fan
+and pump curves (#23).
+
+For **hardware testing only**, a developer can lift this by editing `settings.json` by hand:
+
+```json
+"lighting": { "allowUntestedDrivers": true }
+```
+
+It is off by default, has no switch in the UI and isn't written back unless it is on. Don't turn it on
+for normal use: an untested driver may send bytes a device doesn't expect.
 
 ## Security boundaries
 

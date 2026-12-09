@@ -34,7 +34,12 @@ public sealed class AuraUsbDriver(IHidHost hid) : IDeviceDriver
 
         foreach (var ep in endpoints)
         {
-            var dev = hid.Open(ep);
+            // An endpoint that can't be opened (in use, gone, access denied) is skipped; the next one may work.
+            IHidDevice dev;
+            try { dev = hid.Open(ep); }
+#pragma warning disable CA1031 // any failure to open one endpoint just moves on to the next
+            catch (Exception) { continue; }
+#pragma warning restore CA1031
             AuraUsbDevice? opened = null;
             try
             {

@@ -63,7 +63,7 @@ public static class BragiProtocol
 
     // ---- Data types (2 bytes, little-endian, at the start of every endpoint write) ---------
     public const ushort DataTypeLighting = 0x0012;
-    // TODO verify on hardware: data type for fixed fan speed writes.
+    /// <summary>Fixed fan speed writes; the same value in SignalRGB and OpenRGB. Not sent yet (see <see cref="FanSpeedPayload"/>).</summary>
     public const ushort DataTypeFanSpeeds = 0x0007;
 
     // ---- Request layout -------------------------------------------------------------------
@@ -74,13 +74,16 @@ public static class BragiProtocol
     public const int ArgsOffset = 4;
 
     /// <summary>
-    /// OR-ed into the device id byte of lighting writes, per the research ("deviceId|0x08").
-    /// TODO verify on hardware: whether the flag is needed, and whether continuation packets carry it too
-    /// (we send it on both, see <see cref="LightingFlagOnContinuation"/>).
+    /// OR-ed into the device id byte of the first packet of a lighting frame. SignalRGB's LINK hub
+    /// plugin does this; OpenRGB's controller sends the plain device id (docs/research/signalrgb.md,
+    /// "Corsair iCUE LINK System Hub"). TODO verify on hardware (#23): whether the flag is needed.
     /// </summary>
     public const byte LightingDeviceFlag = 0x08;
-    /// <summary>TODO verify on hardware: continuation packets of a lighting frame also use <see cref="LightingDeviceFlag"/>.</summary>
-    public const bool LightingFlagOnContinuation = true;
+    /// <summary>
+    /// Continuation packets of a lighting frame carry the plain device id: both SignalRGB and OpenRGB
+    /// send them without <see cref="LightingDeviceFlag"/> (docs/research/signalrgb.md).
+    /// </summary>
+    public const bool LightingFlagOnContinuation = false;
 
     /// <summary>Write endpoint: <c>06 &lt;handle&gt; &lt;length u32 LE&gt; &lt;data type u16 LE&gt; &lt;data…&gt;</c>.</summary>
     public const int WriteHandleOffset = ArgsOffset;
@@ -88,19 +91,22 @@ public static class BragiProtocol
     public const int WriteDataTypeOffset = WriteLengthOffset + 4;
     public const int WriteDataOffset = WriteDataTypeOffset + 2;
     /// <summary>
-    /// TODO verify on hardware: the length field counts the 2 data type bytes plus the data
-    /// (the research only says "payload length"). Change this to 0 if the hub expects data only.
+    /// The length field counts the 2 data type bytes plus the data: SignalRGB and OpenRGB both add
+    /// the data type to the length (docs/research/signalrgb.md).
     /// </summary>
     public const int WriteLengthIncludesDataType = 2;
 
     /// <summary>Stream endpoint (continuation): <c>07 &lt;handle&gt; &lt;data…&gt;</c>.</summary>
     public const int StreamDataOffset = ArgsOffset + 1;
 
-    /// <summary>TODO verify on hardware: close handle takes a sub-command byte (0x01) before the handle.</summary>
+    /// <summary>Close handle takes a sub-command byte (0x01) before the handle (SignalRGB and OpenRGB agree).</summary>
     public const byte CloseHandleSubcommand = 0x01;
 
     // ---- Reply layout ---------------------------------------------------------------------
-    // TODO verify on hardware: all reply offsets below.
+    // TODO verify on hardware (#23): all reply offsets below. They are unconfirmed: both SignalRGB and
+    // OpenRGB read the status, data type and payload ONE byte later than these offsets in a buffer that
+    // starts with the report id (docs/research/signalrgb.md, "Reply layout"). Not changed until a real
+    // hub shows which is right; the entry stays "planned" meanwhile.
     public const int ReplyCommandOffset = 2;
     public const int ReplyStatusOffset = 3;
     public const byte StatusOk = 0x00;
@@ -111,8 +117,10 @@ public static class BragiProtocol
     public const int ReplyContinuationPayloadOffset = 4;
 
     // ---- Child list (endpoint 0x36) payload ------------------------------------------------
-    // TODO verify on hardware: <count> <reserved> then per channel an 8-byte record
-    // [?, ?, type, model, ?, ?, ?, idLength] followed by idLength bytes of device id (a serial; we skip it).
+    // Per channel an 8-byte record [?, ?, type, model, ?, ?, ?, idLength] followed by idLength bytes of
+    // device id (a serial; we skip it); idLength 0 = empty port. Confirmed by OpenRGB's LINK controller.
+    // TODO verify on hardware (#23): the header. OpenRGB has the records straight after <count>; we
+    // expect <count> <reserved>. See docs/research/signalrgb.md, "Reply layout".
     public const int ChildCountOffset = 0;
     public const int ChildEntriesOffset = 2;
     public const int ChildRecordLength = 8;
@@ -123,7 +131,10 @@ public static class BragiProtocol
     // ---- Child device types ---------------------------------------------------------------
     public const byte TypeQxFan = 0x01;
     public const byte TypeLxFan = 0x02;
-    /// <summary>RX RGB and RX MAX RGB. TODO verify on hardware: whether RX MAX reports a type of its own.</summary>
+    /// <summary>
+    /// RX RGB MAX (OpenRGB's device table). TODO verify on hardware (#23): OpenRGB lists the plain
+    /// RX RGB as type 0x0F (8 LEDs), which we don't know yet, so it would be skipped.
+    /// </summary>
     public const byte TypeRxFan = 0x03;
     public const byte TypeLsAdapter = 0x05;
 
@@ -240,10 +251,11 @@ public static class BragiProtocol
 
     /// <summary>
     /// Fixed-duty payload for endpoint 0x18: <c>&lt;count&gt;</c> then per fan
-    /// <c>&lt;channel&gt; &lt;mode 0 = fixed percent&gt; &lt;percent u16 LE&gt;</c>. Returns its length.
-    /// TODO verify on hardware: record layout.
+    /// <c>&lt;channel&gt; 00 &lt;percent&gt; 00</c> (we read the last two as a u16 LE percent). Returns its
+    /// length. The same bytes as SignalRGB's plugin sends, but never tested by us.
+    /// Not used yet: <see cref="LinkHubDevice.SetDuty"/> refuses until #23 verifies fan speed writes.
     /// </summary>
-    public static int FanSpeedPayload(Span<byte> payload, ReadOnlySpan<byte> channels, ReadOnlySpan<byte> percents)
+    internal static int FanSpeedPayload(Span<byte> payload, ReadOnlySpan<byte> channels, ReadOnlySpan<byte> percents)
     {
         const int record = 4;
         int need = 1 + channels.Length * record;
@@ -294,7 +306,8 @@ public static class BragiProtocol
     /// Parses the readings of endpoints 0x17 (RPM) and 0x21 (temperature, 0.1 °C):
     /// <c>&lt;count&gt;</c> then per channel <c>&lt;status&gt; &lt;value i16 LE&gt;</c>, status 0 = valid.
     /// Invalid channels get <see cref="int.MinValue"/>. Returns the number of channels written.
-    /// TODO verify on hardware: record layout.
+    /// Count and 3-byte records with the value in bytes 1–2 match SignalRGB's plugin.
+    /// TODO verify on hardware (#23): that a non-zero first byte means "no reading".
     /// </summary>
     public static int ParseReadings(ReadOnlySpan<byte> payload, Span<int> values)
     {
@@ -312,7 +325,8 @@ public static class BragiProtocol
 
     /// <summary>
     /// Parses endpoint 0x20 (LEDs on 3-pin adapter sections): <c>&lt;count&gt;</c> then per section
-    /// <c>&lt;LED count u16 LE&gt;</c>. TODO verify on hardware: layout, and how sections map to adapters
+    /// <c>&lt;LED count u16 LE&gt;</c>. Unconfirmed: SignalRGB reads this endpoint differently (it looks
+    /// for "sections, 0, LED count" groups). TODO verify on hardware (#23): layout, and how sections map to adapters
     /// when there's more than one LS adapter (we split them evenly in child order).
     /// </summary>
     public static void ParseAdapterSections(ReadOnlySpan<byte> payload, List<int> sections)

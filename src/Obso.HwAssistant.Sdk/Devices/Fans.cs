@@ -29,6 +29,7 @@ public interface IFanController
     int TryReadTemperatures(Span<double> celsius);
 
     /// <summary>Sets one fan (index into <see cref="Fans"/>) to a fixed duty, clamped to <see cref="MinimumDutyPercent"/>..100.</summary>
+    /// <exception cref="NotSupportedException">The controller can't set speeds yet (its speed packet is unverified).</exception>
     void SetDuty(int fan, int percent);
 
     /// <summary>Hands fan speed back to the device's own curves.</summary>
