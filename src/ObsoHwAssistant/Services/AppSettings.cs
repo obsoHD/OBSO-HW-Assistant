@@ -241,6 +241,7 @@ public sealed class AppSettings
     public FanSettings Fans { get; set; } = new();
     public HotkeySettings Hotkeys { get; set; } = new();
     public WindowSettings Window { get; set; } = new();
+    public UpdateSettings Updates { get; set; } = new();
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ObsoHwAssistant");
     static string FilePath => Path.Combine(Folder, "settings.json");
@@ -276,6 +277,7 @@ public sealed class AppSettings
                 foreach (var c in s.Fans.Channels) { c.Custom ??= []; c.Source ??= "cpu.temp"; c.Custom.RemoveAll(p => p is null); }
                 s.Hotkeys ??= new(); s.Hotkeys.FixNulls();
                 s.Window ??= new(); s.Window.LastPage ??= "";
+                s.Updates ??= new(); s.Updates.LatestVersion ??= ""; s.Updates.NotifiedVersion ??= "";
                 s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= []; s.Lighting.RecentThemes ??= []; s.Lighting.GameThemes ??= [];
                 // Upgrading from CPU Mode: keep the features those users already had, which are
                 // opt-in extras for everyone else
