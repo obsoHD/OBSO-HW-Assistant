@@ -25,7 +25,7 @@ namespace Obso.HwAssistant.Drivers.Corsair;
 /// control may run on different threads.
 /// </para>
 /// </summary>
-public sealed class LinkHubDevice : ILightingDevice, IFanController
+public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip
 {
     /// <summary>How long to wait for the hub's answer to a request.</summary>
     internal const int ReplyTimeoutMs = 500;
@@ -70,10 +70,12 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     readonly bool _backgroundCheck;
     int _watched;
     long _lastCheck;
-    int _slowChecks;
+    // Bad checks in a row, per hub channel: a fan must be stopped or nearly stopped on
+    // GuardSlowChecks checks in a row itself, so two fans each bad once don't add up to a trip.
+    readonly int[] _slowChecks = new int[MaxChannels];
     int _failedReads;
-    bool _coolingTripped;
-    string _tripReason = "";
+    // Written under _gate; volatile so TripReason can be read from the UI thread without waiting on a device write.
+    volatile string? _tripReason;
     Timer? _guardTimer;
 
     LightingZone[] _zones = [];
@@ -121,7 +123,14 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     public int WatchedFans { get { lock (_gate) return _watched; } }
 
     /// <summary>True once the cooling guard handed the hub back to hardware mode; lighting stays off until it is opened again.</summary>
-    public bool CoolingTripped { get { lock (_gate) return _coolingTripped; } }
+    public bool CoolingTripped => _tripReason is not null;
+
+    /// <summary>
+    /// Why the cooling guard stopped the hub, or null while it hasn't. Never waits on the hub (no lock),
+    /// so the app can poll it from the UI thread; set by a frame or by the guard's timer while no frames
+    /// are sent (lighting paused), which is how the app notices a trip it would otherwise never see.
+    /// </summary>
+    public string? TripReason => _tripReason;
 
     // ---- Startup ----------------------------------------------------------------------------
 
@@ -366,7 +375,7 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_coolingTripped) throw new IOException(_tripReason);
+            if (_tripReason is { } tripped) throw new IOException(tripped);
             if (!_software || !_lightingOpen || _rgb.Length == 0) return;
             if (_watched > 0 && Stopwatch.GetElapsedTime(_lastCheck) >= _checkInterval && !CheckCoolingLocked())
                 throw new IOException(_tripReason);
@@ -393,6 +402,7 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         int count = ReadReadings(EndpointFanRpm);
         if (count < 0) return false;
         Array.Clear(_baseline);
+        Array.Clear(_slowChecks);
         _watched = 0;
         for (int ch = 0; ch < count; ch++)
         {
@@ -406,7 +416,8 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     /// <summary>
     /// Reads the fan speeds. If a watched fan has nearly stopped (reads 0, has no reading, or is below
     /// <see cref="GuardMinBaselineRpm"/> or <see cref="GuardDropRatio"/> of its baseline, whichever is
-    /// lower) on <see cref="GuardSlowChecks"/> checks in a row, or the read itself fails
+    /// lower) on <see cref="GuardSlowChecks"/> checks in a row (counted per fan: one fan bad once and
+    /// another bad the next time is not a trip), or the read itself fails
     /// <see cref="GuardFailedReads"/> times in a row, hands the hub back to hardware mode so its stored
     /// curves run, and stops lighting for good (until the device is opened again). A curve slowing a
     /// fan down normally doesn't trip it. Fans that weren't spinning before the takeover are not
@@ -425,38 +436,40 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     bool CheckCoolingLocked()
     {
         _lastCheck = Stopwatch.GetTimestamp();
-        if (_coolingTripped) return false;
+        if (_tripReason is not null) return false;
         if (_watched == 0 || !_software) return true; // nothing to watch, or the hub's own curves already run
         int count = ReadReadings(EndpointFanRpm);
         if (count < 0)
         {
+            // A failed read says nothing about any one fan: the per-fan counts are left as they were.
             if (++_failedReads < GuardFailedReads) return true;
             TripCooling("the hub did not answer the fan speed read");
             return false;
         }
         _failedReads = 0;
+        int trippedCh = -1;
         for (int ch = 0; ch < MaxChannels; ch++)
         {
             int baseline = _baseline[ch];
             if (baseline == 0) continue;
             int now = ch < count ? _readings[ch] : int.MinValue;
             double floor = Math.Min(baseline * GuardDropRatio, GuardMinBaselineRpm);
-            if (now != int.MinValue && now > 0 && now >= floor) continue;
-            if (++_slowChecks < GuardSlowChecks) return true;
-            string reading = now == int.MinValue ? "no reading" : $"{now} rpm";
-            TripCooling($"the fan on hub channel {ch} went from {baseline} rpm to {reading}");
-            return false;
+            if (now != int.MinValue && now > 0 && now >= floor) _slowChecks[ch] = 0; // this fan is fine
+            else if (++_slowChecks[ch] >= GuardSlowChecks && trippedCh < 0) trippedCh = ch; // keep counting the others
         }
-        _slowChecks = 0;
-        return true;
+        if (trippedCh < 0) return true;
+        int last = trippedCh < count ? _readings[trippedCh] : int.MinValue;
+        string reading = last == int.MinValue ? "no reading" : $"{last} rpm";
+        TripCooling($"the fan on hub channel {trippedCh} went from {_baseline[trippedCh]} rpm to {reading}");
+        return false;
     }
 
     void TripCooling(string what)
     {
-        _coolingTripped = true;
         _guardTimer?.Dispose();
         _guardTimer = null;
         bool handedBack = RestoreHardwareQuiet();
+        // Set last, after the hand-back: a poller that sees the reason sees a hub already handed back.
         _tripReason = handedBack
             ? $"Cooling guard: {what}, so the hub was handed back to its own fan curves and lighting stopped."
             : $"Cooling guard: {what}. OBSO tried to hand the hub back to its own fan curves (the hub didn't confirm) and stopped lighting.";
@@ -479,7 +492,7 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     {
         lock (_gate)
         {
-            if (_disposed || _coolingTripped || Stopwatch.GetElapsedTime(_lastCheck) < _checkInterval) return; // a frame checked recently
+            if (_disposed || _tripReason is not null || Stopwatch.GetElapsedTime(_lastCheck) < _checkInterval) return; // a frame checked recently
 #pragma warning disable CA1031 // a timer callback must never throw; a failed read already trips the guard
             try { CheckCoolingLocked(); }
             catch (Exception) { }
