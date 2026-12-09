@@ -1,0 +1,58 @@
+<UserControl x:Class="ObsoHwAssistant.Modules.Lighting.LightingPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Margin="28,22,28,28">
+            <TextBlock Text="Lighting" Style="{StaticResource H1}"/>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
+                       Text="Themes and effects for your RGB. Native device drivers are in development; until they land, previews run here and your current RGB software keeps driving the hardware."/>
+
+            <!-- Active theme -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,16,0,0">
+                <StackPanel>
+                    <DockPanel>
+                        <TextBlock x:Name="ActiveEffect" DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Bottom"/>
+                        <StackPanel>
+                            <TextBlock Text="ACTIVE THEME" Style="{StaticResource Hint}" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="ActiveName" FontSize="22" FontWeight="SemiBold" FontFamily="{StaticResource DisplayFont}" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <TextBlock x:Name="ActiveDescription" Style="{StaticResource Hint}" Margin="0,2,0,12" TextWrapping="Wrap"/>
+                    <Border x:Name="ActiveStripHost" CornerRadius="8" Background="#0c0c0b" Padding="10,12"/>
+                    <TextBlock x:Name="SensorNote" Style="{StaticResource Hint}" Margin="0,8,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Theme gallery -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Style="{StaticResource GhostButton}" Content="Import file…" Click="Import_Click" Margin="0,0,8,0"/>
+                            <Button Style="{StaticResource GhostButton}" Content="Open themes folder" Click="OpenFolder_Click"/>
+                        </StackPanel>
+                        <TextBlock Text="Themes" Style="{StaticResource H2}" Margin="0" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <WrapPanel x:Name="Gallery"/>
+                    <TextBlock Text="Download a theme (https link to a .json file)" Style="{StaticResource Label}"/>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" x:Name="DownloadButton" Style="{StaticResource GhostButton}" Content="Download" Click="Download_Click" Margin="8,0,0,0"/>
+                        <TextBox x:Name="DownloadUrl"/>
+                    </DockPanel>
+                    <TextBlock x:Name="ThemeStatus" Style="{StaticResource Hint}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Devices -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Rescan" Click="Rescan_Click"/>
+                        <TextBlock Text="Devices" Style="{StaticResource H2}" Margin="0" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <StackPanel x:Name="DeviceList"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

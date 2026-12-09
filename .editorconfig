@@ -5,14 +5,23 @@ charset = utf-8
 end_of_line = crlf
 insert_final_newline = true
 indent_style = space
-
-[*.{cs,xaml,csproj,props,targets,json,yml,yaml,md}]
 indent_size = 4
 
 [*.{json,yml,yaml}]
 indent_size = 2
 
 [*.cs]
+# Numbers and dates on screen intentionally follow the user's locale
+dotnet_diagnostic.CA1305.severity = none
+# WPF overrides keep their short, conventional parameter names (dc, e)
+dotnet_diagnostic.CA1725.severity = none
+# The single P/Invoke using StringBuilder is not on a hot path
+dotnet_diagnostic.CA1838.severity = suggestion
+
+# App owns its disposables for the whole process lifetime and releases them in OnExit
+[src/ObsoHwAssistant/App.xaml.cs]
+dotnet_diagnostic.CA1001.severity = none
+
 # Test names read as sentences
 [tests/**.cs]
 dotnet_diagnostic.CA1707.severity = none

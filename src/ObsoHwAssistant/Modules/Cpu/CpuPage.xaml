@@ -1,0 +1,60 @@
+<UserControl x:Class="ObsoHwAssistant.Modules.Cpu.CpuPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Margin="28,22,28,28">
+            <DockPanel>
+                <TextBlock x:Name="AutoStatus" DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
+                <TextBlock Text="CPU control" Style="{StaticResource H1}"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" Text="Caps CPU boost through the Windows power plan. Less boost means less heat, lower power and quieter fans."/>
+
+            <UniformGrid Columns="3" Margin="0,18,0,0">
+                <RadioButton x:Name="ModeSilent" Style="{StaticResource ModeCard}" Tag="{StaticResource SilentBrush}" GroupName="mode" Margin="0,0,10,0" Click="Mode_Click">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Rectangle Width="7" Height="7" RadiusX="2" RadiusY="2" Fill="{StaticResource SilentBrush}"/>
+                            <Rectangle Width="7" Height="7" RadiusX="2" RadiusY="2" Fill="{StaticResource Line}" Margin="3,0"/>
+                            <Rectangle Width="7" Height="7" RadiusX="2" RadiusY="2" Fill="{StaticResource Line}"/>
+                        </StackPanel>
+                        <TextBlock Text="Silent" FontSize="17" FontWeight="SemiBold" Margin="0,10,0,2"/>
+                        <TextBlock Text="Boost off, clocks capped" Style="{StaticResource Hint}"/>
+                    </StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="ModeQuiet" Style="{StaticResource ModeCard}" Tag="{StaticResource QuietBrush}" GroupName="mode" Margin="5,0" Click="Mode_Click">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Rectangle Width="7" Height="7" RadiusX="2" RadiusY="2" Fill="{StaticResource QuietBrush}"/>
+                            <Rectangle Width="7" Height="7" RadiusX="2" RadiusY="2" Fill="{StaticResource QuietBrush}" Margin="3,0"/>
+                            <Rectangle Width="7" Height="7" RadiusX="2" RadiusY="2" Fill="{StaticResource Line}"/>
+                        </StackPanel>
+                        <TextBlock Text="Quiet" FontSize="17" FontWeight="SemiBold" Margin="0,10,0,2"/>
+                        <TextBlock Text="Boost off, base clock" Style="{StaticResource Hint}"/>
+                    </StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="ModePower" Style="{StaticResource ModeCard}" Tag="{StaticResource PowerBrush}" GroupName="mode" Margin="10,0,0,0" Click="Mode_Click">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Rectangle Width="7" Height="7" RadiusX="2" RadiusY="2" Fill="{StaticResource PowerBrush}"/>
+                            <Rectangle Width="7" Height="7" RadiusX="2" RadiusY="2" Fill="{StaticResource PowerBrush}" Margin="3,0"/>
+                            <Rectangle Width="7" Height="7" RadiusX="2" RadiusY="2" Fill="{StaticResource PowerBrush}"/>
+                        </StackPanel>
+                        <TextBlock Text="Power" FontSize="17" FontWeight="SemiBold" Margin="0,10,0,2"/>
+                        <TextBlock Text="Full boost for games and heavy work" Style="{StaticResource Hint}"/>
+                    </StackPanel>
+                </RadioButton>
+            </UniformGrid>
+
+            <Border Style="{StaticResource CardBorder}" Margin="0,14,0,0">
+                <StackPanel>
+                    <TextBlock Text="Games" Style="{StaticResource H2}"/>
+                    <CheckBox x:Name="AutoGame" Style="{StaticResource Toggle}" Content="Switch to Power mode while a game is running" Click="AutoGame_Click"/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="52,4,0,0" TextWrapping="Wrap" Text="Detects anything installed through Steam or Epic (more in Settings → Game detection). Switches back to your previous mode when the game closes, unless you changed mode while playing."/>
+                </StackPanel>
+            </Border>
+
+            <TextBlock Style="{StaticResource Hint}" Margin="0,14,0,0" TextWrapping="Wrap"
+                       Text="Silent = 80 % maximum processor state, Quiet = 99 % (boost off), Power = 100 %. On a Ryzen 9 5950X at light load, Quiet measured about 57 W / 50 °C against 130 W / 80 °C with boost on."/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

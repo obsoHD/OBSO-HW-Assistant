@@ -62,12 +62,45 @@ public sealed class DiscordSettings
     }
 }
 
+/// <summary>A tile on the dashboard: a sensor and an optional custom label.</summary>
+public sealed class MonitorTile
+{
+    /// <summary>A shortcut key ("cpu.temp") or a LibreHardwareMonitor sensor id ("/amdcpu/0/temperature/2").</summary>
+    public string SensorId { get; set; } = "";
+    public string Label { get; set; } = "";
+}
+
+public sealed class MonitoringSettings
+{
+    public List<MonitorTile> Tiles { get; set; } = DefaultTiles();
+    /// <summary>Drive temperatures and health. Off by default: polling SMART can keep hard disks spinning.</summary>
+    public bool IncludeDrives { get; set; }
+
+    public static List<MonitorTile> DefaultTiles() =>
+    [
+        new() { SensorId = "cpu.temp", Label = "CPU temp" },
+        new() { SensorId = "cpu.power", Label = "CPU power" },
+        new() { SensorId = "cpu.load", Label = "CPU load" },
+        new() { SensorId = "gpu.temp", Label = "GPU temp" },
+        new() { SensorId = "fan.max", Label = "Fastest fan" },
+    ];
+}
+
+public sealed class LightingSettings
+{
+    public string ActiveThemeId { get; set; } = "obso-violet";
+}
+
 public sealed class AppSettings
 {
+    /// <summary>Feature on/off by module id. Missing entries use the module's default.</summary>
+    public Dictionary<string, bool> Modules { get; set; } = new();
     public bool AutoGamePower { get; set; } = true;
     public List<string> ExtraGames { get; set; } = new();
     public List<string> IgnoreGames { get; set; } = new();
     public DiscordSettings Discord { get; set; } = new();
+    public MonitoringSettings Monitoring { get; set; } = new();
+    public LightingSettings Lighting { get; set; } = new();
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ObsoHwAssistant");
     static string FilePath => Path.Combine(Folder, "settings.json");
@@ -93,6 +126,11 @@ public sealed class AppSettings
             }
             if (File.Exists(FilePath) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) is { } s)
             {
+                // Hand-edited or older files may carry nulls
+                s.Modules ??= new(); s.ExtraGames ??= new(); s.IgnoreGames ??= new();
+                s.Discord ??= new(); s.Discord.Statuses ??= new();
+                s.Monitoring ??= new(); s.Monitoring.Tiles ??= MonitoringSettings.DefaultTiles();
+                s.Lighting ??= new();
                 s.Discord.EnsureDefaults();
                 return s;
             }
@@ -103,9 +141,12 @@ public sealed class AppSettings
         return fresh;
     }
 
+    /// <summary>Writes to a temp file first, so a crash mid-save can't leave a half-written settings file.</summary>
     public void Save()
     {
         Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+        var tmp = FilePath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
+        File.Move(tmp, FilePath, overwrite: true);
     }
 }
