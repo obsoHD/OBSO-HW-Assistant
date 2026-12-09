@@ -81,10 +81,15 @@ public sealed class PolychromeDriver(ISmbusHost? smbus, TimeProvider? time = nul
 internal sealed class PolychromeDevice : I2cLightingDevice
 {
     /// <summary>
-    /// Shortest gap between colour updates. OpenRGB marks these controllers as saving their state on
-    /// every update, so colours are written only when they change and at most this often.
+    /// Shortest gap between colour updates on V1. Colours are written only when they change and at
+    /// most this often.
     /// </summary>
-    public static readonly TimeSpan MinWriteInterval = TimeSpan.FromMilliseconds(100);
+    public static readonly TimeSpan MinWriteIntervalV1 = TimeSpan.FromMilliseconds(100);
+    /// <summary>
+    /// Shortest gap between colour updates on V2, which OpenRGB marks as saving its state on every
+    /// update: a slow rate limits wear until we know what the save stores.
+    /// </summary>
+    public static readonly TimeSpan MinWriteIntervalV2 = TimeSpan.FromSeconds(1);
 
     readonly ISmbusBus _bus;
     readonly byte _address;
@@ -112,10 +117,13 @@ internal sealed class PolychromeDevice : I2cLightingDevice
         _sent = new Rgb[zoneIds.Length];
         _hasSent = new bool[zoneIds.Length];
         _time = time;
-        _minTicks = (long)(MinWriteInterval.TotalSeconds * time.TimestampFrequency);
+        WriteInterval = variant == PolychromeVariant.V2 ? MinWriteIntervalV2 : MinWriteIntervalV1;
+        _minTicks = (long)(WriteInterval.TotalSeconds * time.TimestampFrequency);
     }
 
     public PolychromeVariant Variant => _variant;
+    /// <summary>Shortest gap between colour updates for this controller's variant.</summary>
+    public TimeSpan WriteInterval { get; }
 
     static LightingZone[] BuildZones(PolychromeVariant variant, int[] ids)
     {
@@ -143,12 +151,18 @@ internal sealed class PolychromeDevice : I2cLightingDevice
 
     protected override bool FlushCore()
     {
-        bool changed = false;
+        bool changed = false, black = true;
         for (int i = 0; i < _staged.Length; i++)
-            if (!_hasSent[i] || _staged[i] != _sent[i]) { changed = true; break; }
+        {
+            var c = _staged[i];
+            if (!_hasSent[i] || c != _sent[i]) changed = true;
+            if (c.R != 0 || c.G != 0 || c.B != 0) black = false;
+        }
         if (!changed) return true;
         long now = _time.GetTimestamp();
-        if (_wrote && now - _lastWrite < _minTicks) return true; // sent on a later frame
+        // Held back frames are sent on a later Flush. An all-black frame is never held back: the
+        // engine sends a single one when lighting pauses, and the board must go dark.
+        if (!black && _wrote && now - _lastWrite < _minTicks) return true;
         _lastWrite = now;
         _wrote = true;
 
