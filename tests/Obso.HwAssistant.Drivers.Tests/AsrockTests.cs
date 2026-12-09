@@ -345,7 +345,7 @@ public class AsrockTests
             {
                 for (int z = 0; z < dev.Zones.Count; z++) dev.SetZone(z, [new Rgb((byte)f, (byte)z, 7)]);
                 dev.Flush();
-                time.Now += 150;
+                time.Now += 1100;
             }
         }
         Assert.All(bus.Log, l => Assert.Equal(Address, l.Address));
@@ -378,37 +378,69 @@ public class AsrockTests
         dev.SetZone(0, [Red]);
         dev.Flush();
         int after = bus.Writes;
-        for (int i = 0; i < 10; i++) { time.Now += 200; dev.SetZone(0, [Red]); dev.Flush(); }
+        for (int i = 0; i < 10; i++) { time.Now += 1100; dev.SetZone(0, [Red]); dev.Flush(); }
         Assert.Equal(after, bus.Writes);
 
-        time.Now += 200;
+        time.Now += 1100;
         bus.Log.Clear();
         dev.SetZone(1, [Blue]);
         dev.Flush();
         Assert.Equal([(RegSelect, new byte[] { 1 }), (RegV2Color, new byte[] { 0, 0, 255 })], bus.BlockWrites.ToArray());
     }
 
-    [Fact]
-    public void Colour_updates_are_rate_limited_and_the_latest_colour_wins()
+    [Theory]
+    [InlineData((byte)2, 100)]
+    [InlineData((byte)3, 1000)]
+    public void Colour_updates_are_rate_limited_per_variant_and_the_latest_colour_wins(byte major, int intervalMs)
     {
-        var bus = Controller(3);
+        var bus = Controller(major);
         var time = new ManualTime();
         using var dev = Open(bus, time);
+        Assert.Equal(TimeSpan.FromMilliseconds(intervalMs), dev.WriteInterval);
         dev.SetZone(0, [Red]);
         dev.Flush();
         bus.Log.Clear();
 
-        time.Now += 30;
+        time.Now += intervalMs / 3;
         dev.SetZone(0, [Green]);
         dev.Flush();
-        time.Now += 30;
+        time.Now += intervalMs / 3;
         dev.SetZone(0, [Blue]);
         dev.Flush();
-        Assert.Empty(bus.BlockWrites); // within the 100 ms window
+        Assert.Empty(bus.BlockWrites); // within the window
 
-        time.Now += 50;
+        time.Now += intervalMs / 2;
         dev.Flush();
-        Assert.Equal([(RegSelect, new byte[] { 0 }), (RegV2Color, new byte[] { 0, 0, 255 })], bus.BlockWrites.ToArray());
+        var colourReg = major == 2 ? ModeStatic : RegV2Color;
+        Assert.Equal([(RegSelect, new byte[] { 0 }), (colourReg, new byte[] { 0, 0, 255 })], bus.BlockWrites.ToArray());
+    }
+
+    [Theory]
+    [InlineData((byte)2)]
+    [InlineData((byte)3)]
+    public void All_black_frame_is_written_at_once_even_inside_the_interval(byte major)
+    {
+        // The engine sends one black frame when lighting pauses: it must not be held back.
+        var bus = Controller(major, 1, 1, 0, 0, 0, 30);
+        var time = new ManualTime();
+        using var dev = Open(bus, time);
+        for (int f = 0; f < 5; f++)
+        {
+            for (int z = 0; z < 3; z++) dev.SetZone(z, [new Rgb((byte)(f + 1), 50, (byte)z)]);
+            dev.Flush();
+            time.Now += 10;
+        }
+        bus.Log.Clear();
+        for (int z = 0; z < 3; z++) dev.SetZone(z, [new Rgb(0, 0, 0)]);
+        dev.Flush();
+        var colourReg = major == 2 ? ModeStatic : RegV2Color;
+        var colours = bus.BlockWrites.Where(w => w.Reg == colourReg).Select(w => w.Data).ToArray();
+        Assert.Equal(3, colours.Length);
+        Assert.All(colours, c => Assert.Equal(new byte[] { 0, 0, 0 }, c));
+
+        bus.Log.Clear();
+        dev.Flush(); // already dark: nothing more
+        Assert.Empty(bus.BlockWrites);
     }
 
     [Fact]
@@ -422,13 +454,13 @@ public class AsrockTests
         {
             dev.SetZone(0, [new Rgb((byte)i, 0, 0)]);
             dev.Flush();
-            time.Now += 200;
+            time.Now += 1100;
         }
         dev.SetZone(0, [Blue]);
         Assert.Throws<IOException>(dev.Flush);
         Assert.True(dev.Stopped);
         int writes = bus.Writes;
-        time.Now += 200;
+        time.Now += 1100;
         Assert.Throws<IOException>(dev.Flush);
         Assert.Equal(writes, bus.Writes);
     }

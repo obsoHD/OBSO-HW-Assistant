@@ -85,6 +85,9 @@ The addressable header has a count of up to 100 LEDs but takes **one colour** fo
 OpenRGB waits 1 ms after every write. Our `ISmbusBus` leaves that to the host implementation, so
 the driver never sleeps on the lighting thread.
 
+Any SMBus host must also support a **zero-length block write** (count byte 0, no data): V2's static
+mode setup writes one to `0x32`, as OpenRGB does.
+
 ## Writes and flash
 
 - Neither [V1] nor [V2] has a "save" or "commit" register; nothing in OpenRGB writes one.
@@ -137,8 +140,10 @@ host, and opening the board returns nothing.
 5. **Allow-list of registers.** V1 writes only `0x30`, `0x31`, `0x32` and `0x11`; V2 only `0x30`,
    `0x31`, `0x32` and `0x34`. Anything else throws before it reaches the bus, so the configuration
    (`0x33`), colour order (`0x35`) and firmware registers are never written.
-6. **Few writes.** Colours are written only when they change, and at most every 100 ms, because the
-   controller may save each update.
+6. **Few writes.** Colours are written only when they change, and at most every 100 ms on V1 and
+   every **1 s on V2**, because V2 may save each update. One exception: an all-black frame is
+   written at once, because the engine sends a single black frame when lighting pauses and the
+   board must go dark.
 7. **Stops on failure.** After 30 failed frames in a row the device stops writing and reports an
    error, like the GPU drivers.
 
@@ -147,4 +152,7 @@ host, and opening the board returns nothing.
 - An SMBus host (see above), with the system-wide SMBus lock.
 - A first run on the board that only **reads**: firmware version and zone configuration (registers
   `0x00` and `0x33`), to learn the variant and which zones exist.
-- Settle the V2 LED numbering and the flash question; consider a lower write rate if it saves.
+- Settle the V2 LED numbering and the flash question. For V2, either confirm what the automatic
+  save stores (and how many writes it tolerates) or limit it to static colours only (set once,
+  no animation) before it leaves "planned".
+- The host must support the zero-length block write V2 needs (see Timing).
