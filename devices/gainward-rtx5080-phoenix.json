@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "gainward-rtx5080-phoenix",
+  "vendor": "Gainward",
+  "product": "GeForce RTX 5080 Phoenix",
+  "kind": "gpu",
+  "support": "planned",
+  "protocol": "gpu-i2c-pny",
+  "match": {
+    "pci": [
+      {
+        "device": "10DE:2C02",
+        "subsystem": "10B0:F323"
+      }
+    ]
+  },
+  "params": {
+    "i2cAddress": "0x49"
+  },
+  "zones": [
+    {
+      "name": "Card",
+      "leds": 1
+    }
+  ],
+  "notes": "Single-zone card lighting over the GPU's I2C bus.",
+  "source": "docs/research/signalrgb.md"
+}

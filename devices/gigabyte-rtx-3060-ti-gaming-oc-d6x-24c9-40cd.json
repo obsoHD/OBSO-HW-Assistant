@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "gigabyte-rtx-3060-ti-gaming-oc-d6x-24c9-40cd",
+  "vendor": "Gigabyte",
+  "product": "GeForce RTX 3060 Ti Gaming OC D6X",
+  "kind": "gpu",
+  "support": "planned",
+  "protocol": "gpu-i2c-gigabyte-vision",
+  "match": {
+    "pci": [
+      {
+        "device": "10DE:24C9",
+        "subsystem": "1458:40CD"
+      }
+    ]
+  },
+  "params": {
+    "i2cAddresses": "0x62",
+    "probe": "true"
+  },
+  "zones": [
+    {
+      "name": "Card",
+      "leds": 1
+    }
+  ],
+  "notes": "One zone. Matched by exact subsystem id; the controller is probed before any write.",
+  "source": "https://github.com/obsoHD/OBSO-HW-Assistant/issues/30"
+}

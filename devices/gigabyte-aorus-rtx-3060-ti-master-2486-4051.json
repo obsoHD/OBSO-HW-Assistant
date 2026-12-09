@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "gigabyte-aorus-rtx-3060-ti-master-2486-4051",
+  "vendor": "Gigabyte",
+  "product": "GeForce AORUS RTX 3060 Ti Master",
+  "kind": "gpu",
+  "support": "planned",
+  "protocol": "gpu-i2c-gigabyte-master",
+  "match": {
+    "pci": [
+      {
+        "device": "10DE:2486",
+        "subsystem": "1458:4051"
+      }
+    ]
+  },
+  "params": {
+    "i2cAddresses": "0x66",
+    "probe": "true"
+  },
+  "notes": "Up to 8 zones. Matched by exact subsystem id; the controller is probed before any write.",
+  "source": "https://github.com/obsoHD/OBSO-HW-Assistant/issues/30"
+}

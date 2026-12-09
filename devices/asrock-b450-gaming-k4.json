@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "asrock-b450-gaming-k4",
+  "vendor": "ASRock",
+  "product": "B450 Gaming K4 (Polychrome)",
+  "kind": "motherboard",
+  "support": "planned",
+  "protocol": "asrock-polychrome",
+  "match": {
+    "board": {
+      "maker": "ASRock",
+      "models": [
+        "B450 Gaming K4"
+      ]
+    }
+  },
+  "notes": "SMBus Polychrome controller. SignalRGB doesn't support this board; the register map still has to be confirmed before anything is written.",
+  "source": "https://github.com/obsoHD/OBSO-HW-Assistant/issues/29"
+}
