@@ -13,17 +13,19 @@ public sealed class TrayIcon : IDisposable
     readonly AppController _app;
     readonly NotifyIcon _icon = new();
     readonly ContextMenuStrip _menu = new();
-    readonly ToolStripMenuItem _cpu, _gpu, _fans, _auto, _discord;
+    readonly ToolStripMenuItem _cpu, _gpu, _fans, _auto, _discord, _lighting;
     readonly ToolStripSeparator _sensorSep, _modeSep;
     readonly ToolStripMenuItem[] _modeItems = new ToolStripMenuItem[3];
     readonly System.Windows.Forms.Timer _clickTimer = new() { Interval = SystemInformation.DoubleClickTime };
     readonly Action _openWindow;
+    readonly Action<string> _openPage;
     IntPtr _hicon;
 
-    public TrayIcon(AppController app, Action openWindow)
+    public TrayIcon(AppController app, Action openWindow, Action<string> openPage)
     {
         _app = app;
         _openWindow = openWindow;
+        _openPage = openPage;
 
         _menu.Renderer = new DarkMenuRenderer();
         _menu.ShowImageMargin = true;
@@ -48,6 +50,12 @@ public sealed class TrayIcon : IDisposable
             _app.SettingsEdited(affectsGames: true);
         });
         _menu.Items.Add(_auto);
+        // Built when opened, so it costs nothing until used
+        _lighting = new ToolStripMenuItem("Lighting");
+        _lighting.DropDown.Renderer = _menu.Renderer;
+        _lighting.DropDownOpening += (_, _) => BuildLightingMenu();
+        _lighting.DropDownItems.Add("…"); // placeholder so the arrow shows
+        _menu.Items.Add(_lighting);
         _discord = new ToolStripMenuItem("Discord status");
         _discord.DropDown.Renderer = _menu.Renderer;
         _discord.DropDownOpening += (_, _) => BuildDiscordMenu();
@@ -69,6 +77,27 @@ public sealed class TrayIcon : IDisposable
     }
 
     static ToolStripMenuItem Info() => new("–") { Enabled = false };
+
+    void BuildLightingMenu()
+    {
+        var l = _app.Lighting;
+        _lighting.DropDownItems.Clear();
+        _lighting.DropDownItems.Add(new ToolStripMenuItem("Lights on", null, (_, _) => l.SetLightsOn(true)) { Checked = l.LightsOn });
+        _lighting.DropDownItems.Add(new ToolStripMenuItem("Lights off", null, (_, _) => l.SetLightsOn(false)) { Checked = !l.LightsOn });
+        _lighting.DropDownItems.Add(new ToolStripSeparator());
+        var activeId = l.ActiveTheme?.Id;
+        foreach (var t in l.RecentThemes())
+        {
+            var id = t.Id;
+            _lighting.DropDownItems.Add(new ToolStripMenuItem(t.Name.Replace("&", "&&", StringComparison.Ordinal), null, (_, _) =>
+            {
+                l.SetActive(id);
+                if (!l.LightsOn) l.SetLightsOn(true); // picking a theme means "show me it"
+            }) { Checked = id == activeId });
+        }
+        _lighting.DropDownItems.Add(new ToolStripSeparator());
+        _lighting.DropDownItems.Add(new ToolStripMenuItem("More themes…", null, (_, _) => _openPage(Modules.Lighting.LightingModule.ModuleId)));
+    }
 
     void BuildDiscordMenu()
     {
@@ -100,6 +129,7 @@ public sealed class TrayIcon : IDisposable
         _modeSep.Visible = cpuOn || _app.Discord.IsRunning;
         _auto.Visible = cpuOn;
         _discord.Visible = _app.Discord.IsRunning;
+        _lighting.Visible = _app.Lighting.IsRunning;
 
         for (int i = 0; i < 3; i++) _modeItems[i].Checked = i == (int?)mode;
         _auto.Checked = _app.Settings.AutoGamePower;

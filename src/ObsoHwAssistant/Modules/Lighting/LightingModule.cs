@@ -382,7 +382,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     bool ShouldBeDark()
     {
         var s = App.Settings.Lighting;
-        return _suspended || (_locked && s.OffWhenLocked) || (_screenOff && s.OffWhenScreenOff);
+        return s.LightsOff || _suspended || (_locked && s.OffWhenLocked) || (_screenOff && s.OffWhenScreenOff);
     }
 
     /// <summary>Pauses (blacked out) or resumes the engine to match <see cref="ShouldBeDark"/>. Any thread.</summary>
@@ -399,7 +399,20 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         }
     }
 
-    /// <summary>True while the lights are dark because of sleep, lock or the screen being off.</summary>
+    /// <summary>True unless the user switched the lights off (tray menu or hotkey).</summary>
+    public bool LightsOn => !App.Settings.Lighting.LightsOff;
+
+    /// <summary>Switches all lights off or back on (UI thread). Remembered across restarts.</summary>
+    public void SetLightsOn(bool on)
+    {
+        App.Settings.Lighting.LightsOff = !on;
+        App.SettingsEdited();
+        UpdateDark();
+    }
+
+    public void ToggleLights() => SetLightsOn(!LightsOn);
+
+    /// <summary>True while the lights are dark: switched off, asleep, locked or the screen is off.</summary>
     public bool IsDark => _engine is not null && ShouldBeDark();
 
     /// <summary>The "off when locked / screen off" settings changed (UI thread).</summary>
@@ -486,9 +499,34 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     public void SetActive(string id)
     {
-        App.Settings.Lighting.ActiveThemeId = id;
+        var s = App.Settings.Lighting;
+        s.ActiveThemeId = id;
+        s.RecentThemes.Remove(id);
+        s.RecentThemes.Insert(0, id);
+        if (s.RecentThemes.Count > Services.LightingSettings.MaxRecentThemes)
+            s.RecentThemes.RemoveRange(Services.LightingSettings.MaxRecentThemes, s.RecentThemes.Count - Services.LightingSettings.MaxRecentThemes);
         App.SettingsEdited();
         _engine?.SetTheme(ActiveTheme);
+    }
+
+    /// <summary>Switches to the next (+1) or previous (-1) theme in the library, wrapping around.</summary>
+    public void StepTheme(int direction)
+    {
+        var themes = Library.Themes;
+        if (themes.Count == 0) return;
+        int i = themes.FindIndex(t => t.Theme.Id == ActiveTheme?.Id);
+        int next = ((i < 0 ? 0 : i + direction) % themes.Count + themes.Count) % themes.Count;
+        SetActive(themes[next].Theme.Id);
+    }
+
+    /// <summary>Recently used themes that still exist, most recent first, the active one included.</summary>
+    public IReadOnlyList<LightingTheme> RecentThemes()
+    {
+        var ids = new List<string>();
+        if (ActiveTheme is { } a) ids.Add(a.Id);
+        ids.AddRange(App.Settings.Lighting.RecentThemes);
+        return ids.Distinct().Select(id => Library.Find(id)?.Theme).OfType<LightingTheme>()
+            .Take(Services.LightingSettings.MaxRecentThemes).ToList();
     }
 
     /// <summary>Current reading for a theme's sensor key, normalised to 0..1, or null.</summary>
