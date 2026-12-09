@@ -236,8 +236,8 @@ public readonly record struct Placement(double X, double Y, double Scale = 1, do
 /// One LED as an effect sees it: everything needed to draw it at its real position, computed when
 /// layouts or placements change, never per frame.
 /// </summary>
-/// <param name="X">Canvas position 0..1, left to right.</param>
-/// <param name="Y">Canvas position 0..1, top to bottom.</param>
+/// <param name="X">Canvas position, left to right: 0..1 on the canvas, beyond it for a device placed partly off it.</param>
+/// <param name="Y">Canvas position, top to bottom: 0..1 on the canvas, beyond it for a device placed partly off it.</param>
 /// <param name="U">Position across its own zone 0..1, left to right.</param>
 /// <param name="V">Position across its own zone 0..1, top to bottom.</param>
 /// <param name="Radius">Distance from the zone centre, 0 (centre) .. 1 (edge).</param>
@@ -305,8 +305,9 @@ public static class LightingCanvas
     static double SafeSize(double mm) => double.IsFinite(mm) && mm > 0 ? mm : 0;
 
     /// <summary>
-    /// Every LED of a device on the canvas: one array per zone, in LED order. Positions outside the
-    /// canvas are clamped to its edge.
+    /// Every LED of a device on the canvas: one array per zone, in LED order. A device placed partly
+    /// off the canvas keeps its shape: its LEDs get positions below 0 or above 1 (effects draw them as
+    /// if the canvas went on) instead of piling up on the edge.
     /// </summary>
     public static LedPoint[][] Bake(DeviceGeometry geometry, Placement placement)
     {
@@ -336,7 +337,7 @@ public static class LightingCanvas
                 double angle = Math.Atan2(dx, -dy) / (2 * Math.PI);
                 if (angle < 0) angle += 1;
                 points[i] = new LedPoint(
-                    (float)Math.Clamp(x, 0, 1), (float)Math.Clamp(y, 0, 1),
+                    (float)x, (float)y,
                     layout.Width > 0 ? Math.Clamp(s.X / layout.Width, 0, 1) : 0.5f,
                     layout.Height > 0 ? Math.Clamp(s.Y / layout.Height, 0, 1) : 0.5f,
                     (float)Math.Clamp(radius, 0, 1), (float)angle,

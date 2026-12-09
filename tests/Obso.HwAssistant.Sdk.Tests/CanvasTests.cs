@@ -53,11 +53,15 @@ public class CanvasTests
     }
 
     [Fact]
-    public void Positions_off_the_canvas_are_clamped()
+    public void Leds_off_the_canvas_keep_their_spacing_instead_of_piling_on_the_edge()
     {
         var g = new DeviceGeometry([LedLayout.Strip(200)]); // 3.3 m
         var p = LightingCanvas.Bake(g, new Placement(0.5, 0.5))[0];
-        Assert.All(p, q => { Assert.InRange(q.X, 0, 1); Assert.InRange(q.Y, 0, 1); });
+        Assert.True(p[0].X < -1 && p[^1].X > 2);
+        for (int i = 1; i < p.Length; i++) Assert.Equal(0.0167, p[i].X - p[i - 1].X, 3);
+        Assert.Equal(200, p.Select(q => q.X).Distinct().Count());
+        var edge = LightingCanvas.Bake(new DeviceGeometry([LedLayout.Strip(3, 100)]), new Placement(0.95, 0.5))[0];
+        Assert.Equal(1.05f, edge[2].X, 4);
     }
 
     [Fact]
