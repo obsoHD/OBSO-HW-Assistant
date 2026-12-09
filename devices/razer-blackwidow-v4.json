@@ -17,6 +17,7 @@
     "rows": "7",
     "transactionId": "rolling"
   },
+  "layout": "razer-blackwidow-v4",
   "notes": "Per-key RGB: 106 keys and 18 underglow LEDs, 7 rows of up to 23.",
   "source": "docs/research/signalrgb.md"
 }
