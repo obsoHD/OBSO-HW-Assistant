@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "corsair-icue-link-hub",
+  "vendor": "Corsair",
+  "product": "iCUE LINK System Hub",
+  "kind": "fanHub",
+  "support": "planned",
+  "protocol": "corsair-bragi",
+  "match": {
+    "usb": [
+      "1B1C:0C3F"
+    ]
+  },
+  "params": {
+    "interface": "0",
+    "deviceId": "0x01"
+  },
+  "notes": "LINK fans, pumps and adapters: lighting, fan speed and temperatures. LED layout comes from the hub's child list.",
+  "source": "docs/research/signalrgb.md"
+}

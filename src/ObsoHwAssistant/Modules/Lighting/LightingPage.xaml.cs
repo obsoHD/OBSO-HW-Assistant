@@ -193,6 +193,31 @@ public partial class LightingPage : UserControl
 
     async void Rescan_Click(object sender, RoutedEventArgs e) => await Module.RescanAsync();
 
+    static string Where(FoundDevice d) => d.Device.Id.Bus switch
+    {
+        Obso.HwAssistant.Sdk.Devices.Bus.Smbus => "on the motherboard's SMBus",
+        Obso.HwAssistant.Sdk.Devices.Bus.Pci => $"PCI {d.Device.Id.VendorId:X4}:{d.Device.Id.ProductId:X4} ({d.Device.Subsystem})",
+        _ => $"USB {d.Device.Id.VendorId:X4}:{d.Device.Id.ProductId:X4}",
+    };
+
+    void CopyReport_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Clipboard.SetText(Module.HardwareReportText());
+            ShowStatus("Hardware report copied. It lists device ids and names only: no serial numbers, user or PC names.", error: false);
+        }
+        catch (Exception ex) { ShowStatus($"Couldn't copy: {ex.Message}", error: true); }
+    }
+
+    void RequestDevice_Click(object sender, RoutedEventArgs e)
+    {
+        CopyReport_Click(sender, e);
+        // The report is pasted by the user; nothing is sent in the link itself.
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/obsoHD/OBSO-HW-Assistant/issues/new?template=hardware_support.yml") { UseShellExecute = true }); }
+        catch (Exception ex) { ShowStatus($"Couldn't open the browser: {ex.Message}", error: true); }
+    }
+
     void OnDevicesChanged() => Dispatcher.BeginInvoke(BuildDevices);
 
     void BuildDevices()
@@ -235,7 +260,7 @@ public partial class LightingPage : UserControl
                 Children =
                 {
                     new TextBlock { Text = $"{d.Entry.Vendor} {d.Entry.Product}", FontSize = 14, FontWeight = FontWeights.SemiBold },
-                    new TextBlock { Text = $"{d.Entry.Kind} · {d.Device.Id} · {detail}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = $"{d.Entry.Kind} · {Where(d)} · {detail}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
                 },
             });
             DeviceList.Children.Add(row);

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "razer-blackwidow-v4",
+  "vendor": "Razer",
+  "product": "BlackWidow V4",
+  "kind": "keyboard",
+  "support": "planned",
+  "protocol": "razer-hid",
+  "match": {
+    "usb": [
+      "1532:0287"
+    ]
+  },
+  "params": {
+    "interface": "3",
+    "rowLength": "23",
+    "rows": "7",
+    "transactionId": "rolling"
+  },
+  "notes": "Per-key RGB: 106 keys and 18 underglow LEDs, 7 rows of up to 23.",
+  "source": "docs/research/signalrgb.md"
+}

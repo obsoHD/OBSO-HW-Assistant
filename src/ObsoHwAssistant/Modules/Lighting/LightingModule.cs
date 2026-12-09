@@ -24,14 +24,16 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     LightingPage? _page;
     LightingEngine? _engine;
-    readonly Dictionary<HardwareId, ILightingDevice> _open = [];
-    readonly Dictionary<HardwareId, string> _failed = [];
+    readonly Dictionary<string, ILightingDevice> _open = [];
+    readonly Dictionary<string, string> _failed = [];
     volatile IReadOnlyList<RgbApp> _conflicts = [];
     IReadOnlyList<RgbApp> _shownConflicts = [];
     int _ticks;
 
     public ThemeLibrary Library { get; } = new();
     public List<FoundDevice> Devices { get; private set; } = [];
+    /// <summary>Everything the last scan saw, for the hardware report.</summary>
+    public SystemInventory? Inventory { get; private set; }
     public string? ScanError { get; private set; }
     /// <summary>Other RGB programs running right now.</summary>
     public IReadOnlyList<RgbApp> Conflicts => _conflicts;
@@ -66,7 +68,9 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         try
         {
             _conflicts = await Task.Run(FindConflicts);
-            Devices = await Task.Run(DeviceScanner.Scan);
+            var inv = await Task.Run(DeviceScanner.Inventory);
+            Inventory = inv;
+            Devices = DeviceScanner.Match(inv);
             ScanError = null;
         }
         catch (Exception e) { Devices = []; ScanError = e.Message; }
@@ -80,12 +84,12 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         if (_engine is null) return;
         foreach (var d in Devices)
         {
-            var id = d.Device.Id;
-            if (_open.ContainsKey(id) || _failed.ContainsKey(id) || DriverRegistry.For(id) is not { } driver) continue;
-            if (RgbConflicts.For(id, _conflicts).Count > 0) continue;
+            var id = d.Entry.Id;
+            if (_open.ContainsKey(id) || _failed.ContainsKey(id) || DriverRegistry.For(d.Entry) is not { } driver) continue;
+            if (RgbConflicts.For(d.Entry, _conflicts).Count > 0) continue;
             try
             {
-                if (driver.Open(d.Device) is { } device) { _open[id] = device; _engine.Attach(device); }
+                if (driver.Open(d.Entry, d.Device) is { } device) { _open[id] = device; _engine.Attach(device); }
             }
             catch (Exception e) { _failed[id] = e.Message; }
         }
@@ -100,11 +104,11 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     public DeviceState StateOf(FoundDevice d, out string detail)
     {
-        var id = d.Device.Id;
+        var id = d.Entry.Id;
         if (_open.ContainsKey(id)) { detail = "Lit by OBSO HW Assistant."; return DeviceState.Lit; }
         if (_failed.TryGetValue(id, out var err)) { detail = $"Stopped after errors: {err}"; return DeviceState.Failed; }
-        if (DriverRegistry.For(id) is null) { detail = d.Entry.Notes; return DeviceState.NoDriver; }
-        var blocking = RgbConflicts.For(id, _conflicts);
+        if (DriverRegistry.For(d.Entry) is null) { detail = d.Entry.Notes; return DeviceState.NoDriver; }
+        var blocking = RgbConflicts.For(d.Entry, _conflicts);
         if (blocking.Count > 0) { detail = $"{string.Join(" and ", blocking.Select(b => b.Name))} is using it. {blocking[0].Advice}"; return DeviceState.Blocked; }
         detail = d.Entry.Notes;
         return DeviceState.NoDriver;
@@ -171,6 +175,15 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
         if (t.Sensor is null || App.Monitoring.Last is not { } s) return null;
         return t.Normalize(s.Values.TryGetValue(t.Sensor, out var v) ? v : null);
+    }
+
+    /// <summary>A privacy-safe hardware summary to paste into a support request.</summary>
+    public string HardwareReportText()
+    {
+        var inv = Inventory ?? new SystemInventory([], null, null);
+        var version = typeof(LightingModule).Assembly.GetName().Version?.ToString(3) ?? "?";
+        return HardwareReport.Build(inv, Devices.Select(d => (d.Entry, d.Device)), _conflicts,
+            $"{Environment.OSVersion.Version}", version);
     }
 
     public override FrameworkElement CreatePage() => _page ??= new LightingPage(App);

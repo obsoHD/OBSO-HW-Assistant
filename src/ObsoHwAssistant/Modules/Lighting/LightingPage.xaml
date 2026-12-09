@@ -51,6 +51,8 @@
                 <StackPanel>
                     <DockPanel Margin="0,0,0,8">
                         <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Rescan" Click="Rescan_Click"/>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Request a device…" Click="RequestDevice_Click" Margin="0,0,8,0" ToolTip="Copies a hardware report (ids only, no serial numbers) and opens the request form"/>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Copy hardware report" Click="CopyReport_Click" Margin="0,0,8,0"/>
                         <TextBlock Text="Devices" Style="{StaticResource H2}" Margin="0" VerticalAlignment="Center"/>
                     </DockPanel>
                     <StackPanel x:Name="DeviceList"/>

@@ -110,13 +110,13 @@ public class EngineTests
     }
 
     [Fact]
-    public void Conflicting_rgb_software_is_detected_per_vendor()
+    public void Conflicting_rgb_software_is_detected()
     {
         var running = RgbConflicts.Running(["explorer", "SignalRgbService.exe", "ArmouryCrate", "Aac3572MbHal_x86"]);
         Assert.Equal(["SignalRGB", "ASUS Armoury Crate / Aura"], running.Select(a => a.Name));
-        var razerKeyboard = new HardwareId(Bus.Usb, 0x1532, 0x0287);
-        var asusAura = new HardwareId(Bus.Usb, 0x0B05, 0x1939);
-        Assert.Equal(["SignalRGB"], RgbConflicts.For(razerKeyboard, running).Select(a => a.Name));
-        Assert.Equal(2, RgbConflicts.For(asusAura, running).Count);
+        var razer = new DeviceEntry { Vendor = "Razer" };
+        var asus = new DeviceEntry { Vendor = "ASUS" };
+        Assert.Equal(["SignalRGB"], RgbConflicts.For(razer, running).Select(a => a.Name));
+        Assert.Equal(2, RgbConflicts.For(asus, running).Count);
     }
 }
