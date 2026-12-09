@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "koi-pond",
+  "name": "Koi Pond",
+  "author": "OBSO Digital",
+  "description": "Rain on a dark pond: rings of pale blue and gold spreading and crossing.",
+  "category": "nature",
+  "palette": ["#062A3A", "#7FDBFF", "#FFC400"],
+  "effect": "pond",
+  "speed": 0.45,
+  "brightness": 1,
+  "intensity": 0.5
+}

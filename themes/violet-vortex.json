@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "violet-vortex",
+  "name": "Violet Vortex",
+  "author": "OBSO Digital",
+  "description": "Curved violet arms turning around each fan like a pinwheel.",
+  "category": "signature",
+  "palette": ["#3A0CA3", "#7B2CFF", "#B57BFF"],
+  "effect": "swirl",
+  "speed": 0.45,
+  "brightness": 1,
+  "intensity": 0.3
+}

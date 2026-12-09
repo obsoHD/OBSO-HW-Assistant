@@ -6,6 +6,7 @@ namespace Obso.HwAssistant.Sdk.Lighting;
 public sealed class RainbowEffect : ILightingEffect
 {
     public string Id => "rainbow";
+    public EffectCategory Category => EffectCategory.Motion;
     public string Name => "Rainbow";
     public string Description => "The full spectrum flowing across every device. Ignores the palette.";
     public string IntensityMeaning => "Colour saturation";
@@ -35,6 +36,7 @@ public sealed class RainbowEffect : ILightingEffect
 public sealed class CometEffect : ILightingEffect
 {
     public string Id => "comet";
+    public EffectCategory Category => EffectCategory.Motion;
     public string Name => "Comet";
     public string Description => "Bright heads racing across your devices with long fading tails, one palette colour each.";
     public string IntensityMeaning => "Number of comets";
@@ -97,6 +99,7 @@ public sealed class CometEffect : ILightingEffect
 public sealed class ScannerEffect : ILightingEffect
 {
     public string Id => "scanner";
+    public EffectCategory Category => EffectCategory.Motion;
     public string Name => "Scanner";
     public string Description => "A bar of light sweeps back and forth across your devices, leaving a fading trail.";
     public string IntensityMeaning => "Trail length";
@@ -157,6 +160,7 @@ public sealed class ScannerEffect : ILightingEffect
 public sealed class RippleEffect : ILightingEffect
 {
     public string Id => "ripple";
+    public EffectCategory Category => EffectCategory.Motion;
     public string Name => "Ripple";
     public string Description => "Rings of light spread out from random points, like drops on a pond.";
     public string IntensityMeaning => "How many drops";
@@ -220,6 +224,7 @@ public sealed class RippleEffect : ILightingEffect
 public sealed class PlasmaEffect : ILightingEffect
 {
     public string Id => "plasma";
+    public EffectCategory Category => EffectCategory.Ambient;
     public string Name => "Plasma";
     public string Description => "Psychedelic, smoothly swirling colour field through the palette.";
     public string IntensityMeaning => "Pattern scale";
@@ -258,6 +263,7 @@ public sealed class PlasmaEffect : ILightingEffect
 public sealed class BounceEffect : ILightingEffect
 {
     public string Id => "bounce";
+    public EffectCategory Category => EffectCategory.Motion;
     public string Name => "Bouncing balls";
     public string Description => "Balls drop, bounce and settle, then launch again. One palette colour each.";
     public string IntensityMeaning => "Number of balls";

@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Obso.HwAssistant.Drivers.Diagnostics;
 using Obso.HwAssistant.Drivers.Nvidia;
@@ -132,6 +134,9 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         _gameThemeId = null;
         _gameOverride.Reset();
         _engine.SetTheme(ActiveTheme);
+        _engine.SetLockState(ReadLockState());
+        _lockPoll ??= new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => _engine?.SetLockState(ReadLockState()), Dispatcher.CurrentDispatcher);
+        _lockPoll.Start();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         App.SystemWindow.ScreenChanged += OnScreenChanged;
@@ -144,6 +149,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     protected override void OnStop()
     {
+        _lockPoll?.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         // Fan control lets go of hub fans before any device is disposed
@@ -590,6 +596,24 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         Connect(); // a program was closed: devices it held are free now
         DevicesChanged?.Invoke();
     }
+
+    /// <summary>
+    /// Polls Caps, Num and Scroll Lock four times a second for the lock-key effect. Only the toggle
+    /// state of those three keys is read (GetKeyState), never key presses: no hook, no raw input.
+    /// </summary>
+    DispatcherTimer? _lockPoll;
+
+    static LockKeys ReadLockState()
+    {
+        const int VkCapital = 0x14, VkNumLock = 0x90, VkScroll = 0x91;
+        var locks = LockKeys.None;
+        if ((GetKeyState(VkCapital) & 1) != 0) locks |= LockKeys.CapsLock;
+        if ((GetKeyState(VkNumLock) & 1) != 0) locks |= LockKeys.NumLock;
+        if ((GetKeyState(VkScroll) & 1) != 0) locks |= LockKeys.ScrollLock;
+        return locks;
+    }
+
+    [DllImport("user32.dll")] static extern short GetKeyState(int virtualKey);
 
     public override void OnTick()
     {

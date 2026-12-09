@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "violet-code",
+  "name": "Violet Code",
+  "author": "OBSO Digital",
+  "description": "Violet streams of code falling down the key columns.",
+  "category": "neon",
+  "palette": ["#12002B", "#5A189A", "#9D4EDD", "#E0AAFF"],
+  "effect": "matrix",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.7
+}

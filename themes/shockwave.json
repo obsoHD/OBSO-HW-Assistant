@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "shockwave",
+  "name": "Shockwave",
+  "author": "OBSO Digital",
+  "description": "Red and yellow rings bursting from the middle of the setup and rolling across every device.",
+  "category": "party",
+  "palette": ["#FF1A1A", "#FFC400"],
+  "effect": "shockwave",
+  "speed": 0.55,
+  "brightness": 1,
+  "intensity": 0.45
+}

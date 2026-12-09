@@ -93,4 +93,42 @@ public static class EffectKit
 
     /// <summary>Speed 0..1 as a gentle multiplier, 0.25x .. 4x.</summary>
     public static double Rate(double speed) => Math.Pow(16, Math.Clamp(speed, 0, 1)) / 4;
+
+    /// <summary>
+    /// True when a zone is a straight run or a single LED (or empty): effects that upgraded to 2-D
+    /// draw those exactly as their 1-D strip, so strips keep their look byte for byte.
+    /// </summary>
+    public static bool IsLinear(ReadOnlySpan<LedPoint> points) =>
+        points.IsEmpty || points[0].Shape is LayoutShape.Strip or LayoutShape.Point;
+
+    /// <summary>Height within the LED's own zone, 0 = bottom .. 1 = top; along a strip, from its first LED.</summary>
+    public static double Rise(in LedPoint p) => p.Shape is LayoutShape.Strip or LayoutShape.Point ? p.T : 1 - p.V;
+
+    /// <summary>
+    /// A per-LED random seed from where the LED is, so two devices don't sparkle in lockstep the way
+    /// seeding by LED index would.
+    /// </summary>
+    public static int Seed(in LedPoint p) =>
+        (int)Hash((int)(p.X * 65536), (int)(p.Y * 65536), (int)(p.U * 4096) ^ (p.Index << 12));
+
+    /// <summary>The canvas rectangle a zone's LEDs cover (min x, min y, width, height); never zero-sized.</summary>
+    public static (double X, double Y, double W, double H) Bounds(ReadOnlySpan<LedPoint> points)
+    {
+        if (points.IsEmpty) return (0, 0, 1, 1);
+        double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+        foreach (ref readonly var p in points)
+        {
+            x0 = Math.Min(x0, p.X); y0 = Math.Min(y0, p.Y);
+            x1 = Math.Max(x1, p.X); y1 = Math.Max(y1, p.Y);
+        }
+        const double min = 0.01; // a single LED or a flat strip still gets some room
+        double w = Math.Max(min, x1 - x0), h = Math.Max(min, y1 - y0);
+        return (x0 - (w - (x1 - x0)) / 2, y0 - (h - (y1 - y0)) / 2, w, h);
+    }
+
+    /// <summary>Fractional part, always 0..1 (also for negative numbers).</summary>
+    public static double Frac(double x) => x - Math.Floor(x);
+
+    /// <summary>A whole number from a double without overflow surprises (clamped to ±1e9).</summary>
+    public static int Floor(double x) => (int)Math.Floor(Math.Clamp(x, -1e9, 1e9));
 }
