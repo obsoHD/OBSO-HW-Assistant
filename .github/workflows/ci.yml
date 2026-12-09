@@ -51,8 +51,20 @@ jobs:
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress }
           if (-not (Test-Path $iscc)) { throw 'ISCC.exe not found' }
-          & $iscc "/DAppVersion=0.0.0-ci" "/DPublishDir=$PWD\publish" installer\ObsoHwAssistant.iss
+          & $iscc "/DAppVersion=0.2.0-dev.$env:RUN_NUMBER" "/DPublishDir=$PWD\publish" installer\ObsoHwAssistant.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+      # Test builds of develop/main, so the app can be installed and tried before a release.
+      # Not a release: unsigned, kept for 14 days, only on pushes (not pull requests).
+      - name: Upload test installer
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-installer
+          path: installer/Output/*.exe
+          retention-days: 14
+          if-no-files-found: error
 
   secrets:
     name: Secret scan
