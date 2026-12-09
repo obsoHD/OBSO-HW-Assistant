@@ -94,7 +94,7 @@ First wave of native drivers:
 
 | Device | Connection | Status |
 |---|---|---|
-| Corsair iCUE LINK System Hub (LINK fans, ARGB adapters) | USB `1B1C:0C3F` | 🧪 [Preview: lighting tested on one QX fan](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9). A cooling guard refuses hubs with a pump or unknown device and hands the hub back to its own fan curves if a fan slows down |
+| Corsair iCUE LINK System Hub (LINK fans, ARGB adapters) | USB `1B1C:0C3F` | 🧪 [Preview: lighting tested on one QX fan](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9). A cooling guard refuses hubs with a pump or unknown device and hands the hub back to its own fan curves if a fan nearly stops |
 | ASUS Aura USB controller (AULA3: board LEDs, ARGB and 12 V headers) | USB `0B05:1939` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/10) |
 | Razer BlackWidow V4 keyboard | USB `1532:0287` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/11) |
 | Razer Basilisk V3 mouse | USB `1532:0099` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/12) |

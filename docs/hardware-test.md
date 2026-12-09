@@ -64,4 +64,7 @@ The hub is now `preview`. Still to check, with a **powered** fan and the hub lit
 3. Cooling guard: unplug a spinning fan's power while lit. Within a few seconds the hub should go back
    to its own fan curves and Lighting should show the device as failed with a "Cooling guard" message.
 
-Don't connect a pump or AIO for this test: a hub with any device the driver doesn't know is refused.
+Limits of the guard: it only notices a fan that nearly stops (or stops reporting). If software mode
+pins the fans at a fixed duty instead of following the curves, it won't notice; check that by warming
+the PC up and watching the speeds rise (step 1). Pump behaviour is unverified: don't connect a pump or
+AIO for this test (a hub with any device the driver doesn't know is refused anyway).

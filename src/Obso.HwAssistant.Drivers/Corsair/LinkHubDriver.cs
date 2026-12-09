@@ -11,8 +11,8 @@ namespace Obso.HwAssistant.Drivers.Corsair;
 /// </summary>
 /// <param name="hid">USB HID devices.</param>
 /// <param name="allowUntested">
-/// Read at each open: true keeps a hub that has children we don't know (pumps, AIOs), which is
-/// otherwise refused by the cooling guard. The app wires it to <c>lighting.allowUntestedDrivers</c>.
+/// Read at each open: true keeps a hub the cooling guard would otherwise refuse (children we don't
+/// know, such as pumps, or fan speeds it can't read). The app wires it to <c>lighting.allowUntestedDrivers</c>.
 /// </param>
 public sealed class LinkHubDriver(IHidHost hid, Func<bool>? allowUntested = null) : IDeviceDriver
 {
@@ -25,6 +25,7 @@ public sealed class LinkHubDriver(IHidHost hid, Func<bool>? allowUntested = null
     /// <summary>Also run the cooling guard on a timer while no frames are sent (tests turn it off).</summary>
     internal bool CoolingTimer { get; init; } = true;
 
+    /// <exception cref="DeviceRefusedException">The cooling guard refused the hub; it was left in (or handed back to) hardware mode.</exception>
     public ILightingDevice? Open(DeviceEntry entry, DetectedDevice device)
     {
         ArgumentNullException.ThrowIfNull(entry);
@@ -56,22 +57,24 @@ public sealed class LinkHubDriver(IHidHost hid, Func<bool>? allowUntested = null
             hub.Dispose();
             return null;
         }
-        bool kept;
+        bool kept = false;
+        string? refusal = null;
         try
         {
-            kept = hub.Initialize(allowUnknownChildren: allowUntested?.Invoke() ?? false);
+            refusal = hub.Initialize(allowUntested: allowUntested?.Invoke() ?? false);
+            kept = refusal is null;
         }
         catch (IOException)
         {
-            kept = false;
+            // Stopped answering part-way: treated like a hub that isn't there, so it is tried again later.
         }
-        if (!kept)
+        finally
         {
-            // Dispose hands the hub back to hardware mode.
-            hub.Dispose();
-            return null;
+            // Any failure, IOException or not: Dispose hands the hub back if it was switched to software mode.
+            if (!kept) hub.Dispose();
         }
-        return hub;
+        if (refusal is not null) throw new DeviceRefusedException(refusal);
+        return kept ? hub : null;
     }
 
     /// <summary>
