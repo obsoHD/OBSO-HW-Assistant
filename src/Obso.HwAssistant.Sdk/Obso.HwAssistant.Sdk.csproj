@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Public contracts for OBSO HW Assistant: colours, lighting themes, effects and device drivers.
+    Pure .NET, no UI and no Windows-only APIs, so drivers, effects and tools can be built and
+    tested against it on their own.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Obso.HwAssistant.Sdk</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+</Project>

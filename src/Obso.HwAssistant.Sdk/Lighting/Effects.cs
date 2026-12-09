@@ -1,0 +1,130 @@
+namespace Obso.HwAssistant.Sdk.Lighting;
+
+/// <summary>
+/// Everything an effect needs to draw one frame.
+/// </summary>
+/// <param name="Time">Seconds since the effect started.</param>
+/// <param name="Palette">The theme's colours, at least one.</param>
+/// <param name="Speed">0 (slowest) .. 1 (fastest).</param>
+/// <param name="Brightness">0 .. 1, applied by the effect to every LED.</param>
+/// <param name="Sensor">The theme's sensor mapped to 0..1, or null when there is no reading.</param>
+public readonly record struct EffectFrame(double Time, IReadOnlyList<Rgb> Palette, double Speed, double Brightness, double? Sensor);
+
+/// <summary>
+/// A lighting effect: a pure function from (frame, LED index) to colour. Effects keep no state
+/// between frames and allocate nothing per frame, so one instance can drive every device at once.
+/// </summary>
+public interface ILightingEffect
+{
+    /// <summary>Stable id used in theme files, e.g. "wave".</summary>
+    string Id { get; }
+    string Name { get; }
+    string Description { get; }
+    /// <summary>Fills <paramref name="leds"/> (one strip, index 0 = first LED) for this frame.</summary>
+    void Render(in EffectFrame frame, Span<Rgb> leds);
+}
+
+/// <summary>The built-in effects, looked up by id.</summary>
+public static class Effects
+{
+    public static IReadOnlyList<ILightingEffect> All { get; } =
+    [
+        new StaticEffect(), new BreathingEffect(), new CycleEffect(), new WaveEffect(), new SensorEffect(),
+    ];
+
+    public static ILightingEffect? Find(string? id) =>
+        All.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Colour at position t (0..1) along the palette as a smooth gradient. wrap = loop back to the first colour.</summary>
+    public static Rgb Gradient(IReadOnlyList<Rgb> palette, double t, bool wrap)
+    {
+        int n = palette.Count;
+        if (n == 0) return Rgb.Black;
+        if (n == 1) return palette[0];
+        t = wrap ? t - Math.Floor(t) : Math.Clamp(t, 0, 1);
+        double pos = t * (wrap ? n : n - 1);
+        int i = (int)Math.Floor(pos);
+        double f = pos - i;
+        var a = palette[i % n];
+        var b = palette[(i + 1) % n];
+        return Rgb.Lerp(a, b, f);
+    }
+
+    /// <summary>Maps speed 0..1 to cycles per second (0.05 .. 1 Hz, roughly exponential).</summary>
+    public static double Hz(double speed) => 0.05 * Math.Pow(20, Math.Clamp(speed, 0, 1));
+}
+
+/// <summary>Holds the palette as a gradient across the strip; a single colour fills it.</summary>
+public sealed class StaticEffect : ILightingEffect
+{
+    public string Id => "static";
+    public string Name => "Static";
+    public string Description => "Solid colour, or the palette spread across the LEDs.";
+    public void Render(in EffectFrame frame, Span<Rgb> leds)
+    {
+        var f = frame;
+        for (int i = 0; i < leds.Length; i++)
+            leds[i] = Effects.Gradient(f.Palette, leds.Length == 1 ? 0 : (double)i / (leds.Length - 1), wrap: false).Scale(f.Brightness);
+    }
+}
+
+/// <summary>Fades in and out, moving to the next palette colour on every breath.</summary>
+public sealed class BreathingEffect : ILightingEffect
+{
+    public string Id => "breathing";
+    public string Name => "Breathing";
+    public string Description => "Fades in and out, one palette colour per breath.";
+    public void Render(in EffectFrame frame, Span<Rgb> leds)
+    {
+        var f = frame;
+        double cycles = f.Time * Effects.Hz(f.Speed);
+        int idx = (int)Math.Floor(cycles) % f.Palette.Count;
+        double level = 0.5 - 0.5 * Math.Cos(2 * Math.PI * (cycles - Math.Floor(cycles))); // 0 → 1 → 0
+        var c = f.Palette[idx].Scale(level * f.Brightness);
+        leds.Fill(c);
+    }
+}
+
+/// <summary>The whole strip blends smoothly through the palette.</summary>
+public sealed class CycleEffect : ILightingEffect
+{
+    public string Id => "cycle";
+    public string Name => "Colour cycle";
+    public string Description => "All LEDs blend through the palette together.";
+    public void Render(in EffectFrame frame, Span<Rgb> leds) =>
+        leds.Fill(Effects.Gradient(frame.Palette, frame.Time * Effects.Hz(frame.Speed) / Math.Max(1, frame.Palette.Count), wrap: true).Scale(frame.Brightness));
+}
+
+/// <summary>The palette gradient travels along the strip.</summary>
+public sealed class WaveEffect : ILightingEffect
+{
+    public string Id => "wave";
+    public string Name => "Wave";
+    public string Description => "The palette flows along the LEDs.";
+    public void Render(in EffectFrame frame, Span<Rgb> leds)
+    {
+        var f = frame;
+        double shift = f.Time * Effects.Hz(f.Speed) * 0.5;
+        for (int i = 0; i < leds.Length; i++)
+            leds[i] = Effects.Gradient(f.Palette, (double)i / Math.Max(1, leds.Length) - shift, wrap: true).Scale(f.Brightness);
+    }
+}
+
+/// <summary>
+/// Colour follows a sensor: the reading picks a point on the palette gradient (first colour = cold,
+/// last = hot). Without a reading it shows the first colour dimmed, so a missing sensor is visible.
+/// </summary>
+public sealed class SensorEffect : ILightingEffect
+{
+    public string Id => "sensor";
+    public string Name => "Sensor";
+    public string Description => "Colour follows a sensor, e.g. CPU temperature.";
+    public void Render(in EffectFrame frame, Span<Rgb> leds)
+    {
+        var f = frame;
+        var c = f.Sensor is { } v
+            ? Effects.Gradient(f.Palette, v, wrap: false).Scale(f.Brightness)
+            : f.Palette[0].Scale(f.Brightness * 0.3);
+        leds.Fill(c);
+    }
+}
