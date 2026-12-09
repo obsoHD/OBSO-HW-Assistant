@@ -50,8 +50,10 @@ public partial class MainWindow : Window
     void RestorePlacement()
     {
         var w = _app.Settings.Window;
-        Width = Math.Max(MinWidth, double.IsFinite(w.Width) ? w.Width : Width);
-        Height = Math.Max(MinHeight, double.IsFinite(w.Height) ? w.Height : Height);
+        // Between the minimum size and the screens there are now (a saved size can come from a bigger monitor)
+        double maxW = Math.Max(MinWidth, SystemParameters.VirtualScreenWidth), maxH = Math.Max(MinHeight, SystemParameters.VirtualScreenHeight);
+        Width = Math.Clamp(double.IsFinite(w.Width) ? w.Width : Width, MinWidth, maxW);
+        Height = Math.Clamp(double.IsFinite(w.Height) ? w.Height : Height, MinHeight, maxH);
         if (w.Left is { } left && w.Top is { } top && OnSomeScreen(left, top, Width))
         {
             WindowStartupLocation = WindowStartupLocation.Manual;

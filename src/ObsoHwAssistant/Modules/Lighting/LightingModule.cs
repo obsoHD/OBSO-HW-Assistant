@@ -95,6 +95,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     // Per-game theme in use right now (UI thread), or null. See ApplyGameTheme.
     string? _gameThemeId;
+    readonly GameThemeOverride _gameOverride = new();
     /// <summary>The theme the running game asked for, while it runs.</summary>
     public LightingTheme? GameTheme => _gameThemeId is { } id ? Library.Find(id)?.Theme : null;
     /// <summary>What the lights show: the game's theme while one with a theme runs, else the active theme.</summary>
@@ -110,6 +111,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         _engine = new LightingEngine { Fps = Math.Clamp(App.Settings.Lighting.Fps, 10, 60) };
         _engine.DeviceFailed += OnDeviceFailed;
         _gameThemeId = null;
+        _gameOverride.Reset();
         _engine.SetTheme(ActiveTheme);
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -472,7 +474,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     /// <summary>The dimming schedule was edited (UI thread).</summary>
     public void ScheduleChanged()
     {
-        App.SettingsEdited();
+        App.SaveSoon(); // the slider fires on every step: no app-wide refresh
         ApplySchedule();
     }
 
@@ -528,8 +530,14 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         }
     }
 
+    /// <summary>
+    /// The user picked a theme (gallery, tray, hotkey). It is shown even while a game with its own
+    /// theme runs, until that game exits.
+    /// </summary>
     public void SetActive(string id)
     {
+        _gameOverride.UserPicked();
+        _gameThemeId = null;
         var s = App.Settings.Lighting;
         s.ActiveThemeId = id;
         s.RecentThemes.Remove(id);
@@ -540,16 +548,8 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         _engine?.SetTheme(EffectiveTheme);
     }
 
-    /// <summary>"eldenring.exe", "C:\Games\eldenring.exe" or "EldenRing" → "eldenring"; null if nothing is left.</summary>
-    public static string? GameKey(string? exe)
-    {
-        if (string.IsNullOrWhiteSpace(exe)) return null;
-        var name = exe.Trim().Replace('/', '\\');
-        name = name[(name.LastIndexOf('\\') + 1)..]; // a file name only: paths are never stored
-        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-        name = name.Trim().ToLowerInvariant();
-        return name.Length is > 0 and <= 100 && name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) < 0 ? name : null;
-    }
+    /// <summary>A game's settings key: its exe name in lower case, no ".exe", no path. See <see cref="GameThemes.Key"/>.</summary>
+    public static string? GameKey(string? exe) => GameThemes.Key(exe);
 
     /// <summary>Gives a game (by exe name) its own theme, or removes it with null. Applies at once if it is running.</summary>
     public void SetGameTheme(string exe, string? themeId)
@@ -567,10 +567,10 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     /// </summary>
     void ApplyGameTheme()
     {
-        string? id = null;
-        if (App.Game?.Exe is { } exe && GameKey(exe) is { } key
-            && App.Settings.Lighting.GameThemes.TryGetValue(key, out var themeId) && Library.Find(themeId) is not null)
-            id = themeId;
+        var key = GameKey(App.Game?.Exe);
+        string? mapped = key is not null && App.Settings.Lighting.GameThemes.TryGetValue(key, out var themeId)
+            && Library.Find(themeId) is not null ? themeId : null;
+        var id = _gameOverride.Update(key, mapped); // null after an explicit pick, until the game changes
         if (id == _gameThemeId) return;
         _gameThemeId = id;
         _engine?.SetTheme(EffectiveTheme);
@@ -581,7 +581,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
         var themes = Library.Themes;
         if (themes.Count == 0) return;
-        int i = themes.FindIndex(t => t.Theme.Id == ActiveTheme?.Id);
+        int i = themes.FindIndex(t => t.Theme.Id == EffectiveTheme?.Id); // from what the lights show
         int next = ((i < 0 ? 0 : i + direction) % themes.Count + themes.Count) % themes.Count;
         SetActive(themes[next].Theme.Id);
     }
@@ -590,7 +590,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     public IReadOnlyList<LightingTheme> RecentThemes()
     {
         var ids = new List<string>();
-        if (ActiveTheme is { } a) ids.Add(a.Id);
+        if (EffectiveTheme is { } a) ids.Add(a.Id);
         ids.AddRange(App.Settings.Lighting.RecentThemes);
         return ids.Distinct().Select(id => Library.Find(id)?.Theme).OfType<LightingTheme>()
             .Take(Services.LightingSettings.MaxRecentThemes).ToList();

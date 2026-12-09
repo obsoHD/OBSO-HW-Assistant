@@ -94,9 +94,11 @@ public partial class SettingsPage : UserControl
 
     void HotkeysEdited()
     {
-        _app.Hotkeys.Apply();
+        _app.Hotkeys.Apply(); // registers now, so a taken shortcut is reported straight away
         _app.SettingsEdited();
         RefreshHotkeys();
+        // Still recording in a box: let go again, or the next shortcut typed would never reach it
+        if (HotkeyList.IsKeyboardFocusWithin) _app.Hotkeys.Suspend();
     }
 
     void RefreshHotkeys()
