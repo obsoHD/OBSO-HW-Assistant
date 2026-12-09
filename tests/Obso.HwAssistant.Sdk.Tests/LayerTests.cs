@@ -195,6 +195,62 @@ public class LayerTests(ITestOutputHelper output)
     {
         Assert.True(ThemeFile.Parse("""{ "schema": 1, "id": "st", "name": "S", "palette": ["#FFFFFF"], "layers": [ {}, { "mask": ["w"] } ] }""").IsStill);
         Assert.False(ThemeFile.Parse("""{ "schema": 1, "id": "st", "name": "S", "palette": ["#FFFFFF"], "layers": [ {}, { "effect": "comet" } ] }""").IsStill);
+        Assert.False(new LightingTheme().IsStill); // not validated yet: refreshed at full rate, never too slowly
+    }
+
+    /// <summary>A keyboard that records any frame lighting a key other than "w".</summary>
+    sealed class WatchedKeyboard : ILightingDevice
+    {
+        public volatile bool LitOutsideMask;
+        public int Frames;
+        public string Name => "Watched";
+        public DeviceKind Kind => DeviceKind.Keyboard;
+        public IReadOnlyList<LightingZone> Zones { get; } = [new("keys", 4)];
+        public void SetZone(int zone, ReadOnlySpan<Rgb> leds)
+        {
+            for (int i = 0; i < leds.Length; i++)
+                if (i != 1 && leds[i] != Rgb.Black) LitOutsideMask = true;
+        }
+        public void Flush() => Interlocked.Increment(ref Frames);
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void Switching_to_a_masked_theme_never_flashes_the_whole_device()
+    {
+        var layout = KeyLayoutFile.Parse("""
+            { "schema": 1, "id": "mini", "name": "Mini", "matrix": { "rows": 1, "cols": 4 },
+              "keys": [ { "key": "q", "row": 0, "col": 0, "x": 0, "y": 0 }, { "key": "w", "row": 0, "col": 1, "x": 1, "y": 0 },
+                        { "key": "e", "row": 0, "col": 2, "x": 2, "y": 0 }, { "key": "r", "row": 0, "col": 3, "x": 3, "y": 0 } ] }
+            """);
+        var masked = ThemeFile.Parse("""
+            { "schema": 1, "id": "keys", "name": "Keys", "palette": ["#000000"], "effect": "static",
+              "layers": [ { }, { "palette": ["#FF0000"], "mask": ["w"] } ] }
+            """);
+        var dark = ThemeFile.Parse("""{ "schema": 1, "id": "dark", "name": "Dark", "palette": ["#000000"], "effect": "static" }""");
+        var kb = new WatchedKeyboard();
+        using var engine = new LightingEngine();
+        engine.Pause(false);
+        engine.Attach(kb, 1, new DeviceGeometry([LedLayout.FromKeys(layout)]));
+        engine.SetTheme(dark);
+
+        bool stop = false;
+        var renderer = new Thread(() =>
+        {
+            double t = 0;
+            while (!Volatile.Read(ref stop)) engine.RenderFrame(t += 0.01);
+        });
+        renderer.Start();
+        for (int i = 0; i < 3000 && !kb.LitOutsideMask; i++)
+        {
+            engine.SetTheme(i % 2 == 0 ? masked : dark);
+            // Re-validating the live theme swaps its resolved layers; frames must stay consistent.
+            if (i % 7 == 0) ThemeFile.Validate(masked);
+        }
+        Volatile.Write(ref stop, true);
+        renderer.Join();
+        Assert.True(kb.Frames > 0);
+        Assert.False(kb.LitOutsideMask, "a frame drew the masked layer on keys outside its mask");
     }
 
     static (LightingEngine Engine, FakeDevice[] Devices) Rig(string theme)

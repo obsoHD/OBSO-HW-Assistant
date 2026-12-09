@@ -60,7 +60,8 @@ public sealed class LightingTheme
     [JsonIgnore] public IReadOnlyList<LayerLook> ResolvedLayers { get; private set; } = [];
 
     /// <summary>True when the theme looks the same frame to frame, so the engine can refresh it slowly.</summary>
-    [JsonIgnore] public bool IsStill { get; private set; } = true;
+    /// <remarks>False until the theme is validated, so an unvalidated theme is never under-refreshed.</remarks>
+    [JsonIgnore] public bool IsStill { get; private set; }
 
     /// <summary>The parsed palette. Valid after <see cref="ThemeFile.Parse(byte[])"/>.</summary>
     [JsonIgnore] public IReadOnlyList<Rgb> Colors { get; private set; } = [Rgb.Black];
