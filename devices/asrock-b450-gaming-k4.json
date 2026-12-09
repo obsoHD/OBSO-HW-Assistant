@@ -14,6 +14,10 @@
       ]
     }
   },
-  "notes": "SMBus Polychrome controller. SignalRGB doesn't support this board; the register map still has to be confirmed before anything is written.",
+  "params": {
+    "smbusAddress": "0x6A",
+    "zones": "0 1 5"
+  },
+  "notes": "Polychrome controller at SMBus 0x6A, V1 or V2 by firmware (read first). Zones: RGB LED 1/2 headers, ARGB header; onboard zones unconfirmed. The app has no SMBus host yet, so nothing is opened.",
   "source": "https://github.com/obsoHD/OBSO-HW-Assistant/issues/29"
 }
