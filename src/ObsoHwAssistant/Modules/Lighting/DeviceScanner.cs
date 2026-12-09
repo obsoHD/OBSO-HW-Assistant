@@ -4,6 +4,7 @@ using System.Management;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Obso.HwAssistant.Sdk.Devices;
+using Obso.HwAssistant.Sdk.Lighting;
 
 namespace ObsoHwAssistant.Modules.Lighting;
 
@@ -45,6 +46,35 @@ public static partial class DeviceScanner
             catch (Exception e) { _databaseProblems.Add($"{name}: {e.Message}"); }
         }
         return db;
+    }
+
+    static readonly Dictionary<string, KeyLayout?> _layouts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The built-in key-geometry file an entry names (devices/layouts/&lt;id&gt;.json in the repo), or
+    /// null if it has none or the file is missing or invalid (the problem is added to
+    /// <see cref="DatabaseProblems"/>; the device then gets a plain grid). UI thread.
+    /// </summary>
+    public static KeyLayout? LayoutFor(DeviceEntry entry)
+    {
+        if (entry.Layout is not { } id) return null;
+        if (_layouts.TryGetValue(id, out var cached)) return cached;
+        KeyLayout? layout = null;
+        var name = $"ObsoHwAssistant.layouts.{id}.json";
+        try
+        {
+            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
+            if (s is null) _databaseProblems.Add($"{entry.Id}: layout '{id}' is missing.");
+            else
+            {
+                using var ms = new MemoryStream();
+                s.CopyTo(ms);
+                layout = KeyLayoutFile.Parse(ms.ToArray());
+            }
+        }
+        catch (Exception e) { _databaseProblems.Add($"{name}: {e.Message}"); }
+        _layouts[id] = layout;
+        return layout;
     }
 
     public static SystemInventory Inventory()
