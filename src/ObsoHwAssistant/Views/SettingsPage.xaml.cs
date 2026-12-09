@@ -162,11 +162,12 @@ public partial class SettingsPage : UserControl
         foreach (var r in active)
         {
             var name = r.App;
+            var shown = r.DisplayName;
             var what = r.IsDynamicLighting ? "Windows Dynamic Lighting switched off"
                 : string.Join(", ", r.Services.Select(x => $"service \"{x.Name}\" (was {Obso.HwAssistant.Sdk.Devices.TakeoverPlan.Words(x.OriginalStart)})")
                     .Concat(r.Processes.Select(x => $"{x.Name} closed")));
             var back = new Button { Content = "Hand back", Style = (Style)FindResource("GhostButton"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
-            System.Windows.Automation.AutomationProperties.SetName(back, $"Hand back to {name}");
+            System.Windows.Automation.AutomationProperties.SetName(back, $"Hand back to {shown}");
             back.Click += async (_, _) =>
             {
                 back.IsEnabled = false;
@@ -184,7 +185,7 @@ public partial class SettingsPage : UserControl
                     {
                         Children =
                         {
-                            new TextBlock { Text = name, Style = (Style)FindResource("ItemTitle") },
+                            new TextBlock { Text = shown, Style = (Style)FindResource("ItemTitle") },
                             new TextBlock { Text = $"Since {r.TakenUtc.ToLocalTime():g}: {what}.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
                         },
                     },

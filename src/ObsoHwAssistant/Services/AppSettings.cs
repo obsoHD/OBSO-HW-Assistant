@@ -291,7 +291,7 @@ public sealed class AppSettings
                 s.Window ??= new(); s.Window.LastPage ??= "";
                 s.Updates ??= new(); s.Updates.LatestVersion ??= ""; s.Updates.NotifiedVersion ??= "";
                 s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= []; s.Lighting.RecentThemes ??= [];
-                s.Lighting.Takeovers = Obso.HwAssistant.Sdk.Devices.Takeovers.Repair(s.Lighting.Takeovers);
+                s.Lighting.Takeovers = Obso.HwAssistant.Sdk.Devices.Takeovers.Repair(s.Lighting.Takeovers, WindowsProcessControl.RelaunchRoots);
                 // JSON gives a case-sensitive dictionary with keys as typed: rebuild it with normalised keys
                 s.Lighting.GameThemes = Obso.HwAssistant.Sdk.Lighting.GameThemes.Normalize(s.Lighting.GameThemes);
                 // Upgrading from CPU Mode: keep the features those users already had, which are
