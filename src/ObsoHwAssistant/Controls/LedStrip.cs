@@ -31,7 +31,7 @@ public sealed class LedStrip : UniformGrid
     public void Render(LightingTheme theme, double time, double? sensor)
     {
         var effect = Effects.Find(theme.Effect) ?? Effects.All[0];
-        effect.Render(new EffectFrame(time, theme.Colors, theme.Speed, theme.Brightness, sensor), _leds);
+        effect.Render(new EffectFrame(time, theme.Colors, theme.Speed, theme.Brightness, sensor, theme.Intensity), _leds);
         for (int i = 0; i < _leds.Length; i++)
         {
             var c = _leds[i];

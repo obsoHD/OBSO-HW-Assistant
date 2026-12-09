@@ -25,6 +25,10 @@ public sealed class LightingTheme
     public string Effect { get; set; } = "static";
     public double Speed { get; set; } = 0.5;
     public double Brightness { get; set; } = 1.0;
+    /// <summary>The effect's extra knob, 0..1 (density, flame height…). Optional, default 0.5.</summary>
+    public double Intensity { get; set; } = 0.5;
+    /// <summary>Gallery group, one of <see cref="ThemeFile.Categories"/>. Optional.</summary>
+    public string? Category { get; set; }
     /// <summary>For the "sensor" effect: which reading drives the colour, e.g. "cpu.temp".</summary>
     public string? Sensor { get; set; }
     /// <summary>Sensor value shown as the first palette colour.</summary>
@@ -56,6 +60,9 @@ public static partial class ThemeFile
 
     /// <summary>Sensor keys a theme may name. Hosts map these to real readings.</summary>
     public static readonly IReadOnlyList<string> SensorKeys = ["cpu.temp", "cpu.load", "cpu.power", "gpu.temp", "gpu.load", "fan.max"];
+
+    /// <summary>Gallery groups, in display order.</summary>
+    public static readonly IReadOnlyList<string> Categories = ["signature", "nature", "ambient", "party", "neon", "seasonal", "sensor"];
 
     static readonly JsonSerializerOptions Options = new()
     {
@@ -111,10 +118,14 @@ public static partial class ThemeFile
         if (Effects.Find(t.Effect) is not { } effect)
             throw new ThemeException($"Unknown effect '{t.Effect}'. Known: {string.Join(", ", Effects.All.Select(e => e.Id))}.");
         t.Effect = effect.Id;
-        if (!double.IsFinite(t.Speed) || !double.IsFinite(t.Brightness) || !double.IsFinite(t.SensorMin) || !double.IsFinite(t.SensorMax))
+        if (!double.IsFinite(t.Speed) || !double.IsFinite(t.Brightness) || !double.IsFinite(t.Intensity) || !double.IsFinite(t.SensorMin) || !double.IsFinite(t.SensorMax))
             throw new ThemeException("Theme numbers must be finite.");
         t.Speed = Math.Clamp(t.Speed, 0, 1);
         t.Brightness = Math.Clamp(t.Brightness, 0, 1);
+        t.Intensity = Math.Clamp(t.Intensity, 0, 1);
+        t.Category = string.IsNullOrWhiteSpace(t.Category) ? null : t.Category.Trim().ToLowerInvariant();
+        if (t.Category is not null && !Categories.Contains(t.Category))
+            throw new ThemeException($"Unknown category '{t.Category}'. Known: {string.Join(", ", Categories)}.");
 
         if (t.Effect == "sensor")
         {
