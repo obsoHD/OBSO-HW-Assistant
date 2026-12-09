@@ -17,6 +17,7 @@ public static class BuiltInDrivers
         new Gpu.PnyGpuDriver(i2c),
         new Gpu.GigabyteVisionDriver(i2c),
         new Gpu.GigabyteMasterDriver(i2c),
+        new Corsair.LinkHubDriver(hid),
     ];
 
     public static DriverRegistry CreateRegistry() => new(Create(new HidSharpHost(), new Nvidia.NvApiI2cHost()));

@@ -4,7 +4,7 @@
   "vendor": "Corsair",
   "product": "iCUE LINK System Hub",
   "kind": "fanHub",
-  "support": "planned",
+  "support": "preview",
   "protocol": "corsair-bragi",
   "match": {
     "usb": [
