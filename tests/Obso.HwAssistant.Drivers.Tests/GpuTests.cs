@@ -382,10 +382,11 @@ public class GpuTests
         {
             var e = DeviceDatabase.Parse(File.ReadAllBytes(file));
             if (!e.Protocol.StartsWith("gpu-i2c-", StringComparison.Ordinal)) continue;
-            // An entry that writes without identifying the controller first stays "planned" (never
-            // opened by the app) until it has been tested on real hardware.
-            bool unprobed = GpuI2c.Probe(e) == false;
-            Assert.Equal(unprobed ? SupportLevel.Planned : SupportLevel.Preview, e.Support);
+            // Planned (never opened by the app until tested on real hardware, #23): an entry that would
+            // write without identifying the controller first, and the multi-zone cards whose packet
+            // details are unconfirmed.
+            bool planned = GpuI2c.Probe(e) == false || e.Protocol == "gpu-i2c-gigabyte-master";
+            Assert.Equal(planned ? SupportLevel.Planned : SupportLevel.Preview, e.Support);
             if (e.Protocol == "gpu-i2c-pny") Assert.NotNull(GpuI2c.Address(e));
             else
             {
