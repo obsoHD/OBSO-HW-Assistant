@@ -60,11 +60,11 @@ public static class DeviceCatalog
 
     public static IReadOnlyList<CatalogEntry> Entries { get; } =
     [
-        new("Razer", "BlackWidow V4", DeviceKind.Keyboard, SupportLevel.Planned, "Per-key RGB over USB HID feature reports.", Usb(0x1532, 0x0287)),
-        new("Razer", "Basilisk V3", DeviceKind.Mouse, SupportLevel.Planned, "Logo, wheel and underglow zones over USB HID.", Usb(0x1532, 0x0099)),
-        new("Corsair", "iCUE LINK System Hub", DeviceKind.FanHub, SupportLevel.Planned, "LINK fans, pumps and adapters: lighting and fan speed.", Usb(0x1B1C, 0x0C3F)),
-        new("ASUS", "Aura LED Controller (AULA3)", DeviceKind.Motherboard, SupportLevel.Planned, "Board LEDs, addressable and 12 V RGB headers.", Usb(0x0B05, 0x1939)),
-        new("NVIDIA", "GeForce RTX 50 (I²C lighting)", DeviceKind.Gpu, SupportLevel.Planned, "Card lighting through the GPU's I²C bus.", new HardwareId(Bus.Pci, 0x10DE, 0x2C02)),
+        new("Razer", "BlackWidow V4", DeviceKind.Keyboard, SupportLevel.Planned, "Per-key RGB: 106 keys + 18 underglow LEDs, Razer 91-byte feature reports on interface 3.", Usb(0x1532, 0x0287)),
+        new("Razer", "Basilisk V3", DeviceKind.Mouse, SupportLevel.Planned, "11 LEDs (logo, wheel, underglow), Razer 91-byte feature reports on interface 3.", Usb(0x1532, 0x0099)),
+        new("Corsair", "iCUE LINK System Hub", DeviceKind.FanHub, SupportLevel.Planned, "LINK fans, pumps and adapters: lighting and fan speed (Corsair Bragi protocol).", Usb(0x1B1C, 0x0C3F)),
+        new("ASUS", "Aura LED Controller (AULA3)", DeviceKind.Motherboard, SupportLevel.Planned, "Board LEDs, addressable (ARGB) and 12 V RGB headers, 65-byte HID reports on interface 2.", Usb(0x0B05, 0x1939)),
+        new("Gainward", "GeForce RTX 5080 Phoenix", DeviceKind.Gpu, SupportLevel.Planned, "Single-zone card lighting over the GPU's I²C bus (address 0x49, PNY-style registers).", new HardwareId(Bus.Pci, 0x10DE, 0x2C02)),
     ];
 
     public static CatalogEntry? Find(HardwareId id) => Entries.FirstOrDefault(e => e.Ids.Contains(id));
