@@ -41,7 +41,7 @@
             </Border>
             <StackPanel x:Name="FanList"/>
             <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" MaxWidth="{StaticResource ReadableWidth}" HorizontalAlignment="Left"
-                       Text="Fans are listed by motherboard header; a header without a fan shows no speed. Corsair iCUE LINK hub fans will appear here once the hub driver passes its hardware test (#23)."/>
+                       Text="Fans are listed by motherboard header; a header without a fan shows no speed. Corsair iCUE LINK hub fans appear here while the hub is lit in Lighting; their speeds can be read but not set yet (#23)."/>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

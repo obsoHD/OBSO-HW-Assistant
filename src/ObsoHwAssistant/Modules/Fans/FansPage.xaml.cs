@@ -114,7 +114,7 @@ public partial class FansPage : UserControl
         else if (fans.Count == 0)
             ShowStatus("No fans found", !Environment.IsPrivilegedProcess
                 ? "Motherboard fan headers can only be read while OBSO HW Assistant runs as administrator. Restart it and accept the Windows prompt."
-                : "Neither the motherboard nor a fan hub reported a fan. Corsair iCUE LINK hub support is still waiting for a hardware test (#23).");
+                : "Neither the motherboard nor a fan hub reported a fan. Corsair iCUE LINK hub fans appear here while the hub is lit in Lighting.");
         else Status.Visibility = Visibility.Collapsed;
         foreach (var f in fans) FanList.Children.Add(BuildCard(f));
         UpdateLive();
