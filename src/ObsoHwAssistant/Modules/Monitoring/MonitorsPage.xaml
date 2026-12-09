@@ -2,30 +2,38 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:ObsoHwAssistant.Controls">
-    <ScrollViewer>
-        <StackPanel Margin="28,22,28,28">
+    <ScrollViewer Style="{StaticResource PageScroll}">
+        <StackPanel Style="{StaticResource PageBody}">
             <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Bottom">
-                    <Button x:Name="EditButton" Style="{StaticResource GhostButton}" Content="Edit tiles" Click="Edit_Click" Margin="0,0,8,0"/>
-                    <Button Style="{StaticResource GhostButton}" Content="+ Add monitor" Click="Add_Click"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="EditButton" Style="{StaticResource GhostButton}" Content="Edit tiles" Click="Edit_Click" Margin="0,0,8,0"
+                            ToolTip="Rename, reorder or remove tiles"/>
+                    <Button Style="{StaticResource GhostButton}" Content="+ Add tile" Click="Add_Click" AutomationProperties.Name="Add tile"/>
                 </StackPanel>
                 <TextBlock Text="Monitors" Style="{StaticResource H1}"/>
             </DockPanel>
-            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" Text="Pin any sensor on this PC: temperatures, clocks, fan speeds, power, network speed."/>
+            <TextBlock Style="{StaticResource PageIntro}" Text="Pin any sensor on this PC as a tile: temperatures, clocks, fan speeds, power, network speed."/>
 
-            <WrapPanel x:Name="Tiles" Margin="0,16,0,0"/>
-            <TextBlock x:Name="SensorWarning" Style="{StaticResource Hint}" Foreground="#ffc850" Margin="0,2,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
-            <Button x:Name="ResetButton" Style="{StaticResource LinkButton}" Content="Reset to default tiles" Click="Reset_Click" HorizontalAlignment="Left" Visibility="Collapsed"/>
+            <Border x:Name="SensorWarning" Style="{StaticResource WarnBanner}" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock x:Name="SensorWarningTitle" Style="{StaticResource BannerTitle}" Foreground="{StaticResource WarnText}"/>
+                    <TextBlock x:Name="SensorWarningText" Style="{StaticResource Hint}" Foreground="{StaticResource Text2}" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Border>
 
-            <Border x:Name="Picker" Style="{StaticResource CardBorder}" Margin="0,6,0,0" Visibility="Collapsed">
+            <WrapPanel x:Name="Tiles"/>
+            <Button x:Name="ResetButton" Style="{StaticResource LinkButton}" Content="Reset to the default tiles" Click="Reset_Click" HorizontalAlignment="Left" Margin="0,0,0,10" Visibility="Collapsed"/>
+
+            <Border x:Name="Picker" Style="{StaticResource CardBorder}" Margin="0,2,0,0" Visibility="Collapsed">
                 <StackPanel>
                     <DockPanel>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Done" Click="PickerDone_Click"/>
-                        <TextBlock Text="Add a monitor" Style="{StaticResource H2}" Margin="0" VerticalAlignment="Center"/>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Done" Click="PickerDone_Click" AutomationProperties.Name="Close the sensor list"/>
+                        <TextBlock Text="Add a tile" Style="{StaticResource H2}" Margin="0" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <TextBlock Text="Search" Style="{StaticResource Label}"/>
-                    <TextBox x:Name="PickerSearch" TextChanged="PickerSearch_Changed"/>
-                    <ScrollViewer MaxHeight="340" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
+                    <TextBlock x:Name="PickerSearchLabel" Text="Search sensors" Style="{StaticResource Label}"/>
+                    <TextBox x:Name="PickerSearch" TextChanged="PickerSearch_Changed" AutomationProperties.LabeledBy="{Binding ElementName=PickerSearchLabel}"
+                             ToolTip="Matches the sensor, its hardware and its kind, e.g. &quot;gpu temp&quot;"/>
+                    <ScrollViewer MaxHeight="340" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" IsTabStop="False">
                         <StackPanel x:Name="PickerList"/>
                     </ScrollViewer>
                     <TextBlock x:Name="PickerCount" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
@@ -33,7 +41,7 @@
             </Border>
 
             <DockPanel Margin="0,22,0,10">
-                <Border DockPanel.Dock="Right" Style="{StaticResource SegGroup}">
+                <Border DockPanel.Dock="Right" Style="{StaticResource SegGroup}" AutomationProperties.Name="History range">
                     <StackPanel Orientation="Horizontal">
                         <RadioButton Style="{StaticResource SegButton}" GroupName="range" Content="5 min" Tag="5" Checked="Range_Checked"/>
                         <RadioButton Style="{StaticResource SegButton}" GroupName="range" Content="15 min" Tag="15" IsChecked="True" Checked="Range_Checked"/>

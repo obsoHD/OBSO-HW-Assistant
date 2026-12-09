@@ -29,7 +29,7 @@ public sealed class HistoryChart : FrameworkElement
 
     static readonly Typeface Ui = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     static readonly Typeface UiBold = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
-    static readonly Brush Text = Frozen("#ffffff"), Text2 = Frozen("#c3c2b7"), Muted = Frozen("#8a8980"),
+    static readonly Brush Text = Frozen("#ffffff"), Text2 = Frozen("#c3c2b7"), Muted = Frozen("#9a9990"),
         Grid = Frozen("#383835"), Surface = Frozen("#1a1a19"), TipBg = Frozen("#2c2c2a");
 
     const double PadLeft = 40, PadRight = 70, PadTop = 30, PadBottom = 20;
