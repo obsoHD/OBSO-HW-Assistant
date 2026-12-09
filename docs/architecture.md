@@ -519,12 +519,22 @@ user switched the device on; the Lighting page says the driver is waiting for a 
 The Corsair iCUE LINK hub was held back this way until its lighting was tested on one QX fan (#23). It
 is now `preview`, but taking over its lighting (software mode) may still stop its stored fan and pump
 curves: that fan had no power, so fan speeds in software mode are unverified. The driver guards against
-this itself (`LinkHubDevice`): it refuses a hub with any child it doesn't know (a pump or AIO above
-all), reading the child list before switching modes when the hub allows it; it notes fan speeds before
-the switch; and every couple of seconds (from `Flush`, and from a timer while no frames are sent) it
-hands the hub back to hardware mode and stops lighting if a fan that was spinning above 300 rpm drops
-below 60 % of that or stops reporting. The developer setting below also lets it keep a hub with
-unknown children; the speed check stays on.
+this itself (`LinkHubDevice`):
+
+- It refuses a hub with any child it doesn't know (a pump or AIO above all), reading the child list
+  before switching modes when the hub allows it, so such a hub is usually never touched.
+- It notes fan speeds before the switch (or just after, if they read as invalid) and refuses the hub
+  if they can't be read at all. Fans at or below 300 rpm then (unpowered) are not watched.
+- Every couple of seconds (from `Flush`, and from a timer while no frames are sent) it reads the speeds
+  again. A watched fan that reads 0, has no reading, or is below 300 rpm (or 60 % of its starting
+  speed, if lower) on two checks in a row, or three failed reads in a row, hands the hub back to
+  hardware mode; `Flush` then throws with the reason, so the engine drops the device and the Lighting
+  page shows it.
+- A refusal is a `DeviceRefusedException` from `Open`: shown as failed with its reason and not retried
+  on each rescan. A refused hub that was never switched is left as it was found.
+
+The developer setting below also lets it keep a hub with unknown children or unreadable speeds; the
+speed check still runs on the fans it can watch.
 
 For **hardware testing only**, a developer can lift this by editing `settings.json` by hand:
 

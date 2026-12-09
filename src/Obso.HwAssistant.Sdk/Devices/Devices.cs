@@ -86,9 +86,19 @@ public interface IDeviceDriver
     /// <summary>Protocol id that device entries refer to.</summary>
     string Protocol { get; }
     string Name { get; }
-    /// <summary>Takes control of a matched device. Must check it really is that device before writing.</summary>
+    /// <summary>
+    /// Takes control of a matched device. Must check it really is that device before writing.
+    /// Returns null if the device isn't there or doesn't answer (the host may try again later).
+    /// </summary>
+    /// <exception cref="DeviceRefusedException">The device answered but must not be driven; the message says why.</exception>
     ILightingDevice? Open(DeviceEntry entry, DetectedDevice device);
 }
+
+/// <summary>
+/// Thrown by <see cref="IDeviceDriver.Open"/> when a device answered but the driver refuses to drive it
+/// (for safety). The device is left as it was found; the host shows the message and doesn't retry.
+/// </summary>
+public sealed class DeviceRefusedException(string message) : Exception(message);
 
 public enum SupportLevel { Planned, Preview, Supported }
 

@@ -374,7 +374,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
                 ILightingDevice? device = null;
                 string? error = null;
                 try { device = driver.Open(found.Entry, found.Device); }
-                catch (Exception e) { error = e.Message; }
+                catch (Exception e) { error = e.Message; } // a DeviceRefusedException too: shown as failed, not retried on each rescan
                 if (ticket.Cancelled || !ReferenceEquals(engine, _engine))
                 {
                     // Cancelled or stopped while opening: hand the device straight back.
