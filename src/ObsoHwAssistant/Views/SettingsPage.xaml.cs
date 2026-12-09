@@ -45,14 +45,14 @@ public partial class SettingsPage : UserControl
             if (m.IsExtra && !extrasHeader)
             {
                 extrasHeader = true;
-                FeatureList.Children.Add(new TextBlock { Text = "EXTRAS", Style = (Style)FindResource("Hint"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 20, 0, 0) });
+                FeatureList.Children.Add(new TextBlock { Text = "EXTRAS", Style = (Style)FindResource("Caption"), Margin = new Thickness(0, 20, 0, 0) });
                 FeatureList.Children.Add(new TextBlock { Text = "Handy for some setups, off unless you turn them on.", Style = (Style)FindResource("Hint") });
             }
             var module = m;
             var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), Content = m.Name, IsChecked = _app.IsEnabled(m), Margin = new Thickness(0, 10, 0, 0) };
             toggle.Click += (_, _) => _app.SetEnabled(module, toggle.IsChecked == true);
             FeatureList.Children.Add(toggle);
-            FeatureList.Children.Add(new TextBlock { Text = m.Description, Style = (Style)FindResource("Hint"), Margin = new Thickness(52, 2, 0, 0), TextWrapping = TextWrapping.Wrap });
+            FeatureList.Children.Add(new TextBlock { Text = m.Description, Style = (Style)FindResource("Hint"), Margin = (Thickness)FindResource("UnderToggle") });
         }
     }
 
@@ -67,8 +67,9 @@ public partial class SettingsPage : UserControl
             var a = action;
             var binding = _app.Settings.Hotkeys.For(a);
             var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), Content = HotkeyManager.NameOf(a), IsChecked = binding.Enabled, VerticalAlignment = VerticalAlignment.Center };
-            var box = new TextBox { Text = binding.Keys, Width = 170, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Click, then press the shortcut" };
-            var status = new TextBlock { Style = (Style)FindResource("Hint"), Margin = new Thickness(52, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
+            var box = new TextBox { Text = binding.Keys, Width = 170, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Press the new shortcut while this box has focus. Tab moves on." };
+            System.Windows.Automation.AutomationProperties.SetName(box, $"Shortcut for {HotkeyManager.NameOf(a)}");
+            var status = new TextBlock { Style = (Style)FindResource("Hint"), Margin = (Thickness)FindResource("UnderToggle") };
             _hotkeyStatus[a] = status;
             toggle.Click += (_, _) => { binding.Enabled = toggle.IsChecked == true; HotkeysEdited(); };
             box.PreviewKeyDown += (_, e) =>
@@ -107,17 +108,8 @@ public partial class SettingsPage : UserControl
         {
             bool problem = _app.Hotkeys.Problems.TryGetValue(a, out var why);
             status.Text = problem ? why : _app.Hotkeys.IsActive(a) ? "Active." : _app.Settings.Hotkeys.For(a).Enabled ? "Needs Lighting on in Features." : "Off.";
-            status.Foreground = problem ? ErrorBrush : (System.Windows.Media.Brush)FindResource("Text2");
+            status.Foreground = (System.Windows.Media.Brush)FindResource(problem ? "DangerText" : "Muted");
         }
-    }
-
-    static readonly System.Windows.Media.Brush ErrorBrush = Frozen(System.Windows.Media.Color.FromRgb(240, 128, 128));
-
-    static System.Windows.Media.SolidColorBrush Frozen(System.Windows.Media.Color c)
-    {
-        var b = new System.Windows.Media.SolidColorBrush(c);
-        b.Freeze();
-        return b;
     }
 
     void RefreshUpdates()
