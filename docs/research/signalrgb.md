@@ -64,7 +64,9 @@ drivers must identify the device first and stick to these commands.
 
 Source: `Razer/Razer_Modern_Keyboard.js`, `Razer/Razer_Modern_Mouse.js`.
 
-- **Transport**: HID feature reports on interface 3, 91 bytes including report id 0.
+- **Transport**: HID feature reports on interface 3, 91 bytes including report id 0. **Confirmed on
+  our rig (probe)**: MI_03 is one collection with 91-byte feature reports on both devices (usage
+  0001:0000 on the keyboard, 000C:0001 on the mouse); see [probe-our-rig.md](probe-our-rig.md).
 - **Packet layout**:
 
   | Byte | Meaning |
@@ -112,8 +114,8 @@ Every constant the driver uses (`BragiProtocol.cs`, `LinkHubDevice.cs`, `LinkHub
 | Fact | Value we use | Source |
 |---|---|---|
 | USB vendor / product | 1B1C / 0C3F | [S] plugin vendor id and product list |
-| HID collection | interface 0, usage page 0xFF42, usage 0x01 | [S] `Validate` |
-| Report size | from the HID descriptor (512 + report id) | [S] `FindBufferLengths`; [O] 513-byte write buffer |
+| HID collection | interface 0, usage page 0xFF42, usage 0x01 | [S] `Validate`. **Confirmed on our rig (probe)**: MI_00 is FF42:0001 |
+| Report size | from the HID descriptor (512 + report id) | [S] `FindBufferLengths`; [O] 513-byte write buffer. **Confirmed on our rig (probe)**: 513-byte input and output reports, unnumbered (report id 0) |
 | Smallest report we accept | 64 | ours (a safety floor, not a protocol fact) |
 | Hub device id | 0x01 | [S] every call in `Initialize` passes 0x01; [O] byte 2 of every request is 0x01 |
 | Request header | byte 0 report id 0, byte 1 zero, byte 2 device id, byte 3 command, arguments from byte 4 | [S] all request builders; [O] request builder |
@@ -145,16 +147,16 @@ Every constant the driver uses (`BragiProtocol.cs`, `LinkHubDevice.cs`, `LinkHub
 
 **Unconfirmed — verify in #23** (each has a TODO in the code; behaviour not changed on guesses):
 
-- **Reply layout.** Our parser expects the command echo at byte 2, status at 3, data type at 4–5
-  and payload from 6. No source checks a command echo at all, so its position is a guess. Both
-  sources put status, data type and payload **one byte later**: [S] reads the status at index 4,
-  the data type at 5–6 and the count at 7 of a 513-byte read (the report id is at index 0: it strips
-  4 bytes at index 513 when joining two reads), and [O] reads the data type at 4 and the count at 6
-  of a 512-byte read that has no report id. If a real hub confirms this, the reply offsets move by
-  one. Until then the device entry stays planned. A wrong guess fails safely: the hub doesn't open.
+- **Reply layout.** **Settled by the probe (confirmed on our rig, [probe-our-rig.md](probe-our-rig.md)):**
+  the hub's reports are 512 bytes plus report id 0, and our buffers (like [S]'s 513-byte reads) carry
+  the id at index 0, while [O]'s 512-byte reads have it stripped by hidapi. Both sources therefore
+  agree, in our numbering: status at 4, data type at 5–6, payload from 7. `BragiProtocol` now uses
+  those offsets. Still unconfirmed: the command echo (we check byte 3, mirroring the request's
+  command byte; no source checks an echo) and the payload offset of follow-up reads (below). A wrong
+  guess fails safely: the hub doesn't open. The entry stays planned for the cooling risk.
 - **Child list header.** [O] has the records straight after the count; we expect a count and a
   reserved byte. [S] scans the reply for records instead of parsing it.
-- **Second read of a long child list.** We take its payload from byte 4; [S] drops the first 4 bytes
+- **Second read of a long child list.** We take its payload from byte 5 (after the status byte); [S] drops the first 4 bytes
   of the second read too.
 - **Reading status byte.** We treat a non-zero first byte of a reading as "no reading"; [S] ignores it.
 - **3-pin adapter LEDs (0x20).** We read a count and 16-bit LED counts; [S] scans for
@@ -233,7 +235,9 @@ hardware test (#23).
 
 Source: `Asus/Motherboard Controllers/Asus_Motherboard_Controller.js`.
 
-- **Transport**: HID interface 2, 65-byte reports starting with 0xEC.
+- **Transport**: HID interface 2, 65-byte reports starting with 0xEC. **Confirmed on our rig
+  (probe)**: MI_02, vendor usage page FF72 (usage 00A1), 65-byte input and output reports with
+  report id 0xEC.
 - **Queries**:
   - 0x82 returns the firmware name. Ours is AULA3-AR42-0222 on a TUF GAMING B550M-PLUS WIFI.
   - 0xB0 returns the configuration: the number of ARGB headers, mainboard LEDs and 12 V headers.
@@ -250,7 +254,10 @@ Source: `Asus/Motherboard Controllers/Asus_Motherboard_Controller.js`.
 
 Source: `PNY/PNY_Turing_Ampere_GPU_Controller.js` (Gainward/Palit share PNY's registers).
 
-- **Transport**: SMBus byte writes over the card's I²C (NvAPI), address 0x49.
+- **Transport**: SMBus byte writes over the card's I²C (NvAPI), address 0x49. The address and
+  registers are unconfirmed until #23. **Confirmed on our rig (probe)**: NVAPI lists one GPU with
+  deviceId 0x2C0210DE and subSystemId 0xF32310B0 (each `(device << 16) | vendor`), and our I²C
+  host's matching selects it.
 - **Setup**:
 
   | Register | Value | Meaning |
