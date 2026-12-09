@@ -56,6 +56,10 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
+; First give other RGB software back what OBSO took over (services' original start types, services
+; restarted, Windows Dynamic Lighting switched back on), from the record in the user's settings.
+; Must run before anything else here and while the app's files still exist.
+Filename: "{app}\{#AppExe}"; Parameters: "--hand-back-all"; Flags: runhidden waituntilterminated; RunOnceId: "HandBackRgbTakeovers"
 ; "Start with Windows" is a scheduled task created by the app itself (StartupTask.cs, name "ObsoHwAssistant").
 ; The app has no cleanup command, so remove the task here. Failure (task absent) is ignored.
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""ObsoHwAssistant"" /F"; Flags: runhidden; RunOnceId: "DeleteStartupTask"

@@ -60,6 +60,14 @@ Only the latest release gets security fixes.
   control on exit, crash, sign-out or when switched off. A fan goes to 100 % if its temperature
   sensor is lost or reads 90 °C or more. After an unclean exit, the app refuses to control fans until
   the user acknowledges a warning (see `docs/fans.md`).
+- **Other software's services are controlled only from a fixed allow-list, recorded and reversible.**
+  "Take over" stops and sets to Manual (never Disabled) only the services named for that program in
+  `RgbConflicts.Known`, and closes only its listed lighting processes, after the user confirms a list
+  of exactly what will happen. The original start types are saved before anything changes and are
+  restored on hand-back, when Lighting is turned off, or by the uninstaller (`--hand-back-all`).
+  `settings.json` is user-writable while the app is elevated, so saved records are re-checked
+  against the allow-list on load and again right before use; a closed program is started again only
+  from a plain local path to its own exe, through Explorer, without admin rights.
 - **Dependencies** are audited on every build (NuGet audit fails the build on known-vulnerable
   packages) and kept current by Dependabot. CI actions are pinned to commit SHAs.
 - **Code scanning** with CodeQL runs on every pull request and weekly.
