@@ -84,10 +84,11 @@ internal static class GpuI2c
 }
 
 /// <summary>
-/// Base for a GPU lit over I²C. Owns the bus. After a run of failed frames (card gone, driver
-/// reset) it stops writing instead of hammering the bus.
+/// Base for a device lit over I²C/SMBus (a GPU by default). Owns the bus. After a run of failed
+/// frames (card gone, driver reset) it stops writing instead of hammering the bus.
 /// </summary>
-internal abstract class I2cLightingDevice(II2cBus bus, string name, IReadOnlyList<LightingZone> zones) : ILightingDevice
+internal abstract class I2cLightingDevice(II2cBus bus, string name, IReadOnlyList<LightingZone> zones,
+    DeviceKind kind = DeviceKind.Gpu, string stoppedMessage = "the card stopped answering on its I²C bus.") : ILightingDevice
 {
     /// <summary>Consecutive failed frames before the device stops sending (about a second at 30 fps).</summary>
     public const int MaxConsecutiveFailures = 30;
@@ -96,7 +97,7 @@ internal abstract class I2cLightingDevice(II2cBus bus, string name, IReadOnlyLis
     int _failures;
 
     public string Name { get; } = name;
-    public DeviceKind Kind => DeviceKind.Gpu;
+    public DeviceKind Kind { get; } = kind;
     public IReadOnlyList<LightingZone> Zones { get; } = zones;
     /// <summary>True once the device gave up after repeated write failures.</summary>
     public bool Stopped { get; private set; }
@@ -120,12 +121,12 @@ internal abstract class I2cLightingDevice(II2cBus bus, string name, IReadOnlyLis
             if (++_failures < MaxConsecutiveFailures) return;
             Stopped = true;
         }
-        throw new IOException($"{Name}: the card stopped answering on its I²C bus.");
+        throw new IOException($"{Name}: {stoppedMessage}");
     }
 
     /// <summary>
-    /// Releases the bus. None of these controllers has a documented "hand back" command, so the card
-    /// keeps showing the last colour sent.
+    /// Releases the bus. None of these controllers has a documented "hand back" command, so the
+    /// device keeps showing the last colour sent.
     /// </summary>
     public void Dispose()
     {
