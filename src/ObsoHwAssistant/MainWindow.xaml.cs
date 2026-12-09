@@ -72,6 +72,7 @@ public partial class MainWindow : Window
     {
         var nav = id.Equals("settings", StringComparison.OrdinalIgnoreCase) ? NavSettings
             : NavList.Children.OfType<RadioButton>().FirstOrDefault(r => ((AppModule)r.Tag).Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (nav == NavSettings) _currentId = "settings"; // keep it when modules start a moment later
         if (nav != null) nav.IsChecked = true;
         else _currentId = id.ToLowerInvariant(); // module not started yet: BuildNav opens it once it is
     }

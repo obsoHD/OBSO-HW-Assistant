@@ -37,8 +37,15 @@ public partial class SettingsPage : UserControl
     void BuildFeatures()
     {
         FeatureList.Children.Clear();
-        foreach (var m in _app.Modules)
+        bool extrasHeader = false;
+        foreach (var m in _app.Modules.OrderBy(x => x.IsExtra))
         {
+            if (m.IsExtra && !extrasHeader)
+            {
+                extrasHeader = true;
+                FeatureList.Children.Add(new TextBlock { Text = "EXTRAS", Style = (Style)FindResource("Hint"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 20, 0, 0) });
+                FeatureList.Children.Add(new TextBlock { Text = "Handy for some setups, off unless you turn them on.", Style = (Style)FindResource("Hint") });
+            }
             var module = m;
             var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), Content = m.Name, IsChecked = _app.IsEnabled(m), Margin = new Thickness(0, 10, 0, 0) };
             toggle.Click += (_, _) => _app.SetEnabled(module, toggle.IsChecked == true);
@@ -49,6 +56,8 @@ public partial class SettingsPage : UserControl
 
     void RefreshInfo()
     {
+        // Only the extras use game detection
+        GamesCard.Visibility = _app.Cpu.IsRunning || _app.Discord.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         SetRoots.Text = $"Watching {_app.Games.Roots.Count} game folders:\n" + string.Join("\n", _app.Games.Roots);
         var sensors = !_app.Monitoring.IsRunning ? "off (Monitors feature is off)"
             : _app.Monitoring.SensorError ?? $"LibreHardwareMonitor, {_app.Monitoring.Catalog.Count} sensors";

@@ -29,7 +29,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border x:Name="GamesCard" Style="{StaticResource CardBorder}" Margin="0,12,0,0">
                 <StackPanel>
                     <TextBlock Text="Game detection" Style="{StaticResource H2}"/>
                     <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="Used by auto Power mode and the Discord &quot;Playing&quot; status. Anything installed through Steam or Epic counts as a game."/>

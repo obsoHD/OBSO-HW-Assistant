@@ -48,7 +48,8 @@ public sealed class AppController : IDisposable
         Cpu = new CpuModule(this);
         Lighting = new LightingModule(this);
         Discord = new DiscordModule(this);
-        Modules = [Monitoring, Cpu, Lighting, Discord];
+        // Core first (monitoring, lighting), then the extras
+        Modules = [Monitoring, Lighting, Cpu, Discord];
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SampleSeconds) };
         _timer.Tick += async (_, _) => await TickAsync();
     }

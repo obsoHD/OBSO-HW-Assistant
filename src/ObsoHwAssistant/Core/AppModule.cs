@@ -22,6 +22,11 @@ public abstract class AppModule : IDisposable
     public abstract string Description { get; }
     /// <summary>Default for new installs.</summary>
     public virtual bool EnabledByDefault => true;
+    /// <summary>
+    /// Extras are niche features (CPU power modes, Discord status) listed apart from the core ones in
+    /// Settings → Features. They're normally off by default.
+    /// </summary>
+    public virtual bool IsExtra => false;
 
     public bool IsRunning { get; private set; }
 
