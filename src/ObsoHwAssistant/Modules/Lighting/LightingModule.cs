@@ -27,6 +27,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     LightingEngine? _engine;
     readonly Dictionary<string, ILightingDevice> _open = [];
     readonly Dictionary<string, string> _failed = [];
+    readonly Dictionary<string, DeviceEntry> _openEntries = [];
     volatile IReadOnlyList<RgbApp> _conflicts = [];
     IReadOnlyList<RgbApp> _shownConflicts = [];
     int _ticks;
@@ -70,6 +71,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
             // the device out from under it. Leave them; the process is going away anyway.
             Trace.TraceWarning("Lighting engine didn't stop in time; leaving {0} device(s) open.", _open.Count);
             _open.Clear();
+            _openEntries.Clear();
         }
         Devices = [];
     }
@@ -85,6 +87,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
             ScanError = null;
         }
         catch (Exception e) { Devices = []; ScanError = e.Message; }
+        CloseMissing();
         Connect();
         DevicesChanged?.Invoke();
     }
@@ -101,7 +104,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
             if (RgbConflicts.For(d.Entry, _conflicts).Count > 0) continue;
             try
             {
-                if (driver.Open(d.Entry, d.Device) is { } device) { _open[id] = device; _engine.Attach(device); }
+                if (driver.Open(d.Entry, d.Device) is { } device) { _open[id] = device; _openEntries[id] = d.Entry; _engine.Attach(device); }
             }
             catch (Exception e) { _failed[id] = e.Message; }
         }
@@ -113,14 +116,24 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     /// </summary>
     void ReleaseBlocked(IReadOnlyList<RgbApp> running)
     {
-        if (_engine is null) return;
-        foreach (var d in Devices)
-        {
-            if (!_open.TryGetValue(d.Entry.Id, out var device) || RgbConflicts.For(d.Entry, running).Count == 0) continue;
-            _engine.Detach(device); // waits out a frame in progress, so disposing next is safe
-            _open.Remove(d.Entry.Id);
-            try { device.Dispose(); } catch (Exception) { /* closing is best effort */ }
-        }
+        // Walk what's open, not the last scan: a device can be open but missing from a newer scan.
+        foreach (var (id, entry) in _openEntries.ToList())
+            if (RgbConflicts.For(entry, running).Count > 0) Close(id);
+    }
+
+    /// <summary>Closes open devices the latest scan no longer sees (unplugged, or the PC changed).</summary>
+    void CloseMissing()
+    {
+        var present = Devices.Select(d => d.Entry.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in _open.Keys.Where(id => !present.Contains(id)).ToList()) Close(id);
+    }
+
+    void Close(string id)
+    {
+        if (!_open.Remove(id, out var device)) return;
+        _openEntries.Remove(id);
+        _engine?.Detach(device); // waits out a frame in progress, so disposing next is safe
+        try { device.Dispose(); } catch (Exception) { /* closing is best effort */ }
     }
 
     void CloseAll()
@@ -128,6 +141,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         foreach (var d in _open.Values)
             try { d.Dispose(); } catch (Exception) { /* closing is best effort; the driver returns the device to its own mode */ }
         _open.Clear();
+        _openEntries.Clear();
     }
 
     public DeviceState StateOf(FoundDevice d, out string detail)
@@ -155,11 +169,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         if (!on)
         {
             list.Remove(d.Entry.Id);
-            if (_open.Remove(d.Entry.Id, out var dev))
-            {
-                _engine?.Detach(dev);
-                try { dev.Dispose(); } catch (Exception) { /* best effort; the driver returns the device to its own mode */ }
-            }
+            Close(d.Entry.Id);
         }
         _failed.Remove(d.Entry.Id);
         App.SettingsEdited();
@@ -173,6 +183,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
             foreach (var (id, d) in _open.Where(p => ReferenceEquals(p.Value, device)).ToList())
             {
                 _open.Remove(id);
+                _openEntries.Remove(id);
                 _failed[id] = e.Message;
                 try { d.Dispose(); } catch (Exception) { /* already broken */ }
             }
