@@ -5,6 +5,7 @@ namespace Obso.HwAssistant.Sdk.Devices;
 /// flicker or the device locks up. So OBSO leaves the device alone while the program's lighting part
 /// runs, tells the user how to close it, and can close it for them (<see cref="TakeoverPlan"/>).
 /// </summary>
+/// <param name="Id">Stable id, saved in takeover records; never change it once shipped.</param>
 /// <param name="Name">What the user knows it as.</param>
 /// <param name="Processes">
 /// The program's <b>lighting components</b>, by process name (no .exe), matched case-insensitively; a
@@ -18,11 +19,11 @@ namespace Obso.HwAssistant.Sdk.Devices;
 /// is by running process, so the advice must end with those processes gone (switching an effect off
 /// inside the program isn't enough).
 /// </param>
-public sealed record RgbApp(string Name, string[] Processes, string[] Brands, string Advice)
+public sealed record RgbApp(string Id, string Name, string[] Processes, string[] Brands, string Advice)
 {
     /// <summary>
-    /// Windows service names (the "Service name" in services.msc, not the display name) that drive
-    /// device lighting. A takeover stops these and sets them to Manual; nothing else is ever touched.
+    /// Windows service <b>key</b> names (the "Service name" in a service's properties in services.msc,
+    /// not the display name) that drive device lighting. A display name never matches. A takeover stops these and sets them to Manual; nothing else is ever touched.
     /// </summary>
     public string[] Services { get; init; } = [];
 
@@ -37,7 +38,7 @@ public sealed record RgbApp(string Name, string[] Processes, string[] Brands, st
 
     /// <summary>
     /// Service and process names in the lists above that come from vendor documentation or community
-    /// reports and haven't been seen on a real PC yet. A name that doesn't exist on a PC is simply
+    /// reports and haven't been seen on a real PC yet (for services: assumed to be the key name). A name that doesn't exist on a PC is simply
     /// skipped, so a wrong guess costs nothing; this list is for the docs and for whoever verifies them.
     /// </summary>
     public string[] Unverified { get; init; } = [];
@@ -66,7 +67,7 @@ public static class RgbConflicts
     /// </summary>
     public static IReadOnlyList<RgbApp> Known { get; } =
     [
-        new("SignalRGB", ["SignalRgb", "SignalRgbService", "SignalRgbLauncher"], [],
+        new("signalrgb", "SignalRGB", ["SignalRgb", "SignalRgbService", "SignalRgbLauncher"], [],
             "Right-click the SignalRGB icon in the tray and choose Exit (closing its window only hides it). " +
             "To keep it from coming back, turn off \"Start with Windows\" in SignalRGB's settings. If SignalRgbService still " +
             "runs, stop the SignalRGB service in Services (Win+R, services.msc) and set it to Manual. Or click Take over and OBSO does this for you.")
@@ -76,14 +77,14 @@ public static class RgbConflicts
             Untouched = "SignalRGB stays installed. Its settings, effects and layouts are kept.",
             Unverified = ["SignalRgb", "SignalRgbLauncher"],
         },
-        new("OpenRGB", ["OpenRGB"], [],
+        new("openrgb", "OpenRGB", ["OpenRGB"], [],
             "Close OpenRGB: right-click its tray icon and choose Quit, or close its window if it has no tray icon. " +
             "If it starts with Windows, remove it in Task Manager → Startup apps.")
         {
             Close = ["OpenRGB"],
             Untouched = "OpenRGB stays installed and its profiles are kept.",
         },
-        new("Razer Synapse", ["RazerAppEngine", "Razer Synapse 3", "Razer Synapse Service", "RazerSynapse", "RzSDKService", "RzSDKServer"], ["Razer"],
+        new("razer-synapse", "Razer Synapse", ["RazerAppEngine", "Razer Synapse 3", "Razer Synapse Service", "RazerSynapse", "RzSDKService", "RzSDKServer"], ["Razer"],
             "Quit Razer Synapse from its tray icon. Turning Chroma effects off isn't enough: Razer devices stay with Synapse " +
             "while it runs, and part of it is a service. Open Services (Win+R, services.msc), stop \"Razer Synapse Service\" " +
             "(and \"Razer Chroma SDK Service\" and \"Razer Chroma SDK Server\" if they're listed) and set them to Manual. Or click Take over.")
@@ -94,7 +95,7 @@ public static class RgbConflicts
             Unverified = ["Razer Synapse Service", "Razer Chroma SDK Service", "Razer Chroma SDK Server",
                 "RazerAppEngine", "Razer Synapse 3", "RazerSynapse", "RzSDKService", "RzSDKServer"],
         },
-        new("Corsair iCUE", ["iCUE", "Corsair.Service", "CorsairService", "iCUEDevicePluginHost"], ["Corsair"],
+        new("corsair-icue", "Corsair iCUE", ["iCUE", "Corsair.Service", "CorsairService", "iCUEDevicePluginHost"], ["Corsair"],
             "Right-click the iCUE icon in the tray and choose Quit. If it comes back, stop the \"Corsair Service\" " +
             "in Services (Win+R, services.msc) and set it to Manual. Or click Take over.")
         {
@@ -103,7 +104,7 @@ public static class RgbConflicts
             Untouched = "iCUE stays installed with its profiles. Note that iCUE's own fan curves stop with it; set up fans in OBSO's Fans page.",
             Unverified = ["CorsairService", "CorsairLLAService", "iCUE", "Corsair.Service", "iCUEDevicePluginHost"],
         },
-        new("ASUS Armoury Crate / Aura", ["LightingService", "Aac*Hal_x86", "Aac*Hal_x64"], ["ASUS"],
+        new("asus-aura", "ASUS Armoury Crate / Aura", ["LightingService", "Aac*Hal_x86", "Aac*Hal_x64"], ["ASUS"],
             "Closing the Armoury Crate window isn't enough: its lighting runs as a service and helper programs. In Armoury Crate, turn off Aura Sync, " +
             "then open Services (Win+R, services.msc), stop \"LightingService\" (shown as ASUS AURA SYNC lighting service) and set it to Manual. " +
             "Or click Take over. To remove it for good, uninstall the Aura component with ASUS's Armoury Crate Uninstall Tool.")
@@ -113,21 +114,21 @@ public static class RgbConflicts
             Untouched = "Armoury Crate stays installed and running: its own service, fan control, updates and the Aura wallpaper service aren't touched. " +
                 "Only its Aura lighting service is stopped and its Aura hardware helpers (Aac…Hal) are closed.",
         },
-        new("ASRock Polychrome RGB", ["PolychromeRGB", "ASRPolychromeRGB", "AsrPolychrome"], ["ASRock"],
+        new("asrock-polychrome", "ASRock Polychrome RGB", ["PolychromeRGB", "ASRPolychromeRGB", "AsrPolychrome"], ["ASRock"],
             "Close ASRock Polychrome RGB from its tray icon, and turn it off in Task Manager → Startup apps so it doesn't start again.")
         {
             Close = ["PolychromeRGB", "ASRPolychromeRGB", "AsrPolychrome"],
             Untouched = "Polychrome RGB stays installed.",
             Unverified = ["PolychromeRGB", "ASRPolychromeRGB", "AsrPolychrome"],
         },
-        new("Gigabyte RGB Fusion / Control Center", ["RGBFusion", "AorusEngine"], ["Gigabyte"],
+        new("gigabyte-rgb-fusion", "Gigabyte RGB Fusion / Control Center", ["RGBFusion", "AorusEngine"], ["Gigabyte"],
             "Close RGB Fusion or Gigabyte Control Center from its tray icon and turn it off in Task Manager → Startup apps.")
         {
             Close = ["RGBFusion", "AorusEngine"],
             Untouched = "Gigabyte's software stays installed; its update service isn't touched.",
             Unverified = ["RGBFusion", "AorusEngine"],
         },
-        new("Gainward EXPERTool", ["EXPERTool"], ["Gainward"],
+        new("gainward-expertool", "Gainward EXPERTool", ["EXPERTool"], ["Gainward"],
             "Close EXPERTool from its tray icon, and turn it off in Task Manager → Startup apps so it doesn't start again.")
         {
             Close = ["EXPERTool"],
@@ -136,8 +137,8 @@ public static class RgbConflicts
         },
     ];
 
-    /// <summary>The known program called <paramref name="name"/>, or null.</summary>
-    public static RgbApp? Find(string? name) => Known.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.Ordinal));
+    /// <summary>The known program with this <see cref="RgbApp.Id"/>, or null.</summary>
+    public static RgbApp? Find(string? id) => Known.FirstOrDefault(a => string.Equals(a.Id, id, StringComparison.Ordinal));
 
     /// <summary>
     /// Case-insensitive match of a process name against a pattern from the lists above. A pattern has
