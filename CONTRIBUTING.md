@@ -16,6 +16,13 @@ So that this stays possible, **by opening a pull request you agree that**:
 
 If you can't agree to that, please open an issue describing the change instead.
 
+## Branches
+
+- `main` is the released code. It only changes through a release pull request from `develop`.
+- `develop` is where work lands. Open pull requests against `develop`.
+- Both are protected: changes go through pull requests with passing checks (build and tests, secret
+  scan, and on `main` also CodeQL), history is linear, and force-pushes and deletion are blocked.
+
 ## Ways to help now
 
 - **Report bugs** with the bug template: Windows version, hardware, what you did, what happened.
