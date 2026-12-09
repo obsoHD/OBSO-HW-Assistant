@@ -74,8 +74,11 @@ Only the latest release gets security fixes.
 - **Files in user-writable folders are handled as hostile.** Settings and user themes are per-user
   state and stay in `%APPDATA%\ObsoHwAssistant`, which any program running as the user can change
   while the app runs elevated. Every read, write, rename and delete there goes through `SafeFile`: no
-  junction or symbolic link anywhere from `%APPDATA%` (and above it) down to the file, the root's real
-  location checked on its handle, folders held open against renaming during the operation, and
+  junction or symbolic link anywhere from `%APPDATA%` down to the file, the root's real location
+  checked on its handle (a `%APPDATA%` that really is somewhere else, such as a moved `C:\Users`, is
+  used only if that folder is owned by the user, writable by the user, and outside Windows, Program
+  Files and ProgramData, since a program running as the user could already write there; the decision
+  is pinned at start, so re-pointing the link while the app runs is refused), folders held open against renaming during the operation, and
   every file created, opened, renamed and deleted relative to the held folder's handle rather than
   by path, so a folder turned into a junction mid-operation redirects nothing. No writing over a link
   or a hard-linked file, writes through a new random temp file that is flushed and then renamed into

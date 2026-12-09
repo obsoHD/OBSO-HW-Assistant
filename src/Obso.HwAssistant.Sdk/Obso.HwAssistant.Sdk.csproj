@@ -3,7 +3,7 @@
   <!--
     Public contracts for OBSO HW Assistant: colours, lighting themes, effects and device drivers.
     Pure .NET, no UI, so drivers, effects and tools can be built and tested against it on their own.
-    The few Windows-only parts (IO/WindowsFiles.cs, IO/AdminOnlyFolder.cs) are marked
+    The few Windows-only parts (IO/WindowsFiles.cs, IO/AdminOnlyFolder.cs, the trust rule in IO/RedirectedRoots.cs) are marked
     [SupportedOSPlatform("windows")] and only reached behind OperatingSystem.IsWindows().
   -->
   <PropertyGroup>

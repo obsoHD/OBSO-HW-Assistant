@@ -50,10 +50,20 @@ internal static class WindowsFiles
     /// (whose real location is then checked with <see cref="FinalPath"/>) and for one-off reads.
     /// <paramref name="missing"/> is set (and an invalid handle returned) if it doesn't exist.
     /// </summary>
-    internal static SafeFileHandle OpenNoFollow(string path, uint access, out bool missing, bool directory = false)
+    internal static SafeFileHandle OpenNoFollow(string path, uint access, out bool missing, bool directory = false) =>
+        Open(path, access, out missing, directory, follow: false);
+
+    /// <summary>
+    /// Opens a folder, following links: only for a root allowed to be redirected, whose real location is
+    /// then judged from the handle (<see cref="FinalPath"/>, <see cref="RedirectedRoots"/>).
+    /// </summary>
+    internal static SafeFileHandle OpenFollowingFolder(string path, uint access, out bool missing) =>
+        Open(path, access, out missing, directory: true, follow: true);
+
+    static SafeFileHandle Open(string path, uint access, out bool missing, bool directory, bool follow)
     {
         var share = directory ? ShareHeld : ShareAll;
-        var flags = FlagOpenReparsePoint | (directory ? FlagBackupSemantics : 0);
+        var flags = (follow ? 0 : FlagOpenReparsePoint) | (directory ? FlagBackupSemantics : 0);
         var h = NativeMethods.CreateFileW(path, access, share, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
         missing = false;
         if (!h.IsInvalid) return h;
