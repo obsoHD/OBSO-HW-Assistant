@@ -259,5 +259,6 @@ public sealed class AppController : IDisposable
         foreach (var m in Modules) m.Dispose();
         Sensors.Dispose();
         SystemWindow.Dispose();
+        Takeover.Dispose();
     }
 }

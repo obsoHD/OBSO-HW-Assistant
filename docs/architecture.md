@@ -147,16 +147,19 @@ other program, and **hand it back** later. Opt-in, precise and fully reversible:
   closed program that came back is closed, at most once per 30 s per item (`KeepOffGuard`), with a
   tray notice. Stopping a service can take seconds, so it never runs on the shared 3 s tick that fans
   and sensors depend on. No extra timer. Setting `lighting.keepOthersOff`.
-- **No race with hand-back.** `TakeoverSet` holds the records the guard watches. A hand-back takes
-  its record out under the same lock *before* restoring anything (waiting for a guard pass in
-  progress), so the guard can't stop a service that is being started again; a failed hand-back puts
-  the record back so it can be retried. Take-over and hand-back run on the thread pool, never on the
+- **No race with hand-back, no frozen window.** `TakeoverSet` holds the records the guard watches,
+  under a short list lock that is never held while a service or process is touched, so adding a
+  record from the UI thread never waits on a guard pass. A separate pass gate keeps hand-back and
+  guard passes apart: a hand-back takes its record out of the list *first*, then waits for a pass in
+  progress, so the guard can't stop a service that is being started again; a pass that finds a
+  hand-back running skips its turn. A failed hand-back puts the record back so it can be retried. Take-over and hand-back run on the thread pool, never on the
   UI thread.
 - **Safe to read back.** The app is elevated and `settings.json` is user-writable, so
   `Takeovers.Repair` drops anything on load that isn't in the allow-lists (unknown app ids, other
   services, start types other than Automatic / Automatic (Delayed) / Manual, unsafe exe paths), and
   the runner checks the allow-list again right before each action. A program is started again only
-  from a plain path to its own exe under Program Files, Program Files (x86) or ProgramData (no `..`,
+  from a plain path to its own exe under Program Files or Program Files (x86) (not ProgramData, where
+  anyone can create folders; no `..`,
   no `" ' , ; %`), and only if no folder on the way is a junction or symbolic link at launch time.
 - **Service control.** Status, stop and start use `System.ServiceProcess.ServiceController`. The start
   type is changed with `ChangeServiceConfig` / `ChangeServiceConfig2` (P/Invoke, the API services.msc
