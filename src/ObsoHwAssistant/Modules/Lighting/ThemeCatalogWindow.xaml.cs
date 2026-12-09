@@ -96,12 +96,13 @@ public partial class ThemeCatalogWindow : Window, IDisposable
         }
         else
         {
-            var preview = new Button { Style = (Style)FindResource("GhostButton"), Content = "Preview", Margin = new Thickness(0, 0, 0, 10), HorizontalAlignment = HorizontalAlignment.Stretch };
+            var preview = new Button { Style = (Style)FindResource("GhostButton"), Content = "Preview", Margin = new Thickness(0, 0, 0, 10), HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = "Downloads and checks the theme, then plays it here. Nothing is saved." };
+            System.Windows.Automation.AutomationProperties.SetName(preview, $"Preview {entry.Name}");
             preview.Click += async (_, _) => await FetchAsync(entry, install: false, preview);
             body.Children.Add(preview);
         }
 
-        body.Children.Add(new TextBlock { Text = entry.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        body.Children.Add(new TextBlock { Text = entry.Name, Style = (Style)FindResource("ItemTitle"), ToolTip = entry.Name });
         var effect = Effects.Find(entry.Effect)?.Name ?? entry.Effect;
         var category = entry.Category.Length > 0 ? $"{char.ToUpperInvariant(entry.Category[0])}{entry.Category[1..]} · " : "";
         body.Children.Add(new TextBlock { Text = $"{category}{effect} · by {(entry.Author.Length > 0 ? entry.Author : "unknown")}", Style = (Style)FindResource("Hint"), TextTrimming = TextTrimming.CharacterEllipsis });
@@ -109,10 +110,11 @@ public partial class ThemeCatalogWindow : Window, IDisposable
             body.Children.Add(new TextBlock { Text = entry.Description, Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), MaxHeight = 66 });
 
         if (installed)
-            body.Children.Add(new TextBlock { Text = "Installed", FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("QuietBrush"), Margin = new Thickness(0, 10, 0, 0) });
+            body.Children.Add(new TextBlock { Text = "Installed", FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("OkText"), Margin = new Thickness(0, 10, 0, 0) });
         else
         {
             var install = new Button { Style = (Style)FindResource("GhostButton"), Content = "Install", Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+            System.Windows.Automation.AutomationProperties.SetName(install, $"Install {entry.Name}");
             install.Click += async (_, _) => await FetchAsync(entry, install: true, install);
             body.Children.Add(install);
         }
@@ -136,7 +138,7 @@ public partial class ThemeCatalogWindow : Window, IDisposable
             {
                 _library.Install(v.Data); // validates again, re-serialises, saves under the id, reloads the library
                 _installed();
-                SetStatus($"Installed “{entry.Name}”. Pick it in the gallery to use it.", error: false);
+                SetStatus($"Installed “{entry.Name}”. Pick it under Themes to use it.", error: false);
             }
             else SetStatus($"Previewing “{entry.Name}”.", error: false);
             BuildList();
@@ -159,6 +161,6 @@ public partial class ThemeCatalogWindow : Window, IDisposable
     void SetStatus(string text, bool error)
     {
         Status.Text = text;
-        Status.Foreground = error ? new SolidColorBrush(Color.FromRgb(240, 128, 128)) : (Brush)FindResource("Text2");
+        Status.Foreground = (Brush)FindResource(error ? "DangerText" : "Text2");
     }
 }
