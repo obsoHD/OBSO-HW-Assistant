@@ -107,8 +107,10 @@ with its hardware ids.
   and fan hubs, each following CPU, GPU, a motherboard probe or a hub (liquid) probe.
 - Silent, Balanced and Performance presets, or your own curve of 2 to 8 points with a live chart.
 - **Opt-in and safe**: every fan stays on its BIOS or hub curve until you switch it to OBSO. Never
-  below 20 %, 100 % if its sensor stops reporting or reaches 90 °C, and back to BIOS or hub control
-  on exit, sleep, a crash or when you switch it off. See [docs/fans.md](docs/fans.md).
+  below 20 % (pumps never below 70 %), 100 % if its sensor stops reporting or reaches 90 °C, and back
+  to BIOS or hub control on exit, sleep, sign-out, a crash or when you switch it off. If the app is
+  killed while it controls fans, it says so at the next start and waits for you before taking them
+  again. See [docs/fans.md](docs/fans.md).
 
 > **Status:** preview. Motherboard headers work through LibreHardwareMonitor; Corsair iCUE LINK hub
 > fan speeds are [not supported yet](https://github.com/obsoHD/OBSO-HW-Assistant/issues/23).

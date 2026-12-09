@@ -57,6 +57,9 @@ public sealed class SensorHub : IDisposable
     readonly Computer _pc;
     readonly object _lock = new();
     readonly Dictionary<string, IControl> _controls = new(StringComparer.Ordinal);
+    readonly Dictionary<IHardware, long> _updatedAt = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Monitors (every 3 s) and Fans (every 1 s) share the hardware: a part updated this recently isn't read again.</summary>
+    const long MinUpdateGapMs = 500;
     bool _open, _tried;
     public string? Error { get; private set; }
     /// <summary>Every sensor seen in the last read, shortcuts first.</summary>
@@ -105,8 +108,8 @@ public sealed class SensorHub : IDisposable
 
         foreach (var hw in _pc.Hardware)
         {
-            hw.Update();
-            foreach (var sub in hw.SubHardware) sub.Update();
+            UpdateFresh(hw);
+            foreach (var sub in hw.SubHardware) UpdateFresh(sub);
 
             switch (hw.HardwareType)
             {
@@ -212,21 +215,21 @@ public sealed class SensorHub : IDisposable
                 switch (hw.HardwareType)
                 {
                     case HardwareType.Cpu:
-                        hw.Update();
+                        UpdateFresh(hw);
                         cpuT = Find(hw, SensorType.Temperature, "Core (Tctl/Tdie)", "CPU Package", "Core Average") ?? cpuT;
                         break;
                     case HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel:
                         if (gpuT is null || hw.HardwareType != HardwareType.GpuIntel)
                         {
-                            hw.Update();
+                            UpdateFresh(hw);
                             gpuT = Find(hw, SensorType.Temperature, "GPU Core", "GPU Hot Spot") ?? gpuT;
                         }
                         break;
                     case HardwareType.Motherboard:
-                        hw.Update();
+                        UpdateFresh(hw);
                         foreach (var sub in hw.SubHardware)
                         {
-                            sub.Update();
+                            UpdateFresh(sub);
                             foreach (var s in sub.Sensors)
                             {
                                 if (s.SensorType == SensorType.Temperature && s.Value is { } v && float.IsFinite(v) && v is > 0 and < 150)
@@ -251,26 +254,48 @@ public sealed class SensorHub : IDisposable
     }
 
     /// <summary>Sets a header (from <see cref="ReadFans"/>) to a fixed duty. Throws if the header is gone.</summary>
-    public void SetHeaderDuty(string id, int percent)
+    public IControl? FindControl(string id)
     {
+        lock (_lock) return _open && _controls.TryGetValue(id, out var c) ? c : null;
+    }
+
+    /// <summary>
+    /// Sets a header to a fixed duty, never below <paramref name="minimum"/> (20 % for fans, 70 % for
+    /// pumps) or the chip's own minimum.
+    /// </summary>
+    public void SetControl(IControl control, int percent, double minimum)
+    {
+        ArgumentNullException.ThrowIfNull(control);
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(!_open, this);
-            if (!_controls.TryGetValue(id, out var c)) throw new IOException($"Fan header {id} is no longer reported.");
-            float min = Math.Max(c.MinSoftwareValue, Obso.HwAssistant.Sdk.Devices.IFanController.MinimumDutyPercent);
-            float max = Math.Min(c.MaxSoftwareValue, 100);
-            if (max < min) { min = Obso.HwAssistant.Sdk.Devices.IFanController.MinimumDutyPercent; max = 100; } // no useful range reported: percent is the LHM convention
-            c.SetSoftware(Math.Clamp(percent, min, max));
+            float floor = (float)Math.Clamp(minimum, Obso.HwAssistant.Sdk.Devices.IFanController.MinimumDutyPercent, 100);
+            float min = Math.Max(control.MinSoftwareValue, floor);
+            float max = Math.Min(control.MaxSoftwareValue, 100);
+            if (max < min) { min = floor; max = 100; } // no useful range reported: percent is the LHM convention
+            control.SetSoftware(Math.Clamp(percent, min, max));
         }
     }
 
-    /// <summary>Hands a header back to the BIOS (the mode it was in before we first set it).</summary>
-    public void RestoreHeader(string id)
+    /// <summary>
+    /// Hands a header back to the BIOS (the mode LibreHardwareMonitor saw before our first write this
+    /// session). After <see cref="Dispose"/> there is nothing to do: closing already restored it.
+    /// </summary>
+    public void RestoreControl(IControl control)
     {
+        ArgumentNullException.ThrowIfNull(control);
         lock (_lock)
         {
-            if (_open && _controls.TryGetValue(id, out var c)) c.SetDefault();
+            if (_open) control.SetDefault();
         }
+    }
+
+    void UpdateFresh(IHardware hw)
+    {
+        long now = Environment.TickCount64;
+        if (_updatedAt.TryGetValue(hw, out var at) && now - at < MinUpdateGapMs) return;
+        hw.Update();
+        _updatedAt[hw] = now;
     }
 
     /// <summary>Closing also makes LibreHardwareMonitor return every header it changed to its default mode.</summary>
@@ -281,6 +306,7 @@ public sealed class SensorHub : IDisposable
             if (_open) _pc.Close();
             _open = false;
             _controls.Clear();
+            _updatedAt.Clear();
         }
     }
 }

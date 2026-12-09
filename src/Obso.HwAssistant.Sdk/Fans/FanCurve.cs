@@ -35,12 +35,19 @@ public sealed class FanCurve
     public const double MinSpacing = 1;
     /// <summary>Lowest duty a curve can ask for, so a fan is never stopped by a curve.</summary>
     public const double MinimumDuty = 20;
+    /// <summary>Lowest duty for a pump (AIO or loop): a pump that slows down can overheat the CPU in seconds.</summary>
+    public const double PumpMinimumDuty = 70;
 
     readonly FanCurvePoint[] _points;
 
-    public FanCurve(IEnumerable<FanCurvePoint> points)
+    /// <param name="points">2..8 points.</param>
+    /// <param name="minimumDuty">Duty floor: <see cref="MinimumDuty"/> for fans, <see cref="PumpMinimumDuty"/> for pumps.</param>
+    public FanCurve(IEnumerable<FanCurvePoint> points, double minimumDuty = MinimumDuty)
     {
         ArgumentNullException.ThrowIfNull(points);
+        if (!double.IsFinite(minimumDuty) || minimumDuty < MinimumDuty || minimumDuty > 100)
+            throw new FanCurveException($"The duty floor must be {MinimumDuty:0}..100 %.");
+        Floor = minimumDuty;
         var list = points.ToList();
         if (list.Count is < MinPoints or > MaxPoints)
             throw new FanCurveException($"A fan curve needs {MinPoints} to {MaxPoints} points (got {list.Count}).");
@@ -59,13 +66,19 @@ public sealed class FanCurve
                 throw new FanCurveException($"Two fan curve points are at the same temperature ({list[i].Celsius:0.#} °C).");
 
         _points = new FanCurvePoint[list.Count];
-        double floor = MinimumDuty;
+        double floor = minimumDuty;
         for (int i = 0; i < list.Count; i++)
         {
             floor = Math.Max(floor, list[i].Duty);
             _points[i] = new FanCurvePoint(list[i].Celsius, floor);
         }
     }
+
+    /// <summary>The duty floor this curve was built with.</summary>
+    public double Floor { get; }
+
+    /// <summary>The same points with a higher floor (e.g. for a pump). Returns this curve if the floor is already that high.</summary>
+    public FanCurve WithFloor(double minimumDuty) => minimumDuty <= Floor ? this : new FanCurve(_points, minimumDuty);
 
     /// <summary>Sorted, normalised points.</summary>
     public IReadOnlyList<FanCurvePoint> Points => _points;
@@ -110,11 +123,23 @@ public static class FanPresets
     /// <summary>All presets that have a fixed curve, in display order.</summary>
     public static IReadOnlyList<FanPreset> Fixed { get; } = [FanPreset.Silent, FanPreset.Balanced, FanPreset.Performance];
 
-    /// <summary>The preset's curve; <see cref="FanPreset.Custom"/> has none and gets Balanced.</summary>
-    public static FanCurve For(FanPreset preset) => preset switch
+    /// <summary>Pump presets: never below <see cref="FanCurve.PumpMinimumDuty"/>, 100 % well before the critical threshold.</summary>
+    public static FanCurve PumpSilent { get; } = new([new(30, 70), new(60, 80), new(75, 100)], FanCurve.PumpMinimumDuty);
+    public static FanCurve PumpBalanced { get; } = new([new(30, 75), new(55, 85), new(70, 100)], FanCurve.PumpMinimumDuty);
+    public static FanCurve PumpPerformance { get; } = new([new(30, 85), new(50, 100)], FanCurve.PumpMinimumDuty);
+
+    /// <summary>The preset's curve (the pump version for a pump); <see cref="FanPreset.Custom"/> has none and gets Balanced.</summary>
+    public static FanCurve For(FanPreset preset, bool pump = false) => (preset, pump) switch
     {
-        FanPreset.Silent => Silent,
-        FanPreset.Performance => Performance,
-        _ => Balanced,
+        (FanPreset.Silent, false) => Silent,
+        (FanPreset.Performance, false) => Performance,
+        (_, false) => Balanced,
+        (FanPreset.Silent, true) => PumpSilent,
+        (FanPreset.Performance, true) => PumpPerformance,
+        (_, true) => PumpBalanced,
     };
+
+    /// <summary>True if a fan header's name says it drives a pump ("Pump", "AIO", "W_PUMP+", …).</summary>
+    public static bool LooksLikePump(string? name) =>
+        name is not null && (name.Contains("pump", StringComparison.OrdinalIgnoreCase) || name.Contains("aio", StringComparison.OrdinalIgnoreCase));
 }
