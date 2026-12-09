@@ -5,16 +5,16 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-# Least privilege by default; the release job raises contents to write.
+# Least privilege by default; only the release job raises contents to write.
 permissions:
   contents: read
 
 jobs:
-  release:
-    name: Build and publish release
+  build:
+    name: Build installer and archives
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,13 +26,10 @@ jobs:
       - name: Resolve version
         shell: pwsh
         run: |
-          # Tag vX.Y.Z -> X.Y.Z. A manual run on a branch has no tag: build with a dev version and skip the release step.
+          # Tag vX.Y.Z -> X.Y.Z. A manual run on a branch has no tag: build with a dev version and skip the release job.
           if ($env:GITHUB_REF_TYPE -eq 'tag') { $v = $env:GITHUB_REF_NAME -replace '^v', '' } else { $v = '0.0.0-dev' }
           if ($v -notmatch '^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$') { throw "Bad version '$v'" }
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          # Inno's numeric version info needs plain X.Y.Z, so also keep it without any suffix.
-          $num = ($v -split '[-+]')[0]
-          "VERSION_NUM=$num" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Test
         run: dotnet test ObsoHwAssistant.slnx -c Release
@@ -51,7 +48,7 @@ jobs:
         shell: pwsh
         run: |
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress }
           if (-not (Test-Path $iscc)) { throw 'ISCC.exe not found' }
           & $iscc "/DAppVersion=$env:VERSION" "/DPublishDir=$PWD\publish" installer\ObsoHwAssistant.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
@@ -67,15 +64,29 @@ jobs:
           } | Out-File -FilePath SHA256SUMS.txt -Encoding ascii
           Get-Content SHA256SUMS.txt
 
-      - name: Create GitHub release
-        if: github.ref_type == 'tag'
-        shell: pwsh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-files
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-files
+          path: release
+      - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          $flags = @()
-          if ($env:VERSION -match '-') { $flags += '--prerelease' }
-          $files = Get-ChildItem release -File | ForEach-Object FullName
-          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --title $env:TAG --generate-notes @flags @files
-          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          flags=()
+          case "$TAG" in *-*) flags+=(--prerelease);; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes "${flags[@]}" release/*

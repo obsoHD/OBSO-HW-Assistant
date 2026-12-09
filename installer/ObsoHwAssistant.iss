@@ -59,6 +59,8 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait pos
 ; "Start with Windows" is a scheduled task created by the app itself (StartupTask.cs, name "ObsoHwAssistant").
 ; The app has no cleanup command, so remove the task here. Failure (task absent) is ignored.
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""ObsoHwAssistant"" /F"; Flags: runhidden; RunOnceId: "DeleteStartupTask"
+; Legacy task name from before the rename (StartupTask.LegacyTaskName).
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""CpuMode"" /F"; Flags: runhidden; RunOnceId: "DeleteLegacyStartupTask"
 
 [Code]
 function DesktopRuntimeInstalled: Boolean;
