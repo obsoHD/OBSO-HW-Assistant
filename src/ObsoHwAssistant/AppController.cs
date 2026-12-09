@@ -100,7 +100,8 @@ public sealed class AppController : IDisposable
     /// <summary>Game detection runs only while a module that uses it is on.</summary>
     bool NeedsGames =>
         (Cpu.IsRunning && Settings.AutoGamePower) ||
-        (Discord.IsRunning && Settings.Discord.Enabled && Settings.Discord.ShowGames);
+        (Discord.IsRunning && Settings.Discord.Enabled && Settings.Discord.ShowGames) ||
+        (Lighting.IsRunning && Lighting.WantsGames);
 
     async Task TickAsync()
     {

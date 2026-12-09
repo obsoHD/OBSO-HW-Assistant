@@ -120,8 +120,8 @@ public partial class SettingsPage : UserControl
     void RefreshInfo()
     {
         RefreshHotkeys();
-        // Only the extras use game detection
-        GamesCard.Visibility = _app.Cpu.IsRunning || _app.Discord.IsRunning ? Visibility.Visible : Visibility.Collapsed;
+        // Used by the extras and by game themes in Lighting
+        GamesCard.Visibility = _app.Cpu.IsRunning || _app.Discord.IsRunning || _app.Lighting.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         SetRoots.Text = $"Watching {_app.Games.Roots.Count} game folders:\n" + string.Join("\n", _app.Games.Roots);
         var sensors = !_app.Monitoring.IsRunning ? "off (Monitors feature is off)"
             : _app.Monitoring.SensorError ?? $"LibreHardwareMonitor, {_app.Monitoring.Catalog.Count} sensors";
