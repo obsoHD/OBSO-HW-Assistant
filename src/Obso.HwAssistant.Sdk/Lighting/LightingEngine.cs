@@ -320,6 +320,8 @@ public sealed class LightingEngine : IDisposable
     {
         if (_calibration is not { } c) return;
         c.Ending = true;
+        lock (_gate)
+            if (Find(c.Device) is null) Interlocked.CompareExchange(ref _calibration, null, c); // no frame will see it again
         _wake.Set();
     }
 
@@ -617,6 +619,13 @@ public sealed class LightingEngine : IDisposable
                     }
                     Mirror(slot); // the UI shows dark too
                     slot.Device.Flush();
+                    // A calibration's extra row isn't part of the zone: darken it too (it is sent again on resume)
+                    if (_calibration is { ExtraRow: { } row } cal && ReferenceEquals(cal.Device, slot.Device) && slot.Device is IMatrixRowProbe probe)
+                    {
+                        cal.SentColumn = int.MinValue;
+                        Array.Clear(row);
+                        probe.SendRow(probe.Rows, row);
+                    }
                 }
                 catch (Exception) { /* a device that can't go dark is reported by the next normal frame */ }
             }

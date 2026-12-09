@@ -407,4 +407,32 @@ public class KeyCalibrationTests
         engine.Attach(probe);
         Assert.Equal(RowProbeResult.Rejected, engine.ProbeExtraRow(probe));
     }
+    [Fact]
+    public void Ending_a_calibration_of_a_device_that_went_away_frees_the_engine_at_once()
+    {
+        using var engine = new LightingEngine { Manual = true };
+        var kb = new FakeDevice(DeviceKind.Keyboard, 3);
+        var other = new FakeDevice(DeviceKind.Keyboard, 3);
+        engine.Attach(kb);
+        engine.Attach(other);
+        Assert.True(engine.BeginCalibration(kb));
+        engine.Detach(kb);
+        engine.EndCalibration();
+        Assert.True(engine.BeginCalibration(other));
+    }
+
+    [Fact]
+    public void Blackout_also_darkens_the_extra_row_and_it_comes_back_on_the_next_frame()
+    {
+        using var engine = new LightingEngine { Manual = true };
+        var kb = new ProbeKeyboard(2, 3);
+        engine.Attach(kb);
+        engine.BeginCalibration(kb, extraRow: true);
+        engine.SetCalibrationCell(6);
+        engine.RenderFrame(0);
+        engine.RenderBlack();
+        Assert.All(kb.RowsSent[^1].Leds, c => Assert.Equal(Rgb.Black, c));
+        engine.RenderFrame(0.1);
+        Assert.Equal(new Rgb(255, 255, 255), kb.RowsSent[^1].Leds[0]);
+    }
 }
