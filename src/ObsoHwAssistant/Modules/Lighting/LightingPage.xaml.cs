@@ -404,6 +404,55 @@ public partial class LightingPage : UserControl
         },
     };
 
+    /// <summary>
+    /// For a keyboard with a key layout: which layout it uses ("Calibrated on this PC" with "Reset to
+    /// built-in") and "Calibrate keys…" (#60), which needs the keyboard lit by OBSO. Null for other devices.
+    /// </summary>
+    WrapPanel? KeyLayoutRow(FoundDevice d)
+    {
+        if (d.Entry.Kind != DeviceKind.Keyboard || DeviceScanner.BuiltInLayoutFor(d.Entry) is not { } shipped) return null;
+        var chosen = LightingModule.LayoutOf(d);
+        var panel = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        var device = d;
+        var label = chosen.IsOverride ? "Key layout: calibrated on this PC"
+            : shipped.Verified ? "Key layout: built-in" : "Key layout: built-in, not yet checked on this keyboard";
+        var state = new TextBlock { Text = label, Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        if (chosen.Problem is { } problem) state.ToolTip = problem;
+        panel.Children.Add(state);
+        var lit = Module.CalibratableDevice(d) is not null;
+        var calibrate = new Button
+        {
+            Content = "Calibrate keys…", Style = (Style)FindResource("LinkButton"), FontSize = (double)FindResource("FontCaption"),
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), IsEnabled = lit,
+            ToolTip = lit ? "Light one LED at a time and press the key that lights up, to check which key each LED belongs to."
+                          : "Switch the keyboard on (lit by OBSO) to calibrate its keys.",
+        };
+        ToolTipService.SetShowOnDisabled(calibrate, true);
+        System.Windows.Automation.AutomationProperties.SetName(calibrate, $"Calibrate the keys of {d.Entry.Vendor} {d.Entry.Product}");
+        calibrate.Click += (_, _) => KeyCalibrationWindow.Show(Module, device, this);
+        panel.Children.Add(calibrate);
+        if (chosen.IsOverride)
+        {
+            var reset = new Button
+            {
+                Content = "Reset to built-in", Style = (Style)FindResource("DangerLink"), VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Delete the layout calibrated on this PC and use the one that ships with OBSO.",
+            };
+            reset.Click += (_, _) =>
+            {
+                if (MessageBox.Show(Window.GetWindow(this), "Use the built-in key layout again? The layout calibrated on this PC is deleted.", "OBSO HW Assistant",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                try { Module.ResetLayout(device); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    MessageBox.Show(Window.GetWindow(this), $"Couldn't remove the calibrated layout: {e.Message}", "OBSO HW Assistant", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            panel.Children.Add(reset);
+        }
+        return panel;
+    }
+
     void BuildDevices()
     {
         DeviceList.Children.Clear();
@@ -529,14 +578,16 @@ public partial class LightingPage : UserControl
                 row.Children.Add(toggle);
                 if (Module.IsEnabled(d)) row.Children.Add(BrightnessSlider(d));
             }
-            row.Children.Add(new StackPanel
+            var text = new StackPanel
             {
                 Children =
                 {
                     new TextBlock { Text = $"{d.Entry.Vendor} {d.Entry.Product}", Style = (Style)FindResource("ItemTitle"), ToolTip = $"{d.Entry.Vendor} {d.Entry.Product}" },
                     new TextBlock { Text = $"{d.Entry.Kind} · {Where(d)} · {detail}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
                 },
-            });
+            };
+            if (KeyLayoutRow(d) is { } keys) text.Children.Add(keys);
+            row.Children.Add(text);
             DeviceList.Children.Add(row);
         }
     }

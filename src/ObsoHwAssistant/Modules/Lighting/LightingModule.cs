@@ -162,6 +162,90 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     /// <summary>The colours last sent to one zone, see <see cref="LightingEngine.CopyFrame"/>. No allocation.</summary>
     public bool CopyFrame(ILightingDevice device, int zone, Span<Rgb> into) => _engine?.CopyFrame(device, zone, into) ?? false;
+
+    // ── Key calibration (#60) ──────────────────────────────────────────────────
+
+    /// <summary>
+    /// The open device of a keyboard that can be calibrated (it has a built-in key layout whose matrix
+    /// is the one the device is driven with, and OBSO is lighting it), or null. UI thread.
+    /// </summary>
+    public ILightingDevice? CalibratableDevice(FoundDevice d)
+    {
+        if (d.Entry.Kind != DeviceKind.Keyboard || DeviceScanner.BuiltInLayoutFor(d.Entry) is not { } layout) return null;
+        return OpenDevice(d) is { } device && device.Zones.Count > 0 && device.Zones[0].LedCount == layout.Matrix.Rows * layout.Matrix.Cols ? device : null;
+    }
+
+    /// <summary>True when the keyboard's driver can try one LED row past its built-in layout (see <see cref="IMatrixRowProbe"/>).</summary>
+    public bool CanProbeExtraRow(FoundDevice d) =>
+        CalibratableDevice(d) is IMatrixRowProbe p && DeviceScanner.BuiltInLayoutFor(d.Entry) is { } l && p.Rows == l.Matrix.Rows && p.Columns == l.Matrix.Cols;
+
+    /// <summary>
+    /// Sends the row past the keyboard's matrix once, black, and returns the device's answer (null if it
+    /// can't be probed). Runs on the device worker, between frames; nothing is saved on the device.
+    /// </summary>
+    public Task<RowProbeResult?> ProbeExtraRowAsync(FoundDevice d)
+    {
+        var engine = _engine;
+        if (engine is null || !CanProbeExtraRow(d) || CalibratableDevice(d) is not { } device) return Task.FromResult<RowProbeResult?>(null);
+        var done = new TaskCompletionSource<RowProbeResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _worker.Post(() =>
+        {
+            try { done.SetResult(engine.ProbeExtraRow(device)); }
+            catch (Exception e) { done.SetException(e); }
+        });
+        return done.Task;
+    }
+
+    /// <summary>
+    /// Starts lighting one matrix cell of the keyboard at a time instead of the theme (see
+    /// <see cref="LightingEngine.BeginCalibration"/>). Other devices keep the theme. False if the
+    /// keyboard isn't lit by OBSO or a calibration is already running.
+    /// </summary>
+    public bool BeginCalibration(FoundDevice d, bool extraRow) =>
+        _engine is { } e && CalibratableDevice(d) is { } device && e.BeginCalibration(device, extraRow && CanProbeExtraRow(d));
+
+    /// <summary>The cell to light (row * columns + column; the extra row continues after the last); -1 for none.</summary>
+    public void SetCalibrationCell(int index) => _engine?.SetCalibrationCell(index);
+
+    /// <summary>Ends a calibration: the keyboard goes back to the theme.</summary>
+    public void EndCalibration() => _engine?.EndCalibration();
+
+    /// <summary>Which layout a keyboard uses and whether it was calibrated on this PC.</summary>
+    public static ChosenLayout LayoutOf(FoundDevice d) => DeviceScanner.ChosenLayoutFor(d.Entry);
+
+    /// <summary>
+    /// Saves a calibrated layout for this PC (%APPDATA%\ObsoHwAssistant\layouts, through SafeFile) and
+    /// uses it at once. Throws <see cref="System.IO.IOException"/> or <see cref="KeyLayoutException"/> if it can't.
+    /// </summary>
+    public void SaveCalibratedLayout(FoundDevice d, KeyLayout layout)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        if (DeviceScanner.BuiltInLayoutFor(d.Entry) is not { } shipped || shipped.Id != layout.Id)
+            throw new KeyLayoutException("This layout isn't for that keyboard.");
+        KeyLayoutOverrides.Save(Services.AppSettings.Root, DeviceScanner.UserLayoutsFolder, layout);
+        LayoutChanged(d.Entry);
+    }
+
+    /// <summary>Removes the layout calibrated on this PC, so the built-in one is used again.</summary>
+    public void ResetLayout(FoundDevice d)
+    {
+        if (d.Entry.Layout is not { } id || !KeyLayoutFile.IsValidId(id)) return;
+        KeyLayoutOverrides.Delete(Services.AppSettings.Root, DeviceScanner.UserLayoutsFolder, id);
+        LayoutChanged(d.Entry);
+    }
+
+    /// <summary>A keyboard's layout file changed: read it again and give open devices that use it their new positions.</summary>
+    void LayoutChanged(DeviceEntry entry)
+    {
+        if (entry.Layout is not { } id) return;
+        DeviceScanner.ForgetChosenLayout(id);
+        if (_engine is { } engine)
+            foreach (var (openId, openEntry) in _openEntries)
+                if (openEntry.Layout == id && _open.TryGetValue(openId, out var device))
+                    engine.SetGeometry(device, DeviceGeometry.For(openEntry, device.Zones, DeviceScanner.LayoutFor(openEntry)));
+        DevicesChanged?.Invoke();
+    }
+
     /// <summary>Set while the Lighting page is open, so a game can be picked up and given a theme.</summary>
     public bool WatchGames { get; set; }
     /// <summary>Game detection is needed: a game has a theme, or the page wants to show the running game.</summary>
