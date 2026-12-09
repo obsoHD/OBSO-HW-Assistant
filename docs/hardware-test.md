@@ -31,6 +31,8 @@ Steps:
      up (number them in the order you find them; clockwise from the bottom-left corner if you can),
      **Skip** if unsure (the built-in file is kept for that cell).
    - **Undo** takes back the last answer. A key can be recorded only once.
+   - **Ctrl+Shift+P** (or the toggle under the buttons) pauses key capture, so the buttons can be used
+     with Tab, Space and Enter (and by screen readers); press it again to go on capturing.
    - The amber key on the picture is where the built-in file puts the lit cell; green keys are recorded.
 4. **Finish…** (at any time; unreached cells keep the built-in file) shows what changed: moved, added
    and removed keys, underglow count and rows.

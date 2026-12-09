@@ -577,6 +577,11 @@ public sealed class LightingEngine : IDisposable
         Array.Fill(row, dim);
         if (column >= 0) row[column] = lit;
         cal.SentColumn = int.MinValue; // until the device has it
+        // On purpose under _frameLock (we are inside RenderFrame): SendRow writes the row and then polls
+        // the device for its reply (Razer: up to 4 x 10 ms). The device has one request/reply channel, so
+        // nothing else may talk to it in between: holding the frame lock keeps Flush, ProbeExtraRow and
+        // Detach out until the reply is read. It only happens when the lit cell or brightness changes
+        // (at most once per key press), and only on the device being calibrated.
         probe.SendRow(probe.Rows, row);
         cal.SentColumn = column;
         cal.SentDim = dim;
