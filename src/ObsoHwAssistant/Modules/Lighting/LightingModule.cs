@@ -120,7 +120,48 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     /// <summary>The theme the running game asked for, while it runs.</summary>
     public LightingTheme? GameTheme => _gameThemeId is { } id ? Library.Find(id)?.Theme : null;
     /// <summary>What the lights show: the game's theme while one with a theme runs, else the active theme.</summary>
-    public LightingTheme? EffectiveTheme => GameTheme ?? ActiveTheme;
+    public LightingTheme? EffectiveTheme => _composed ?? GameTheme ?? ActiveTheme;
+
+    // A theme the effect gallery is showing on the devices while its edits settle, before it is saved
+    // (UI thread). Cleared by any explicit pick (SetActive).
+    LightingTheme? _composed;
+
+    /// <summary>
+    /// Shows a theme composed in the effect gallery on the devices at once, without saving it (UI
+    /// thread). Like a pick, it wins over a running game's theme. Save it with <see cref="SaveComposed"/>.
+    /// </summary>
+    public void ShowComposed(LightingTheme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        _gameOverride.UserPicked();
+        _gameThemeId = null;
+        _composed = theme;
+        _engine?.SetTheme(theme);
+        if (SensorFor(theme) is { } v) _engine?.SetSensor(v);
+    }
+
+    /// <summary>Saves a composed theme into the user's themes folder and makes it the active theme. Throws <see cref="ThemeException"/>.</summary>
+    public void SaveComposed(LightingTheme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        Library.Install(System.Text.Encoding.UTF8.GetBytes(ThemeFile.Serialize(theme)));
+        SetActive(theme.Id);
+    }
+
+    /// <summary>The open device for a detected one, or null (UI thread).</summary>
+    public ILightingDevice? OpenDevice(FoundDevice d) => _open.TryGetValue(d.Entry.Id, out var device) ? device : null;
+
+    /// <summary>Open devices in the order the engine paints (and arranges) them.</summary>
+    public IReadOnlyList<ILightingDevice> EngineDevices => _engine?.Devices ?? [];
+
+    /// <summary>Asks the engine to keep a copy of each frame for the stage (cheap; off while the page is hidden).</summary>
+    public void MirrorFrames(bool on)
+    {
+        if (_engine is { } e && e.MirrorFrames != on) e.MirrorFrames = on;
+    }
+
+    /// <summary>The colours last sent to one zone, see <see cref="LightingEngine.CopyFrame"/>. No allocation.</summary>
+    public bool CopyFrame(ILightingDevice device, int zone, Span<Rgb> into) => _engine?.CopyFrame(device, zone, into) ?? false;
     /// <summary>Set while the Lighting page is open, so a game can be picked up and given a theme.</summary>
     public bool WatchGames { get; set; }
     /// <summary>Game detection is needed: a game has a theme, or the page wants to show the running game.</summary>
@@ -132,6 +173,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         _engine = new LightingEngine { Fps = Math.Clamp(App.Settings.Lighting.Fps, 10, 60) };
         _engine.DeviceFailed += OnDeviceFailed;
         _gameThemeId = null;
+        _composed = null;
         _gameOverride.Reset();
         _engine.SetTheme(ActiveTheme);
         _engine.SetLockState(ReadLockState());
@@ -631,6 +673,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
         _gameOverride.UserPicked();
         _gameThemeId = null;
+        _composed = null;
         var s = App.Settings.Lighting;
         s.ActiveThemeId = id;
         s.RecentThemes.Remove(id);

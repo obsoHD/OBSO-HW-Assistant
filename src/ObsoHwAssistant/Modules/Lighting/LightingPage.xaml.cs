@@ -14,10 +14,11 @@ namespace ObsoHwAssistant.Modules.Lighting;
 public partial class LightingPage : UserControl
 {
     readonly AppController _app;
-    readonly DispatcherTimer _frame;
     readonly Stopwatch _clock = Stopwatch.StartNew();
-    readonly LedStrip _activeStrip = new(48, 16, 3);
-    readonly List<(LightingTheme Theme, LedStrip Strip)> _previews = [];
+    /// <summary>Theme cards show a still frame; only the one under the pointer (or focused) animates.</summary>
+    (LightingTheme Theme, LedStrip Strip)? _hoverStrip;
+    /// <summary>When theme card previews are drawn: a moment where most effects show colour.</summary>
+    const double StillTime = 3.2;
 
     LightingModule Module => _app.Lighting;
 
@@ -34,10 +35,7 @@ public partial class LightingPage : UserControl
     {
         _app = app;
         InitializeComponent();
-        ActiveStripHost.Child = _activeStrip;
-        // ~30 fps, and only while the page is on screen
-        _frame = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, (_, _) => RenderFrame(), Dispatcher);
-        _frame.Stop();
+        InitEffects();
         Loaded += (_, _) =>
         {
             Module.DevicesChanged += OnDevicesChanged;
@@ -47,28 +45,21 @@ public partial class LightingPage : UserControl
             BuildGallery();
             BuildDevices();
             LoadAuto();
-            _frame.Start();
+            EffectsLoaded();
         };
         Unloaded += (_, _) =>
         {
             Module.DevicesChanged -= OnDevicesChanged;
             _app.Changed -= OnAppChanged;
             Module.WatchGames = false;
-            _frame.Stop();
+            EffectsUnloaded();
         };
-    }
-
-    void RenderFrame()
-    {
-        double t = _clock.Elapsed.TotalSeconds;
-        if (Module.ActiveTheme is { } active) _activeStrip.Render(active, t, Module.SensorFor(active));
-        foreach (var (theme, strip) in _previews) strip.Render(theme, t, Module.SensorFor(theme));
     }
 
     void BuildGallery()
     {
         Gallery.Children.Clear();
-        _previews.Clear();
+        _hoverStrip = null;
         BuildCategories();
         var activeId = Module.ActiveTheme?.Id;
         foreach (var entry in Module.Library.Themes)
@@ -76,7 +67,7 @@ public partial class LightingPage : UserControl
             if (!InFilter(entry)) continue; // hidden previews aren't rendered either
             var t = entry.Theme;
             var strip = new LedStrip(16, 10, 2) { Margin = new Thickness(0, 0, 0, 10) };
-            _previews.Add((t, strip));
+            strip.Render(t, StillTime, Module.SensorFor(t));
             var meta = new DockPanel();
             if (!entry.BuiltIn)
             {
@@ -95,7 +86,15 @@ public partial class LightingPage : UserControl
             };
             System.Windows.Automation.AutomationProperties.SetName(card, t.Name);
             System.Windows.Automation.AutomationProperties.SetHelpText(card, t.Description);
-            card.Checked += (_, _) => { _shownActive = t.Id; Module.SetActive(t.Id); UpdateActive(); };
+            card.Checked += (_, _) => { _shownActive = t.Id; Module.SetActive(t.Id); UpdateActive(); SeedFromTheme(Module.EffectiveTheme); };
+            void Hover(bool on)
+            {
+                if (on) _hoverStrip = (t, strip);
+                else if (_hoverStrip?.Strip == strip) { _hoverStrip = null; strip.Render(t, StillTime, Module.SensorFor(t)); }
+            }
+            card.MouseEnter += (_, _) => Hover(true);
+            card.MouseLeave += (_, _) => Hover(card.IsKeyboardFocusWithin);
+            card.IsKeyboardFocusWithinChanged += (_, e) => Hover((bool)e.NewValue || card.IsMouseOver);
             Gallery.Children.Add(card);
         }
         foreach (var p in Module.Library.Problems)
@@ -136,11 +135,13 @@ public partial class LightingPage : UserControl
 
     void UpdateActive()
     {
-        var t = Module.ActiveTheme;
-        _shownActive = t?.Id;
+        _shownActive = Module.ActiveTheme?.Id;
+        var t = Module.EffectiveTheme;
         ActiveName.Text = t?.Name ?? "No theme";
         ActiveDescription.Text = t is null ? "Pick a theme below." : t.Description;
-        ActiveEffect.Text = t == null ? "" : $"{Effects.Find(t.Effect)?.Name} · speed {t.Speed:0.##} · intensity {t.Intensity:0.##} · brightness {t.Brightness:P0}";
+        ActiveEffect.Text = t == null ? "" : t.ResolvedLayers.Count > 0
+            ? $"{t.ResolvedLayers.Count} layers · brightness {t.Brightness:P0}"
+            : $"{Effects.Find(t.Effect)?.Name} · speed {t.Speed:P0} · {(Effects.Find(t.Effect)?.IntensityMeaning ?? "intensity").ToLowerInvariant()} {t.Intensity:P0} · brightness {t.Brightness:P0}";
         var needsSensor = t?.Sensor != null;
         SensorNote.Visibility = needsSensor ? Visibility.Visible : Visibility.Collapsed;
         SensorNote.Text = !needsSensor ? "" : _app.Monitoring.IsRunning
@@ -165,7 +166,7 @@ public partial class LightingPage : UserControl
 
     void Catalog_Click(object sender, RoutedEventArgs e)
     {
-        var window = new ThemeCatalogWindow(Module.Library, BuildGallery) { Owner = Window.GetWindow(this) };
+        var window = new ThemeCatalogWindow(Module.Library, () => { BuildGallery(); BuildPresets(); }) { Owner = Window.GetWindow(this) };
         window.ShowDialog();
     }
 
@@ -188,6 +189,7 @@ public partial class LightingPage : UserControl
     {
         ShowStatus($"Installed “{t.Name}”.", error: false);
         BuildGallery();
+        BuildPresets();
     }
 
     static string Reason(Exception e) => e switch
@@ -361,6 +363,7 @@ public partial class LightingPage : UserControl
         if (_shownActive != Module.ActiveTheme?.Id) BuildGallery();
         if (_shownGame != _app.Game?.Exe || _shownGameTheme != Module.GameTheme?.Id) BuildGames();
         UpdateDimStatus();
+        EffectsAppChanged();
     }
 
     /// <summary>A small per-device brightness slider with its percentage, for a device row (docked right).</summary>
@@ -386,7 +389,7 @@ public partial class LightingPage : UserControl
         return panel;
     }
 
-    void OnDevicesChanged() => Dispatcher.BeginInvoke(BuildDevices);
+    void OnDevicesChanged() => Dispatcher.BeginInvoke(() => { BuildDevices(); BuildStage(); });
 
     Border EmptyState(string title, string text) => new()
     {
