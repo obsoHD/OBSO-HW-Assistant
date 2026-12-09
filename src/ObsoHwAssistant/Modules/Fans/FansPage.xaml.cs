@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Obso.HwAssistant.Sdk.Fans;
 
 namespace ObsoHwAssistant.Modules.Fans;
@@ -27,9 +28,11 @@ public partial class FansPage : UserControl
         public Polyline? Line { get; set; }
         public Ellipse? Dot { get; set; }
         public List<FanCurvePoint>? Points { get; set; }
+        public double Floor { get; set; } = FanCurve.MinimumDuty;
     }
 
     readonly AppController _app;
+    readonly DispatcherTimer _watchdog;
     readonly Dictionary<string, Row> _rows = new(StringComparer.Ordinal);
     string _layoutKey = "";
 
@@ -50,21 +53,48 @@ public partial class FansPage : UserControl
     {
         _app = app;
         InitializeComponent();
+        // Checks the banners even when no tick arrives (a stalled control thread sends none)
+        _watchdog = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => UpdateBanners(), Dispatcher);
+        _watchdog.Stop();
         Loaded += (_, _) =>
         {
             Module.Updated += Refresh;
+            Module.SetPageVisible(true); // sampling runs while the page is open
             _layoutKey = "";
             Refresh();
+            _watchdog.Start();
         };
-        Unloaded += (_, _) => Module.Updated -= Refresh;
+        Unloaded += (_, _) =>
+        {
+            Module.Updated -= Refresh;
+            Module.SetPageVisible(false);
+            _watchdog.Stop();
+        };
+    }
+
+    void UpdateBanners()
+    {
+        UncleanBanner.Visibility = Module.UncleanExit ? Visibility.Visible : Visibility.Collapsed;
+        StalledBanner.Visibility = Module.Stalled ? Visibility.Visible : Visibility.Collapsed;
+        MarkerProblem.Text = Module.MarkerError ?? "";
+        MarkerProblem.Visibility = Module.MarkerError is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    void DismissUnclean_Click(object sender, RoutedEventArgs e)
+    {
+        Module.DismissUncleanExit();
+        _layoutKey = "";
+        Refresh();
     }
 
     /// <summary>Rebuilds the cards when the set of fans or sources changed; otherwise only updates live values.</summary>
     void Refresh()
     {
         var key = string.Join("|", Module.Fans.Select(f => f.Id)) + "#" + string.Join("|", Module.Sources.Select(s => s.Id));
+        key += Module.UncleanExit ? "#unclean" : "";
         if (key != _layoutKey) { _layoutKey = key; Build(); }
         else UpdateLive();
+        UpdateBanners();
     }
 
     void Build()
@@ -94,16 +124,23 @@ public partial class FansPage : UserControl
         // Header row: name, live values, state chip, switch
         var toggle = new CheckBox
         {
-            Style = (Style)FindResource("Toggle"), IsChecked = controlled, Content = "OBSO controls",
+            Style = (Style)FindResource("Toggle"), IsChecked = controlled && !Module.UncleanExit, Content = "OBSO controls",
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0),
-            ToolTip = "Off: the BIOS or hub runs this fan on its own curve.",
+            ToolTip = Module.UncleanExit ? "Dismiss the warning above first." : "Off: the BIOS or hub runs this fan on its own curve.",
+            IsEnabled = !Module.UncleanExit,
         };
         toggle.Click += (_, _) => { Module.SetControlled(fan.Id, toggle.IsChecked == true); _layoutKey = ""; Refresh(); };
         DockPanel.SetDock(toggle, Dock.Right);
         var chipText = new TextBlock { FontSize = 11, FontWeight = FontWeights.Bold };
         var chip = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center, Child = chipText };
         DockPanel.SetDock(chip, Dock.Right);
-        var speed = new TextBlock { Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), TextWrapping = TextWrapping.NoWrap };
+        var speed = new TextBlock
+        {
+            Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), TextWrapping = TextWrapping.NoWrap,
+            ToolTip = fan.Kind == FanKind.Header
+                ? "LibreHardwareMonitor pairs this header with the fan speed sensor of the same number. That match is by position, not confirmed: check that the speed moves when this header's duty changes."
+                : null,
+        };
         DockPanel.SetDock(speed, Dock.Right);
         var head = new DockPanel();
         head.Children.Add(toggle);
@@ -118,6 +155,21 @@ public partial class FansPage : UserControl
             },
         });
         card.Children.Add(head);
+
+        bool pump = Module.IsPump(fan.Id, fan.Name);
+        var pumpBox = new CheckBox
+        {
+            Content = "This is a pump", IsChecked = pump, Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 8, 0, 0),
+            ToolTip = "Pumps never run below 70 %. Guessed from the header name; correct it if it's wrong.",
+        };
+        pumpBox.Click += (_, _) => { Module.SetPump(fan.Id, pumpBox.IsChecked == true); _layoutKey = ""; Refresh(); };
+        card.Children.Add(pumpBox);
+        if (controlled && pump)
+            card.Children.Add(new TextBlock
+            {
+                Style = (Style)FindResource("Hint"), Foreground = Amber, Margin = new Thickness(0, 6, 0, 0),
+                Text = "This is a pump: it never runs below 70 % here. A pump that slows or stops can overheat the CPU within seconds; after switching OBSO on, check that its speed stays where it should.",
+            });
 
         var note = new TextBlock { Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
         var row = new Row { Id = fan.Id, Speed = speed, Chip = chip, ChipText = chipText, Note = note };
@@ -163,10 +215,11 @@ public partial class FansPage : UserControl
 
             // Chart and editor
             var body = new WrapPanel();
-            body.Children.Add(BuildChart(row, settings.Curve().Points));
+            body.Children.Add(BuildChart(row, Module.CurveFor(fan.Id).Points));
             if (settings.Preset == FanPreset.Custom)
             {
-                row.Points = settings.Curve().Points.ToList();
+                row.Points = Module.CurveFor(fan.Id).Points.ToList();
+                row.Floor = pump ? FanCurve.PumpMinimumDuty : FanCurve.MinimumDuty;
                 var editor = new StackPanel { Margin = new Thickness(16, 0, 0, 0), Width = 330 };
                 BuildEditor(row, editor);
                 body.Children.Add(editor);
@@ -226,7 +279,7 @@ public partial class FansPage : UserControl
             var tLabel = new TextBlock { Width = 44, Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
             var dLabel = new TextBlock { Width = 40, Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
             var temp = new Slider { Minimum = ChartMinC, Maximum = ChartMaxC, Value = points[i].Celsius, Width = 110, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
-            var duty = new Slider { Minimum = FanCurve.MinimumDuty, Maximum = 100, Value = points[i].Duty, Width = 90, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
+            var duty = new Slider { Minimum = row.Floor, Maximum = 100, Value = points[i].Duty, Width = 90, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
             void Labels() { tLabel.Text = $"{temp.Value:0} °C"; dLabel.Text = $"{duty.Value:0} %"; }
             Labels();
             temp.ValueChanged += (_, _) => { Labels(); points[index] = points[index] with { Celsius = temp.Value }; Apply(row); };
@@ -269,7 +322,7 @@ public partial class FansPage : UserControl
         var problem = Module.SetCustom(row.Id, row.Points!);
         if (problem is null)
         {
-            SetLine(row, Module.SettingsFor(row.Id).Curve().Points);
+            SetLine(row, Module.CurveFor(row.Id).Points);
             row.Note.Visibility = Visibility.Collapsed;
         }
         else
@@ -290,7 +343,8 @@ public partial class FansPage : UserControl
             var settings = Module.SettingsFor(id);
             var status = Module.StatusOf(id);
             double? duty = status?.Duty ?? fan?.Duty;
-            var rpm = fan?.Rpm is { } r ? $"{r.ToString("N0", CultureInfo.CurrentCulture)} RPM" : "no speed";
+            var byPosition = fan?.Kind == FanKind.Header ? " (matched by position)" : "";
+            var rpm = fan?.Rpm is { } r ? $"{r.ToString("N0", CultureInfo.CurrentCulture)} RPM{byPosition}" : "no speed";
             row.Speed.Text = duty is { } d ? $"{rpm} · {d:0} %" : rpm;
 
             string chip;
