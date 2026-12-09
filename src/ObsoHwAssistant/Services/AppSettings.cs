@@ -89,6 +89,10 @@ public sealed class MonitoringSettings
 public sealed class LightingSettings
 {
     public string ActiveThemeId { get; set; } = "obso-violet";
+    /// <summary>Turn the lights off while Windows is locked (they always go off during sleep).</summary>
+    public bool OffWhenLocked { get; set; } = true;
+    /// <summary>Animation frame rate, 10..60.</summary>
+    public int Fps { get; set; } = 30;
 }
 
 public sealed class AppSettings

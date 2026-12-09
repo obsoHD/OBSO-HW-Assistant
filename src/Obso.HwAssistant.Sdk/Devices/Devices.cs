@@ -69,3 +69,14 @@ public static class DeviceCatalog
 
     public static CatalogEntry? Find(HardwareId id) => Entries.FirstOrDefault(e => e.Ids.Contains(id));
 }
+
+/// <summary>
+/// The drivers built into the app, compiled in (no plugins are loaded at runtime, so nothing
+/// downloaded can run code with the app's admin rights). New drivers are added to <see cref="All"/>.
+/// </summary>
+public static class DriverRegistry
+{
+    public static IReadOnlyList<IDeviceDriver> All { get; } = [];
+
+    public static IDeviceDriver? For(HardwareId id) => All.FirstOrDefault(d => d.Supports.Contains(id));
+}

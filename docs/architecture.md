@@ -14,7 +14,7 @@ ObsoHwAssistant.slnx
 │  ├─ Core/AppModule.cs            Base class for features
 │  ├─ AppController.cs             Hosts modules, runs the 3-second loop
 │  ├─ Modules/Monitoring           Core: sensors (LibreHardwareMonitor), dashboard, charts
-│  ├─ Modules/Lighting             Core: themes, previews, device scan (drivers: v0.3)
+│  ├─ Modules/Lighting             Core: themes, previews, device scan engine, conflict detection
 │  ├─ Modules/Cpu                  Extra: power-plan CPU modes, auto Power for games
 │  ├─ Modules/Discord              Extra: Rich Presence status board
 │  ├─ Services                     Settings, game detection, startup task, power API
@@ -72,7 +72,31 @@ speed, brightness and an optional sensor value. They keep no state and allocate 
 one effect instance can drive every device. The on-screen previews use exactly the same code that
 device drivers will use.
 
-Drivers (v0.3, see the milestone) implement:
+### The engine
+
+`LightingEngine` (SDK) paints every open device from one background thread:
+
+```
+theme ──► ThemeLook per device kind (theme, or its `parts` override)
+             │
+engine thread, every frame:  for each device → for each zone → effect.Render(buffer) → SetZone
+                             then device.Flush()
+```
+
+- Zone buffers are allocated once, when a device is attached; a frame allocates nothing (tested).
+- Animated looks run at the configured fps (default 30); still ones (static, sensor) twice a second.
+- No devices attached → no thread.
+- A device that fails `MaxFailures` frames in a row is dropped and reported; the others keep going.
+- `Pause(blackout)` on sleep and lock, `Resume()` after.
+
+The Lighting module owns the engine: it opens devices whose driver is in `DriverRegistry`, feeds the
+sensor reading, and checks every ~15 s which other RGB programs are running (`RgbConflicts`). A
+device another program is using is not opened; the UI says which program to close.
+
+### Drivers
+
+Drivers are compiled into the app and listed in `DriverRegistry.All`; nothing is loaded at runtime.
+They implement:
 
 ```csharp
 public interface IDeviceDriver
@@ -92,7 +116,8 @@ public interface ILightingDevice : IDisposable
 ```
 
 To add hardware: add a `CatalogEntry` to `DeviceCatalog`, write the driver against these interfaces,
-and register it in the Lighting module. A driver must identify the device before writing to it, never
+and add it to `DriverRegistry.All`. If the device's vendor software is common, add its process names
+to `RgbConflicts.Known`. A driver must identify the device before writing to it, never
 probe unknown addresses, and return the device to its own mode on `Dispose`.
 
 ## Settings
