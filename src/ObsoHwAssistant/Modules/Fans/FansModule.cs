@@ -93,7 +93,9 @@ public sealed class FansModule(AppController app) : AppModule(app)
     SensorHub? _hub;
     FansPage? _page;
     readonly Dictionary<string, HeaderFan> _headerFans = new(StringComparer.Ordinal);
-    readonly ConditionalWeakTable<IFanController, GuardedHub> _guardedHubs = [];
+    // Adapters are closed for good by CloseAdapters (stop, emergency restore), so each start gets new
+    // ones: a reused closed adapter would refuse every write after Fans off → on.
+    ConditionalWeakTable<IFanController, GuardedHub> _guardedHubs = [];
     readonly object _markerGate = new();
     bool _markerSet;
     volatile FanSensors? _latest;
@@ -126,7 +128,7 @@ public sealed class FansModule(AppController app) : AppModule(app)
         get
         {
             var c = _controller;
-            if (c is null || !c.IsRunning) return false;
+            if (c is null || !c.IsRunning || c.Released) return false; // released: stopped on purpose, not stalled
             var last = c.LastTickUtc ?? _startedUtc;
             if (last < _startedUtc) last = _startedUtc;
             return DateTime.UtcNow - last > StallAfter;
@@ -141,6 +143,9 @@ public sealed class FansModule(AppController app) : AppModule(app)
     protected override void OnStart()
     {
         _restoring = 0;
+        StoppedForSessionEnd = false;
+        _guardedHubs = [];
+        _headerFans.Clear();
         UncleanExit = FanControlMarker.Exists;
         if (UncleanExit) _markerSet = true; // it's there: only the user's dismissal removes it
         _hub = App.Sensors.Acquire();
@@ -192,6 +197,7 @@ public sealed class FansModule(AppController app) : AppModule(app)
         {
             CloseAdapters();
             if (Task.Run(c.RestoreAll).Wait(TimeSpan.FromSeconds(4))) ClearMarkerIfIdle(c, released: true);
+            c.StopThread(); // nothing left for it to do
         }
 #pragma warning disable CA1031 // crash path: nothing may throw from here
         catch (Exception) { }
@@ -205,7 +211,20 @@ public sealed class FansModule(AppController app) : AppModule(app)
         foreach (var (_, g) in _guardedHubs) g.Close();
     }
 
-    void OnSessionEnding(object? sender, SessionEndingEventArgs e) => EmergencyRestore();
+    void OnSessionEnding(object? sender, SessionEndingEventArgs e) => SessionEnding();
+
+    /// <summary>
+    /// Windows started signing out or shutting down: hand every fan back now, synchronously. If the
+    /// sign-out is then cancelled, fan control stays stopped for this run and the page says so.
+    /// </summary>
+    public void SessionEnding()
+    {
+        StoppedForSessionEnd = true;
+        EmergencyRestore();
+    }
+
+    /// <summary>Fan control was stopped because Windows started signing out (and the app kept running).</summary>
+    public bool StoppedForSessionEnd { get; private set; }
 
     // ---- Activity --------------------------------------------------------------------------------
 
@@ -498,12 +517,11 @@ public sealed class FansModule(AppController app) : AppModule(app)
         if (c is null) return;
         if (e.Mode == Microsoft.Win32.PowerModes.Suspend)
         {
-            // Hand the fans back before the machine sleeps; the BIOS owns them across sleep and wake.
-            // Pause wakes the control thread, which does the writes. SystemEvents may raise this on the
-            // UI thread: never block that one. On another thread, wait (on an event the control thread
-            // signals) so the release is done before Windows carries on suspending.
+            // Hand the fans back before the machine sleeps. Pause wakes the control thread at once and it
+            // does the writes (normally within milliseconds). SystemEvents raises this on the UI thread,
+            // which must not block, and waiting on another thread wouldn't hold Windows back either, so
+            // the hand-back isn't guaranteed to finish before suspend: see docs/fans.md ("Sleep").
             c.Pause();
-            if (Application.Current?.Dispatcher.CheckAccess() == false) c.WaitPaused(TimeSpan.FromSeconds(3));
         }
         else if (e.Mode == Microsoft.Win32.PowerModes.Resume) c.Resume();
     }
