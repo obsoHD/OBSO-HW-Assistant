@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: jobs only read the repo
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore
+        run: dotnet restore ObsoHwAssistant.slnx
+      - name: Build (warnings are errors)
+        run: dotnet build ObsoHwAssistant.slnx -c Release --no-restore -warnaserror
+      - name: Test
+        run: dotnet test ObsoHwAssistant.slnx -c Release --no-build
+      - name: Check for vulnerable packages
+        shell: pwsh
+        run: |
+          $out = dotnet list ObsoHwAssistant.slnx package --vulnerable --include-transitive | Out-String
+          $out
+          if ($out -match 'has the following vulnerable packages') { throw 'Vulnerable packages found' }
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

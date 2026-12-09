@@ -1,6 +1,34 @@
+# Build output
 bin/
 obj/
 publish/
+artifacts/
+TestResults/
 *.user
+*.suo
 .vs/
+.idea/
+*.DotSettings.user
+
+# Local app data and logs (never commit a real settings.json: it can hold a Discord app id and statuses)
+settings.json
+*.log
+*.dmp
+
+# Secrets, keys and certificates
+.env
+.env.*
+*.pfx
+*.p12
+*.snk
+*.pem
+*.key
+*.cer
+*.crt
+secrets.json
+appsettings.*.local.json
+nuget.config.user
+
+# Scratch
 tools/icon-preview.png
+*.tmp
