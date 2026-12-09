@@ -18,7 +18,7 @@ public readonly record struct EngineStats(long Frames, double LastFrameMs, doubl
 /// (raised on the engine thread) instead of stalling the others.</item>
 /// </list>
 /// Devices are disposed by whoever opened them, not by the engine: once <see cref="Detach"/> has
-/// returned (or <see cref="Dispose"/> has returned with <see cref="Stopped"/> true) the engine no
+/// returned (or <see cref="Remove"/> and then <see cref="WaitForFrame"/>, or <see cref="Dispose"/> has returned with <see cref="Stopped"/> true) the engine no
 /// longer touches the device and it may be disposed.
 /// </summary>
 public sealed class LightingEngine : IDisposable
@@ -116,17 +116,36 @@ public sealed class LightingEngine : IDisposable
     /// </summary>
     public bool Detach(ILightingDevice device)
     {
+        if (!Remove(device)) return false;
+        WaitForFrame();
+        return true;
+    }
+
+    /// <summary>
+    /// Takes a device out of the frame list without waiting: cheap, safe on the UI thread. No frame
+    /// that starts after this returns touches the device, but a frame already in progress may still be
+    /// using it: call <see cref="WaitForFrame"/> before disposing it. Returns false if it wasn't attached.
+    /// </summary>
+    public bool Remove(ILightingDevice device)
+    {
         lock (_gate)
         {
             var next = _slots.Where(s => !ReferenceEquals(s.Device, device)).ToArray();
             if (next.Length == _slots.Length) return false;
             _slots = next;
+            return true;
         }
-        // Wait out a frame that took its snapshot before the swap. Frames read _slots inside this
-        // lock, so any later frame sees the new array. The engine thread calling this from inside a
-        // frame already holds the lock (Monitor is re-entrant), so it doesn't wait on itself.
+    }
+
+    /// <summary>
+    /// Waits out a frame in progress (it may hold a snapshot taken before a <see cref="Remove"/>).
+    /// Frames read the device list inside this lock, so any later frame sees the new list. The engine
+    /// thread calling this from inside a frame already holds the lock (Monitor is re-entrant), so it
+    /// doesn't wait on itself. Blocks for as long as a device write takes: not for the UI thread.
+    /// </summary>
+    public void WaitForFrame()
+    {
         lock (_frameLock) { }
-        return true;
     }
 
     /// <summary>Stops sending frames, e.g. on sleep or lock. With blackout, turns every LED off first.</summary>

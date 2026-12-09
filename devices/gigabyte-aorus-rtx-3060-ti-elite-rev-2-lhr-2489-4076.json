@@ -4,7 +4,7 @@
   "vendor": "Gigabyte",
   "product": "GeForce AORUS RTX 3060 Ti Elite Rev 2 LHR",
   "kind": "gpu",
-  "support": "preview",
+  "support": "planned",
   "protocol": "gpu-i2c-gigabyte-master",
   "match": {
     "pci": [
@@ -18,6 +18,6 @@
     "i2cAddresses": "0x70",
     "probe": "true"
   },
-  "notes": "Four zones (the driver's default, as the entry lists none). Matched by exact subsystem id; the controller is probed before any write.",
+  "notes": "Four zones. Not used until tested on real hardware (#23): which bytes the zone packets need is unconfirmed (flag byte and zone numbering; see docs/research/signalrgb.md, Gigabyte section). Matched by exact subsystem id; the controller is probed before any write.",
   "source": "https://github.com/obsoHD/OBSO-HW-Assistant/issues/30"
 }
