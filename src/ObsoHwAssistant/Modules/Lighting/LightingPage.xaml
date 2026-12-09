@@ -8,20 +8,149 @@
             <TextBlock Style="{StaticResource PageIntro}"
                        Text="Themes and effects for your RGB devices. Devices you switch on under Devices are lit from here; everything else keeps following its own RGB software."/>
 
-            <!-- Active theme -->
-            <Border Style="{StaticResource CardBorder}">
-                <StackPanel>
-                    <DockPanel>
-                        <TextBlock x:Name="ActiveEffect" DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Bottom" Margin="12,0,0,4" TextWrapping="NoWrap"/>
+            <!-- Stage: the user's devices as they are lit right now, or an effect being previewed -->
+            <Border Style="{StaticResource CardBorder}" Padding="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="340"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="16,14,16,10">
+                        <Border x:Name="StagePill" DockPanel.Dock="Right" Style="{StaticResource StatusChip}" Background="{StaticResource OkBg}" VerticalAlignment="Top" Margin="12,2,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="StagePillDot" Width="7" Height="7" Fill="{StaticResource OkText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock x:Name="StagePillText" Style="{StaticResource ChipText}" Foreground="{StaticResource OkText}" Text="LIVE"/>
+                            </StackPanel>
+                        </Border>
                         <StackPanel>
-                            <TextBlock Text="ACTIVE THEME" Style="{StaticResource Caption}"/>
+                            <TextBlock x:Name="StageCaption" Text="ON YOUR DEVICES" Style="{StaticResource Caption}"/>
                             <TextBlock x:Name="ActiveName" FontSize="{StaticResource FontFeature}" FontWeight="SemiBold" FontFamily="{StaticResource DisplayFont}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="ActiveDescription" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
                         </StackPanel>
                     </DockPanel>
-                    <TextBlock x:Name="ActiveDescription" Style="{StaticResource Hint}" Margin="0,2,0,12"/>
-                    <Border x:Name="ActiveStripHost" CornerRadius="8" Background="#0c0c0b" Padding="10,12" AutomationProperties.Name="Preview of the active theme"/>
-                    <TextBlock x:Name="SensorNote" Style="{StaticResource Hint}" Margin="0,8,0,0" Visibility="Collapsed"/>
-                </StackPanel>
+                    <Border Grid.Row="1" Margin="12,0" CornerRadius="8" ClipToBounds="True">
+                        <Border.Background>
+                            <RadialGradientBrush Center="0.5,0.45" GradientOrigin="0.5,0.45" RadiusX="0.75" RadiusY="0.9">
+                                <GradientStop Color="#151514" Offset="0"/>
+                                <GradientStop Color="#0b0b0a" Offset="1"/>
+                            </RadialGradientBrush>
+                        </Border.Background>
+                        <c:LightingStage x:Name="Stage" AutomationProperties.Name="Picture of your lighting devices"/>
+                    </Border>
+                    <StackPanel Grid.Row="2" Margin="16,8,16,14">
+                        <TextBlock x:Name="ActiveEffect" Style="{StaticResource Hint}"/>
+                        <TextBlock x:Name="StageNote" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+                        <TextBlock x:Name="SensorNote" Style="{StaticResource Hint}" Margin="0,2,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Effect gallery and the selected effect's controls -->
+            <Border Style="{StaticResource Section}">
+                <Grid x:Name="EffectsLayout" SizeChanged="EffectsLayout_SizeChanged">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition/>
+                        <ColumnDefinition x:Name="ControlsGap" Width="16"/>
+                        <ColumnDefinition x:Name="ControlsColumn" Width="330"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,10">
+                            <Grid DockPanel.Dock="Right" Width="220" VerticalAlignment="Center">
+                                <TextBox x:Name="EffectSearch" TextChanged="EffectSearch_TextChanged" AutomationProperties.Name="Search effects"/>
+                                <TextBlock x:Name="EffectSearchHint" Text="Search effects" Style="{StaticResource Hint}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="11,0,0,0"/>
+                            </Grid>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Effects" Style="{StaticResource H2}" Margin="0"/>
+                                <TextBlock Text="Point at an effect to preview it on the stage above; click to light your devices with it." Style="{StaticResource Hint}" Margin="0,2,12,0"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Style="{StaticResource SegGroup}" Background="{StaticResource Field}" Margin="0,0,0,14" AutomationProperties.Name="Effect category">
+                            <WrapPanel x:Name="EffectChips"/>
+                        </Border>
+                        <c:CardGrid x:Name="EffectCards" MinCardWidth="196" AutomationProperties.Name="Effects"/>
+                        <Border x:Name="EffectsEmpty" Style="{StaticResource EmptyState}" Visibility="Collapsed" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock x:Name="EffectsEmptyTitle" Style="{StaticResource ItemTitle}"/>
+                                <TextBlock x:Name="EffectsEmptyText" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Controls for the selected effect -->
+                    <Border x:Name="ControlsPanel" Grid.Column="2" Background="{StaticResource Field}" CornerRadius="10" Padding="16" VerticalAlignment="Top"
+                            AutomationProperties.Name="Selected effect settings">
+                        <StackPanel>
+                            <TextBlock Text="SELECTED EFFECT" Style="{StaticResource Caption}"/>
+                            <DockPanel Margin="0,4,0,0">
+                                <Border x:Name="SelectedChip" DockPanel.Dock="Right" Style="{StaticResource StatusChip}" Background="{StaticResource InfoBg}">
+                                    <TextBlock x:Name="SelectedChipText" Style="{StaticResource ChipText}" Foreground="{StaticResource InfoText}"/>
+                                </Border>
+                                <TextBlock x:Name="SelectedName" FontSize="{StaticResource FontSection}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock x:Name="SelectedDescription" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+
+                            <TextBlock x:Name="PaletteLabel" Text="Colours" Style="{StaticResource Label}" Margin="0,14,0,6"/>
+                            <c:PaletteEditor x:Name="Palette" AutomationProperties.LabeledBy="{Binding ElementName=PaletteLabel}"/>
+
+                            <StackPanel x:Name="SpeedRow">
+                                <DockPanel Margin="0,12,0,4">
+                                    <TextBlock x:Name="SpeedText" DockPanel.Dock="Right" Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="SpeedLabel" Text="Speed" Style="{StaticResource Label}" Margin="0"/>
+                                </DockPanel>
+                                <Slider x:Name="SpeedSlider" Minimum="0" Maximum="100" SmallChange="5" LargeChange="10" ValueChanged="Knob_Changed"
+                                        AutomationProperties.LabeledBy="{Binding ElementName=SpeedLabel}"/>
+                            </StackPanel>
+
+                            <StackPanel x:Name="IntensityRow">
+                                <DockPanel Margin="0,12,0,4">
+                                    <TextBlock x:Name="IntensityText" DockPanel.Dock="Right" Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="IntensityLabel" Text="Intensity" Style="{StaticResource Label}" Margin="0"/>
+                                </DockPanel>
+                                <Slider x:Name="IntensitySlider" Minimum="0" Maximum="100" SmallChange="5" LargeChange="10" ValueChanged="Knob_Changed"
+                                        AutomationProperties.LabeledBy="{Binding ElementName=IntensityLabel}"/>
+                            </StackPanel>
+
+                            <StackPanel x:Name="DirectionRow">
+                                <TextBlock x:Name="DirectionLabel" Text="Direction" Style="{StaticResource Label}" Margin="0,12,0,6"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <c:DirectionDial x:Name="Dial" ValueChanged="Knob_Changed" AutomationProperties.LabeledBy="{Binding ElementName=DirectionLabel}"/>
+                                    <StackPanel VerticalAlignment="Center" Margin="14,0,0,0">
+                                        <TextBlock x:Name="DirectionText" FontSize="{StaticResource FontItem}"/>
+                                        <TextBlock Text="Drag the dial, or use the arrow keys." Style="{StaticResource Hint}" Width="160" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <StackPanel x:Name="SensorRow">
+                                <TextBlock x:Name="SensorLabel" Text="Follows" Style="{StaticResource Label}" Margin="0,12,0,6"/>
+                                <ComboBox x:Name="SensorPick" SelectionChanged="SensorPick_Changed" AutomationProperties.LabeledBy="{Binding ElementName=SensorLabel}"/>
+                            </StackPanel>
+
+                            <TextBlock x:Name="TargetLabel" Text="Apply to" Style="{StaticResource Label}" Margin="0,16,0,6"/>
+                            <ComboBox x:Name="TargetPick" SelectionChanged="TargetPick_Changed" AutomationProperties.LabeledBy="{Binding ElementName=TargetLabel}"
+                                      ToolTip="A device or a group of keys gets the effect as a layer on top of what is showing now"/>
+                            <WrapPanel Margin="0,14,0,0">
+                                <Button x:Name="ApplyButton" Style="{StaticResource PrimaryButton}" Content="Apply" Click="Apply_Click" Margin="0,0,8,6"/>
+                                <Button Style="{StaticResource GhostButton}" Content="Save as theme…" Click="SaveAs_Click" Margin="0,0,0,6"
+                                        ToolTip="Keep what your devices show now as a named theme"/>
+                            </WrapPanel>
+                            <StackPanel x:Name="SaveRow" Visibility="Collapsed">
+                                <TextBlock x:Name="SaveNameLabel" Text="Theme name" Style="{StaticResource Label}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="SaveName" MaxLength="60" AutomationProperties.LabeledBy="{Binding ElementName=SaveNameLabel}" KeyDown="SaveName_KeyDown"/>
+                                    <Button Grid.Column="1" Style="{StaticResource GhostButton}" Content="Save" Click="SaveTheme_Click" Margin="8,0,0,0"/>
+                                </Grid>
+                            </StackPanel>
+                            <TextBlock x:Name="EffectStatus" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </Border>
 
             <!-- Theme gallery -->

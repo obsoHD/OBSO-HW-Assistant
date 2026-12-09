@@ -111,6 +111,8 @@ public sealed class LightingSettings
     /// <summary>Theme ids, most recently used first, for the tray menu. At most <see cref="MaxRecentThemes"/>.</summary>
     public List<string> RecentThemes { get; set; } = [];
     public const int MaxRecentThemes = 8;
+    /// <summary>Effect ids starred in the effect gallery. Repaired on load (<see cref="EffectFavourites.Repair"/>).</summary>
+    public List<string> FavouriteEffects { get; set; } = [];
     /// <summary>
     /// Theme to use while a game runs, by the game's exe name (lower case, no ".exe", never a path),
     /// e.g. "eldenring" → "obso-ember". The normal theme comes back when the game closes.
@@ -345,6 +347,7 @@ public sealed class AppSettings
                 s.Window ??= new(); s.Window.LastPage ??= "";
                 s.Updates ??= new(); s.Updates.LatestVersion ??= ""; s.Updates.NotifiedVersion ??= "";
                 s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= []; s.Lighting.RecentThemes ??= [];
+                s.Lighting.FavouriteEffects = EffectFavourites.Repair(s.Lighting.FavouriteEffects);
                 s.Lighting.Takeovers = Obso.HwAssistant.Sdk.Devices.Takeovers.Repair(s.Lighting.Takeovers, WindowsProcessControl.RelaunchRoots);
                 // JSON gives a case-sensitive dictionary with keys as typed: rebuild it with normalised keys
                 s.Lighting.GameThemes = Obso.HwAssistant.Sdk.Lighting.GameThemes.Normalize(s.Lighting.GameThemes);
