@@ -514,9 +514,17 @@ already have. The app only ever writes its own fixed file names with its own con
 ### Untested drivers (developer override)
 
 A device entry whose `support` is `planned` is never opened, even if a driver for it exists and the
-user switched the device on; the Lighting page says the driver is waiting for a hardware test. The
-Corsair iCUE LINK hub is held back this way because taking over its lighting may stop its stored fan
-and pump curves (#23).
+user switched the device on; the Lighting page says the driver is waiting for a hardware test.
+
+The Corsair iCUE LINK hub was held back this way until its lighting was tested on one QX fan (#23). It
+is now `preview`, but taking over its lighting (software mode) may still stop its stored fan and pump
+curves: that fan had no power, so fan speeds in software mode are unverified. The driver guards against
+this itself (`LinkHubDevice`): it refuses a hub with any child it doesn't know (a pump or AIO above
+all), reading the child list before switching modes when the hub allows it; it notes fan speeds before
+the switch; and every couple of seconds (from `Flush`, and from a timer while no frames are sent) it
+hands the hub back to hardware mode and stops lighting if a fan that was spinning above 300 rpm drops
+below 60 % of that or stops reporting. The developer setting below also lets it keep a hub with
+unknown children; the speed check stays on.
 
 For **hardware testing only**, a developer can lift this by editing `settings.json` by hand:
 
