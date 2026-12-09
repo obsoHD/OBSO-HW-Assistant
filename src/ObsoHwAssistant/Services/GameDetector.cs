@@ -37,14 +37,8 @@ public sealed class GameDetector
     /// Steam's and Epic's manifests can be changed by programs running as the user: read-only, size-capped,
     /// and only used to name game folders.
     /// </summary>
-    static string ReadSmall(string path)
-    {
-        const long MaxBytes = 1024 * 1024;
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        if (fs.Length > MaxBytes) throw new IOException($"{Path.GetFileName(path)} is too large.");
-        using var r = new StreamReader(fs);
-        return r.ReadToEnd();
-    }
+    static string ReadSmall(string path) =>
+        Obso.HwAssistant.Sdk.IO.SafeFile.ReadUntrustedText(path, 1024 * 1024); // not through a link, never more than 1 MB read
 
     public void RefreshRoots()
     {

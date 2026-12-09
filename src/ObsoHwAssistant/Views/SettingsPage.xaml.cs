@@ -225,8 +225,11 @@ public partial class SettingsPage : UserControl
     {
         if (_loading) return;
         bool want = SetStartup.IsChecked == true;
-        if (!StartupTask.SetEnabled(want))
-            MessageBox.Show(Window.GetWindow(this), "Couldn't change the Windows startup task.", "OBSO HW Assistant", MessageBoxButton.OK, MessageBoxImage.Warning);
+        try { StartupTask.SetEnabled(want); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException or System.IO.IOException)
+        {
+            MessageBox.Show(Window.GetWindow(this), $"Couldn't change the Windows startup task:\n{ex.Message}", "OBSO HW Assistant", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
         SetStartup.IsChecked = StartupTask.IsEnabled();
     }
 

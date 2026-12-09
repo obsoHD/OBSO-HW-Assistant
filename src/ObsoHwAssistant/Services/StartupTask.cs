@@ -1,8 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security;
-using System.Text;
-using Obso.HwAssistant.Sdk.IO;
 
 namespace ObsoHwAssistant.Services;
 
@@ -12,8 +11,10 @@ namespace ObsoHwAssistant.Services;
 /// Only created/removed when the user flips the toggle in Settings; <see cref="RepairIfNeeded"/>
 /// fixes up an existing task.
 ///
-/// The task is registered from XML because plain `schtasks /Create` gives every task a 72-hour
-/// execution limit (the scheduler then kills the app) and below-normal priority.
+/// The task is defined in XML because plain `schtasks /Create` gives every task a 72-hour
+/// execution limit (the scheduler then kills the app) and below-normal priority. The XML is handed
+/// to the Task Scheduler as a string over COM, never through a file: a file the elevated app writes
+/// and `schtasks` then reads could be swapped in between by a program running as the user.
 /// </summary>
 public static class StartupTask
 {
@@ -22,25 +23,28 @@ public static class StartupTask
 
     public static bool IsEnabled() => Run(out _, "/Query", "/TN", TaskName) == 0;
 
-    public static bool SetEnabled(bool on)
+    /// <summary>Registers or deletes the task. Throws (with the scheduler's reason) if it can't.</summary>
+    public static void SetEnabled(bool on)
     {
-        if (!on) return Run(out _, "/Delete", "/TN", TaskName, "/F") == 0;
-        // Not %TEMP%: a program running as the user could plant a link at a fixed name there, or swap the
-        // XML before schtasks reads it and register its own elevated task. The admin-only machine folder
-        // can't be changed by non-admins, and the name is random besides.
-        string xmlPath;
+        if (on) { Register(); return; }
+        if (Run(out var output, "/Delete", "/TN", TaskName, "/F") != 0 && IsEnabled())
+            throw new InvalidOperationException(output.Trim().Length > 0 ? output.Trim() : "schtasks couldn't delete the task.");
+    }
+
+    /// <summary>ITaskFolder.RegisterTask(name, xml, TASK_CREATE_OR_UPDATE, userId, password, TASK_LOGON_INTERACTIVE_TOKEN, sddl), late-bound.</summary>
+    static void Register()
+    {
+        const int CreateOrUpdate = 6, LogonInteractiveToken = 3;
+        var type = Type.GetTypeFromProgID("Schedule.Service") ?? throw new InvalidOperationException("The Windows Task Scheduler isn't available.");
+        dynamic service = Activator.CreateInstance(type) ?? throw new InvalidOperationException("The Windows Task Scheduler isn't available.");
         try
         {
-            xmlPath = Path.Combine(MachineState.EnsureFolder(), $"task-{Path.GetRandomFileName()}.xml");
-            SafeFile.WriteAllTextAtomic(MachineState.Root, xmlPath, TaskXml(), Encoding.Unicode); // schtasks expects UTF-16
+            service.Connect();
+            dynamic folder = service.GetFolder("\\");
+            folder.RegisterTask(TaskName, TaskXml(), CreateOrUpdate, null, null, LogonInteractiveToken, null);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Trace.TraceError("Couldn't write the startup task definition: {0}", e.Message);
-            return false;
-        }
-        try { return Run(out _, "/Create", "/TN", TaskName, "/XML", xmlPath, "/F") == 0; }
-        finally { SafeFile.Delete(MachineState.Root, xmlPath); }
+        catch (COMException e) { throw new InvalidOperationException(e.Message, e); }
+        finally { Marshal.FinalReleaseComObject(service); }
     }
 
     /// <summary>
@@ -54,8 +58,8 @@ public static class StartupTask
         // Renamed from CPU Mode: move its start-with-Windows task over to the new name
         if (Run(out _, "/Query", "/TN", LegacyTaskName) == 0)
         {
+            SetEnabled(true); // throws if it can't: the old task then stays, so start-with-Windows keeps working
             Run(out _, "/Delete", "/TN", LegacyTaskName, "/F");
-            SetEnabled(true);
             return;
         }
         if (Run(out var xml, "/Query", "/TN", TaskName, "/XML") != 0) return;
@@ -100,8 +104,10 @@ public static class StartupTask
         var psi = new ProcessStartInfo("schtasks.exe") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
+        var error = p.StandardError.ReadToEndAsync();
         output = p.StandardOutput.ReadToEnd();
         p.WaitForExit(10000);
+        if (p.ExitCode != 0) output = error.Result + output; // the reason, for the message
         return p.ExitCode;
     }
 }
