@@ -44,11 +44,14 @@ public sealed class KeyCalibrationWindow : Window
     readonly TextBlock _feedback = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), MinHeight = 20 };
     readonly LightingStage _stage = new() { Height = 300, Margin = new Thickness(0, 12, 0, 0), Cursor = Cursors.Hand, ShowNames = false };
     readonly Button _notKey, _underglow, _skip, _undo, _finish;
-    bool _snapshotDown;
-    bool _capturePaused;
-    // Ctrl and Shift are recorded when released, and only if no other key went down meanwhile: then
-    // AltGr (a made-up Left Ctrl plus Right Alt) and the Ctrl+Shift+P shortcut never record them.
-    readonly HashSet<Key> _pendingModifiers = [];
+    // Which key events record a key, pause capture or cancel (SDK, tested)
+    readonly KeyCapture _capture = new();
+    readonly TextBlock _pausedBanner = new()
+    {
+        Text = "Key capture paused. Keys don't record anything: Tab moves between the buttons, Space or Enter presses one, Esc cancels. Press Ctrl+Shift+P (or untick the switch) to capture keys again.",
+        TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold,
+    };
+    readonly Border _pausedBox = new() { Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
     readonly CheckBox _pauseCapture = new() { Focusable = false, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
 
     public KeyCalibrationWindow(LightingModule module, FoundDevice device, KeyLayout shipped)
@@ -82,6 +85,10 @@ public sealed class KeyCalibrationWindow : Window
         _stage.Items = [item];
         _stage.MouseLeftButtonUp += Stage_Click;
         _pauseCapture.Style = (Style)FindResource("Toggle");
+        _pausedBox.Style = (Style)FindResource("WarnBanner");
+        _pausedBanner.SetResourceReference(TextBlock.ForegroundProperty, "WarnText");
+        _pausedBox.Child = _pausedBanner;
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(_pausedBanner, System.Windows.Automation.AutomationLiveSetting.Assertive);
         _pauseCapture.Content = "Pause key capture (Ctrl+Shift+P)";
         _pauseCapture.ToolTip = "Pause reading key presses so you can use the buttons with the keyboard (Tab, Space, Enter). Ctrl+Shift+P switches back.";
         System.Windows.Automation.AutomationProperties.SetName(_pauseCapture, "Pause key capture");
@@ -122,24 +129,26 @@ public sealed class KeyCalibrationWindow : Window
     /// </summary>
     void SetCapturePaused(bool paused)
     {
-        _capturePaused = paused;
-        _pendingModifiers.Clear();
+        _capture.Paused = paused;
+        ShowCaptureState();
+        if (!_running) return;
+        if (paused) Update("Key capture paused.");
+        else Update("Key capture on: press the lit key.");
+    }
+
+    /// <summary>Banner, toggle, button focusability and keyboard focus for the current capture state (also after Back).</summary>
+    void ShowCaptureState()
+    {
+        bool paused = _capture.Paused;
+        _pausedBox.Visibility = paused ? Visibility.Visible : Visibility.Collapsed;
         _pauseCapture.IsChecked = paused;
         _pauseCapture.Focusable = paused;
         foreach (var b in new[] { _notKey, _underglow, _skip, _undo, _finish }) b.Focusable = paused;
         _pauseCapture.Content = paused ? "Resume key capture (Ctrl+Shift+P)" : "Pause key capture (Ctrl+Shift+P)";
         System.Windows.Automation.AutomationProperties.SetName(_pauseCapture, paused ? "Resume key capture" : "Pause key capture");
         if (!_running) return;
-        if (paused)
-        {
-            Update("Key capture paused: Tab moves between the buttons, Space or Enter presses one. Ctrl+Shift+P resumes.");
-            (_notKey.IsEnabled ? _notKey : _undo.IsEnabled ? _undo : _finish).Focus();
-        }
-        else
-        {
-            Update("Key capture on: press the lit key.");
-            Keyboard.Focus(this);
-        }
+        if (paused) (_notKey.IsEnabled ? _notKey : _undo.IsEnabled ? _undo : _finish).Focus();
+        else Keyboard.Focus(this);
     }
 
     // ── Start ──────────────────────────────────────────────────────────────────
@@ -238,6 +247,8 @@ public sealed class KeyCalibrationWindow : Window
         p.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0), Children = { _notKey, _underglow, _skip, _undo, _finish } });
         if (_pauseCapture.Parent is Panel old) old.Children.Remove(_pauseCapture);
         p.Children.Add(_pauseCapture);
+        if (_pausedBox.Parent is Panel oldBox) oldBox.Children.Remove(_pausedBox);
+        p.Children.Add(_pausedBox);
         p.Children.Add(_stage);
         p.Children.Add(new TextBlock
         {
@@ -334,47 +345,36 @@ public sealed class KeyCalibrationWindow : Window
     {
         if (!_running || _stage.HitTest(e.GetPosition(_stage)) is not { } hit) return;
         var key = _session!.ShippedKeyAt(hit.Led);
+        _capture.Reset(); // a Shift held while clicking is not a key press of its own
         if (key is not null) RecordKey(key.Key);
     }
 
     // ── Keys: this window only ─────────────────────────────────────────────────
 
-    static bool IsDeferredModifier(Key key) => key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift;
-
     void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (!_running) return;
         var key = e.Key switch { Key.System => e.SystemKey, Key.ImeProcessed => e.ImeProcessedKey, Key.DeadCharProcessed => e.DeadCharProcessedKey, _ => e.Key };
-        if (key == Key.P && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
-        {
-            e.Handled = true;
-            if (!e.IsRepeat) SetCapturePaused(!_capturePaused);
-            return;
-        }
-        if (_capturePaused) return; // keys work normally: Tab, Space, Enter on the buttons
-        e.Handled = true; // nothing else in the app (or Windows' menu handling) acts on these keys
-        if (e.IsRepeat) return;
-        if (IsDeferredModifier(key)) { _pendingModifiers.Add(key); return; }
-        _pendingModifiers.Clear(); // they were held as modifiers (or AltGr's made-up Ctrl): not recorded
-        if (key == Key.Escape) { AskCancel(); return; }
-        if (key == Key.Snapshot) _snapshotDown = true;
-        RecordPress(key);
+        var step = _capture.KeyDown(KeyInterop.VirtualKeyFromKey(key), e.IsRepeat, Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift));
+        Do(step, e);
     }
 
     void OnPreviewKeyUp(object sender, KeyEventArgs e)
     {
-        if (!_running || _capturePaused) return;
-        e.Handled = true;
-        var up = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (IsDeferredModifier(up) && _pendingModifiers.Remove(up))
+        if (!_running) return;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        Do(_capture.KeyUp(KeyInterop.VirtualKeyFromKey(key)), e);
+    }
+
+    void Do(CaptureStep step, KeyEventArgs e)
+    {
+        if (step.Handled) e.Handled = true; // while capturing nothing else in the app (or Windows' menu handling) acts on keys
+        switch (step.Action)
         {
-            _pendingModifiers.Clear();
-            RecordPress(up, extended: up is Key.RightCtrl);
-            return;
+            case CaptureAction.TogglePause: SetCapturePaused(!_capture.Paused); break;
+            case CaptureAction.Cancel: AskCancel(); break;
+            case CaptureAction.Record: RecordPress(KeyInterop.KeyFromVirtualKey(step.VirtualKey), step.Extended); break;
         }
-        // Windows usually reports Print Screen only when it is released
-        if (e.Key == Key.Snapshot && !_snapshotDown) RecordPress(Key.Snapshot);
-        if (e.Key == Key.Snapshot) _snapshotDown = false;
     }
 
     void RecordPress(Key key, bool? extended = null)
@@ -494,8 +494,8 @@ public sealed class KeyCalibrationWindow : Window
             }
             _running = true;
             _host.Content = CalibrationView();
-            Update(null);
-            Keyboard.Focus(this);
+            Update(_capture.Paused ? "Key capture is still paused." : null);
+            Dispatcher.BeginInvoke(ShowCaptureState, System.Windows.Threading.DispatcherPriority.Loaded); // focus once the view is in place
         };
         discard.Click += (_, _) =>
         {
