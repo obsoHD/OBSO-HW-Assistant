@@ -9,12 +9,14 @@ ObsoHwAssistant.slnx
 │  ├─ Lighting/Rgb.cs              Colour type, blending
 │  ├─ Lighting/Effects.cs          ILightingEffect + built-in effects
 │  ├─ Lighting/LightingTheme.cs    Theme model + strict validator (ThemeFile)
+│  ├─ Fans/                        FanCurve, presets, FanCurveFollower, FanController (see fans.md)
 │  └─ Devices/Devices.cs           IDeviceDriver, ILightingDevice, DeviceCatalog
 ├─ src/ObsoHwAssistant             The app
 │  ├─ Core/AppModule.cs            Base class for features
 │  ├─ AppController.cs             Hosts modules, runs the 3-second loop
 │  ├─ Modules/Monitoring           Core: sensors (LibreHardwareMonitor), dashboard, charts
 │  ├─ Modules/Lighting             Core: themes, previews, device scan engine, conflict detection
+│  ├─ Modules/Fans                 Core: fan curves for motherboard headers and hubs
 │  ├─ Modules/Cpu                  Extra: power-plan CPU modes, auto Power for games
 │  ├─ Modules/Discord              Extra: Rich Presence status board
 │  ├─ Services                     Settings, game detection, startup task, power API
@@ -121,6 +123,18 @@ To add hardware: add a `CatalogEntry` to `DeviceCatalog`, write the driver again
 and add it to `DriverRegistry.All`. If the device's vendor software is common, add its process names
 to `RgbConflicts.Known`. A driver must identify the device before writing to it, never
 probe unknown addresses, and return the device to its own mode on `Dispose`.
+
+## Sensors
+
+LibreHardwareMonitor's driver access is process-wide, so the app opens it once: `SensorService`
+(owned by `AppController`) hands the one `SensorHub` to Monitors and Fans, opens it lazily on a worker
+thread and closes it when the last of them stops. All calls into it are serialised by a lock.
+
+## Fans
+
+The Fans module runs its own 1 Hz control thread (`FanController` in the SDK), separate from the
+3-second loop: read CPU, GPU and motherboard sensors (and hub probes), step each controlled fan's
+curve, write only what changed. Writes never happen on the UI thread. See [fans.md](fans.md).
 
 ## Settings
 
