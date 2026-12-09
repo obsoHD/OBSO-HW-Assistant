@@ -97,10 +97,11 @@ First wave of native drivers:
 | Gainward GeForce RTX 5080 Phoenix card lighting | GPU I²C `0x49` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/13) |
 | Gigabyte GeForce RTX 3060 Ti (Gaming OC, Eagle, Vision families) | GPU I²C | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/30) |
 | Gigabyte RTX 3060 Ti AORUS Master / Elite, and Gaming OC Pro Rev 1.0 (`2486:405E`) | GPU I²C | ⏳ [Planned: held back until hardware-tested](https://github.com/obsoHD/OBSO-HW-Assistant/issues/30) |
-| ASRock B450 Gaming K4 (Polychrome) | SMBus | ⏳ [Planned: protocol not confirmed](https://github.com/obsoHD/OBSO-HW-Assistant/issues/29) |
+| ASRock B450 Gaming K4 (Polychrome) | SMBus `0x6A` | ⏳ [Planned: driver written, needs an SMBus host and a hardware test](https://github.com/obsoHD/OBSO-HW-Assistant/issues/29) |
 
 How we know what to send: [docs/research/signalrgb.md](docs/research/signalrgb.md) has the protocol
-notes for these devices, and why SignalRGB itself is so heavy.
+notes for these devices, and why SignalRGB itself is so heavy;
+[docs/research/asrock-polychrome.md](docs/research/asrock-polychrome.md) covers ASRock's SMBus controller.
 
 Want your device supported? Open a [hardware support request](https://github.com/obsoHD/OBSO-HW-Assistant/issues/new?template=hardware_support.yml)
 with its hardware ids.
