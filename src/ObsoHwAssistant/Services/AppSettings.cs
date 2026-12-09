@@ -282,6 +282,16 @@ public sealed class AppSettings
 
     /// <summary>%APPDATA%. Settings are per user, so they stay there (see docs/architecture.md, "Where files live").</summary>
     public static string Root => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+
+    /// <summary>
+    /// %APPDATA% may legitimately sit behind a junction, a moved C:\Users or a subst / mapped drive: let
+    /// <see cref="SafeFile"/> accept that, but only for a real location the user owns and can write to anyway
+    /// (decided once, on the first file operation, and pinned for the rest of the run).
+    /// </summary>
+    static AppSettings()
+    {
+        if (Root is { Length: > 0 } root && Path.IsPathFullyQualified(root)) SafeFile.AllowRedirectedRoot(root);
+    }
     public static string Folder => Path.Combine(Root, "ObsoHwAssistant");
     static string FilePath => Path.Combine(Folder, "settings.json");
 

@@ -244,10 +244,11 @@ which any program running as the user can change while the app runs elevated. Th
 as hostile instead. Every read, write, rename and delete there goes through `SafeFile` (SDK,
 `Obso.HwAssistant.Sdk.IO`):
 
-- the root (`%APPDATA%`), every folder above it and every folder from it down to the file must not be
-  a junction, symbolic link or other reparse point;
-- on Windows, the root is opened without following a link and must really be where its path says
-  (`GetFinalPathNameByHandle`), and each folder below it is opened relative to its held parent's
+- every folder from the root (`%APPDATA%`) down to the file must not be a junction, symbolic link or
+  other reparse point;
+- on Windows, the root's real location is read from its open handle (`GetFinalPathNameByHandle`) and
+  checked as described in [A redirected %APPDATA%](#a-redirected-appdata) below, and each folder below
+  it is opened relative to its held parent's
   handle (`NtCreateFile` with `OBJ_DONT_REPARSE` and `FILE_OPEN_REPARSE_POINT`), without delete
   sharing, and held for the whole operation;
 - every file operation then works relative to the held folder's handle, never by path: the temp file
@@ -270,11 +271,42 @@ folder another account made, a junction, a file) is renamed to `ObsoHwAssistant.
 without being followed, a fresh folder is created, and the event is traced (`AdminOnlyFolder`). A
 fan-control marker counts only once that check has passed.
 
+#### A redirected %APPDATA%
+
+Some people's `%APPDATA%` legitimately isn't where its path says: `C:\Users` moved to another drive
+behind a junction, `AppData\Roaming` junctioned elsewhere, or a profile on a `subst` or mapped drive.
+Refusing every such root would mean those users can never save settings (#52), so `%APPDATA%` (and only
+it: `SafeFile.AllowRedirectedRoot`, called by `AppSettings`) may be redirected, under one rule.
+
+The threat is a program running as the same user, *without* admin rights, pointing `%APPDATA%` (or a
+link above it) at a folder only administrators can write, so the elevated app writes there for it. So
+the root is opened following links, its real location is read from the held handle, and:
+
+- a real location inside `%windir%`, `%ProgramFiles%`, `%ProgramFiles(x86)%` or `%ProgramData%` is
+  refused, redirected or not;
+- a real location that equals the path is used as before;
+- a different real location is used only if that folder is **owned by the current user** (not
+  Administrators, SYSTEM or TrustedInstaller) and its ACL lets the user (or Everyone, Authenticated
+  Users, Users, INTERACTIVE) create files in it. A program running as the user can already write there
+  without elevation, so steering the elevated app there gains it nothing. Owner and ACL are read from
+  the same handle the app then works under, so they can't be swapped in between.
+
+The decision is made on the first file operation (the settings load at start) and **pinned for the
+process**: once accepted, every later operation must find the root's handle at that same real folder,
+so pointing the link somewhere else while the app runs is refused (`RootIsLink`); once refused
+(`RootUntrusted`), it stays refused until the next start. Folders below the root are held and checked
+exactly as before. Other roots (`%ProgramData%`, test roots) keep the strict rule: any link at or above
+the root is refused. The owner/ACL and protected-folder lookups sit behind `IRootTrustProbe`, so tests
+cover acceptance, refusal (administrators' folder, someone else's folder, no write grant, a system
+folder) and a swap after acceptance without needing admin rights.
+
+When saving fails this way the app says where `%APPDATA%` really points and refers to
+[README → Troubleshooting](../README.md#troubleshooting).
+
 **Known limit.** `%APPDATA%` itself comes from `HKCU\...\User Shell Folders`, which the user can point
-anywhere without admin rights. `SafeFile` refuses links on the way and checks the root's real location,
-but a redirected `%APPDATA%` that is a real folder is still written to. A root on a `subst` or mapped
-drive letter is refused, because its real location differs from its path. The app only ever writes its own fixed file names with its own
-content under `ObsoHwAssistant` there.
+anywhere without admin rights. A redirected `%APPDATA%` that is a real folder (not a link) outside the
+system folders above is still written to, whoever owns it. The app only ever writes its own fixed file
+names with its own content under `ObsoHwAssistant` there.
 
 ### Untested drivers (developer override)
 
