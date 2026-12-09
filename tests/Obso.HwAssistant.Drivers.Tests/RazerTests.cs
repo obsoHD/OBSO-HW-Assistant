@@ -325,6 +325,75 @@ public class RazerTests
         public IHidDevice Open(HidEndpoint endpoint) => hid;
     }
 
+    [Fact]
+    public void A_keyboard_can_send_one_row_past_its_matrix_and_reports_the_reply()
+    {
+        var (dev, hid) = OpenKeyboard();
+        var probe = Assert.IsAssignableFrom<IMatrixRowProbe>(dev);
+        Assert.Equal((7, 23), (probe.Rows, probe.Columns));
+        int before = hid.FeaturesSet.Count;
+
+        var leds = new Rgb[23];
+        leds[4] = new Rgb(255, 255, 255);
+        Assert.Equal(RowProbeResult.Accepted, probe.SendRow(7, leds));
+
+        // One frame-row packet (class 0x0F id 0x03, the same one Flush sends), nothing else
+        var sent = hid.FeaturesSet.Skip(before).ToList();
+        var row = Assert.Single(sent);
+        Assert.True(Is(row, 0x0F, 0x03));
+        Assert.Equal(7, row[9 + 2]);              // row index
+        Assert.Equal(22, row[9 + 4]);             // last column
+        Assert.Equal(255, row[9 + 5 + 4 * 3]);    // column 4 lit
+        Assert.Equal(RazerProtocol.Checksum(row), row[RazerProtocol.ChecksumOffset]);
+        // Nothing is ever saved: every effect command uses storage 0x00
+        Assert.All(hid.FeaturesSet.Where(r => Is(r, 0x0F, 0x02)), r => Assert.Equal(0x00, r[9]));
+    }
+
+    [Theory]
+    [InlineData(RazerProtocol.StatusFailed, RowProbeResult.Rejected)]
+    [InlineData(RazerProtocol.StatusNotSupported, RowProbeResult.Rejected)]
+    [InlineData(RazerProtocol.StatusTimeout, RowProbeResult.Rejected)]
+    [InlineData(RazerProtocol.StatusBusy, RowProbeResult.NoAnswer)]
+    public void A_row_the_device_refuses_is_reported(byte status, RowProbeResult expected)
+    {
+        bool probing = false;
+        var (dev, _) = OpenKeyboard(h => h.OnGetFeature = last =>
+        {
+            var a = (byte[])last.Clone();
+            a[1] = probing ? status : RazerProtocol.StatusOk;
+            return a;
+        });
+        probing = true;
+        Assert.Equal(expected, ((IMatrixRowProbe)dev!).SendRow(7, new Rgb[23]));
+    }
+
+    [Fact]
+    public void Rows_further_out_are_refused_without_sending()
+    {
+        var (dev, hid) = OpenKeyboard();
+        var probe = (IMatrixRowProbe)dev!;
+        int before = hid.FeaturesSet.Count;
+        Assert.Throws<ArgumentOutOfRangeException>(() => probe.SendRow(8, new Rgb[23]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => probe.SendRow(-1, new Rgb[23]));
+        Assert.Equal(before, hid.FeaturesSet.Count);
+    }
+
+    [Fact]
+    public void Sending_a_normal_row_makes_the_next_flush_send_every_row()
+    {
+        var (dev, hid) = OpenKeyboard();
+        dev!.SetZone(0, new Rgb[161]);
+        dev.Flush();
+        dev.Flush(); // nothing changed: no rows
+        int before = hid.FeaturesSet.Count;
+        dev.Flush();
+        Assert.Equal(before, hid.FeaturesSet.Count);
+        ((IMatrixRowProbe)dev).SendRow(3, new Rgb[23]);
+        before = hid.FeaturesSet.Count;
+        dev.Flush();
+        Assert.Equal(7, hid.FeaturesSet.Skip(before).Count(r => Is(r, 0x0F, 0x03)));
+    }
+
     /// <summary>Answers every feature request with "ok" and records nothing, so it allocates nothing.</summary>
     class QuietHid : IHidDevice
     {

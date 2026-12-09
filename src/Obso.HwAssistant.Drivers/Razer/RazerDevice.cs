@@ -22,7 +22,7 @@ internal sealed record RazerLayout(
 /// All buffers are allocated in the constructor: <see cref="SetZone"/> copies into a staging buffer
 /// and <see cref="Flush"/> sends one frame packet per changed row, so a frame allocates nothing.
 /// </remarks>
-internal sealed class RazerDevice : ILightingDevice
+internal sealed class RazerDevice : ILightingDevice, IMatrixRowProbe
 {
     /// <summary>Reply polls for a command before giving up (a busy device asks to be asked again).</summary>
     const int ReplyAttempts = 4;
@@ -149,6 +149,52 @@ internal sealed class RazerDevice : ILightingDevice
         catch (Exception ex) when (ex is not ObjectDisposedException)
         {
             _sendAll = true;
+            throw new IOException($"{_layout.Name}: HID write failed.", ex);
+        }
+    }
+
+    public int Rows => _layout.Rows;
+    public int Columns => _layout.RowLength;
+
+    /// <summary>
+    /// Sends one custom-frame row (the same class 0x0F id 0x03 packet <see cref="Flush"/> sends, which
+    /// the device does not save) and reads the device's reply to it. <paramref name="row"/> may be one
+    /// past the rows this device is driven with, so key calibration can find out whether the keyboard
+    /// has another LED row; nothing further is allowed. Only from the thread that flushes.
+    /// </summary>
+    public RowProbeResult SendRow(int row, ReadOnlySpan<Rgb> leds)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentOutOfRangeException.ThrowIfNegative(row);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(row, _layout.Rows);
+        Span<byte> rgb = stackalloc byte[_layout.RowLength * 3];
+        int n = Math.Min(leds.Length, _layout.RowLength);
+        for (int i = 0; i < n; i++)
+        {
+            rgb[i * 3] = leds[i].R;
+            rgb[i * 3 + 1] = leds[i].G;
+            rgb[i * 3 + 2] = leds[i].B;
+        }
+        if (row < _layout.Rows) _sendAll = true; // a normal row changed behind Flush's back: resend everything next time
+        try
+        {
+            RazerProtocol.FrameRow(_tx, LightingTransactionId(), (byte)row, rgb);
+            _hid.SetFeature(_tx);
+            for (int attempt = 0; attempt < ReplyAttempts; attempt++)
+            {
+                _sleep(ReplyDelayMs);
+                Array.Clear(_rx);
+                _hid.GetFeature(_rx);
+                byte s = _rx[RazerProtocol.StatusOffset];
+                bool same = _rx[RazerProtocol.ClassOffset] == _tx[RazerProtocol.ClassOffset] && _rx[RazerProtocol.CommandOffset] == _tx[RazerProtocol.CommandOffset];
+                if (s == RazerProtocol.StatusOk) return same ? RowProbeResult.Accepted : RowProbeResult.NoAnswer;
+                if (s is RazerProtocol.StatusFailed or RazerProtocol.StatusTimeout or RazerProtocol.StatusNotSupported) return RowProbeResult.Rejected;
+                if (s is not (RazerProtocol.StatusBusy or RazerProtocol.StatusNew)) return RowProbeResult.NoAnswer;
+            }
+            return RowProbeResult.NoAnswer;
+        }
+        catch (Exception ex) when (ex is not (ObjectDisposedException or IOException))
+        {
             throw new IOException($"{_layout.Name}: HID write failed.", ex);
         }
     }
