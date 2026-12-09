@@ -1,6 +1,7 @@
 <Window x:Class="ObsoHwAssistant.Modules.Lighting.ThemeCatalogWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="clr-namespace:ObsoHwAssistant.Controls"
         Title="Get more themes" Width="760" Height="640" MinWidth="560" MinHeight="420"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -16,7 +17,7 @@
             <TextBlock x:Name="Status" Style="{StaticResource Hint}" Foreground="{StaticResource Text2}" Margin="0,10,0,0"/>
         </StackPanel>
         <ScrollViewer Margin="0,14,0,0" VerticalScrollBarVisibility="Auto" IsTabStop="False">
-            <WrapPanel x:Name="List" AutomationProperties.Name="Catalog themes"/>
+            <c:CardGrid x:Name="List" AutomationProperties.Name="Catalog themes"/>
         </ScrollViewer>
     </DockPanel>
 </Window>
