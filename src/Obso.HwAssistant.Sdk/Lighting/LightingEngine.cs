@@ -30,12 +30,33 @@ public sealed class LightingEngine : IDisposable
     public const int MaxFailures = 30;
     const double StillInterval = 0.5;
 
-    sealed class Slot(ILightingDevice device, Rgb[][] buffers)
+    sealed class Slot(ILightingDevice device, Rgb[][] buffers, DeviceGeometry geometry)
     {
         public readonly ILightingDevice Device = device;
         public readonly Rgb[][] Buffers = buffers;
+        // Second buffer per zone for drawing a layer before it is blended in; allocated with the slot.
+        public readonly Rgb[][] Scratch = [.. buffers.Select(b => new Rgb[b.Length])];
         public int Failures;
         public double Brightness = 1; // per device, 0..1; written from any thread with Volatile
+        // Written under _gate only. Placement null = arranged automatically.
+        public DeviceGeometry Geometry = geometry;
+        public Placement? Fixed;
+        // Replaced as a whole (under _gate) whenever layouts, placements, devices or the theme change;
+        // a frame reads one snapshot. Never null once the slot is in _slots.
+        public volatile Baked Bake = Baked.Empty;
+    }
+
+    /// <summary>Everything a frame needs about one device's LEDs, precomputed. Immutable.</summary>
+    sealed class Baked(LedPoint[][] points, Placement placement, LightingTheme? theme, byte[]?[][]? masks)
+    {
+        public static readonly Baked Empty = new([], default, null, null);
+        public readonly LedPoint[][] Points = points;
+        public readonly bool[] HasAbsent = [.. points.Select(z => z.Any(p => !p.Present))];
+        public readonly Placement Placement = placement;
+        /// <summary>The theme <see cref="Masks"/> were built for.</summary>
+        public readonly LightingTheme? Theme = theme;
+        /// <summary>[layer][zone]: null = all LEDs, <see cref="LayerMasks.None"/> = skip, else weights.</summary>
+        public readonly byte[]?[][]? Masks = masks;
     }
 
     readonly object _gate = new();
@@ -109,7 +130,96 @@ public sealed class LightingEngine : IDisposable
 
     public IReadOnlyList<ILightingDevice> Devices => _slots.Select(s => s.Device).ToArray();
 
-    public void SetTheme(LightingTheme? theme) { _theme = theme; _wake.Set(); }
+    public void SetTheme(LightingTheme? theme)
+    {
+        lock (_gate)
+        {
+            _theme = theme;
+            Rebake(_slots); // layer masks depend on the theme
+        }
+        _wake.Set();
+    }
+
+    /// <summary>
+    /// Pins a device to a place on the canvas, or (null) lets the engine arrange it with the others
+    /// (<see cref="LightingCanvas.AutoArrange"/>). Safe from any thread. Returns false if it isn't attached.
+    /// </summary>
+    public bool SetPlacement(ILightingDevice device, Placement? placement)
+    {
+        lock (_gate)
+        {
+            if (Find(device) is not { } slot) return false;
+            slot.Fixed = placement;
+            Rebake(_slots);
+        }
+        _wake.Set();
+        return true;
+    }
+
+    /// <summary>
+    /// Replaces a device's LED layouts (null = the default for its kind). Zones whose LED count
+    /// doesn't match the device fall back to the default. Returns false if it isn't attached.
+    /// </summary>
+    public bool SetGeometry(ILightingDevice device, DeviceGeometry? geometry)
+    {
+        var fitted = Fit(device, geometry);
+        lock (_gate)
+        {
+            if (Find(device) is not { } slot) return false;
+            slot.Geometry = fitted;
+            Rebake(_slots);
+        }
+        _wake.Set();
+        return true;
+    }
+
+    /// <summary>Where a device is on the canvas now, or null if it isn't attached.</summary>
+    public Placement? PlacementOf(ILightingDevice device) => Find(device)?.Bake.Placement;
+
+    /// <summary>A copy of one zone's LED positions as effects see them, or null. For previews and tests.</summary>
+    public LedPoint[]? PointsOf(ILightingDevice device, int zone) =>
+        Find(device)?.Bake.Points is { } p && zone >= 0 && zone < p.Length ? [.. p[zone]] : null;
+
+    Slot? Find(ILightingDevice device)
+    {
+        foreach (var slot in _slots)
+            if (ReferenceEquals(slot.Device, device)) return slot;
+        return null;
+    }
+
+    static DeviceGeometry Fit(ILightingDevice device, DeviceGeometry? geometry) =>
+        (geometry ?? DeviceGeometry.Default(device.Kind, device.Zones)).FitTo(device.Kind, device.Zones);
+
+    /// <summary>
+    /// Recomputes canvas positions and layer masks for <paramref name="slots"/> (the list about to be,
+    /// or already, published). Caller holds _gate. Allocates; runs only when something changed.
+    /// </summary>
+    void Rebake(Slot[] slots)
+    {
+        var theme = _theme;
+        var autoItems = new List<CanvasItem>();
+        foreach (var s in slots)
+            if (s.Fixed is null) autoItems.Add(new CanvasItem(s.Device.Kind, s.Geometry.Width, s.Geometry.Height));
+        var auto = LightingCanvas.AutoArrange(autoItems);
+        int next = 0;
+        foreach (var s in slots)
+        {
+            var placement = s.Fixed ?? auto[next++];
+            var points = LightingCanvas.Bake(s.Geometry, placement);
+            byte[]?[][]? masks = null;
+            if (theme is { ResolvedLayers.Count: > 0 } t)
+            {
+                masks = new byte[]?[t.ResolvedLayers.Count][];
+                for (int l = 0; l < masks.Length; l++)
+                {
+                    masks[l] = new byte[]?[points.Length];
+                    for (int z = 0; z < points.Length; z++)
+                        masks[l][z] = LayerMasks.For(t.ResolvedLayers[l].Mask, s.Device.Kind, s.Geometry.Id, points[z]);
+                }
+            }
+            s.Bake = new Baked(points, placement, theme, masks);
+        }
+    }
 
     /// <summary>The theme's sensor reading, already normalised to 0..1, or null.</summary>
     public void SetSensor(double? normalised) =>
@@ -133,15 +243,26 @@ public sealed class LightingEngine : IDisposable
     /// so its first frame is already at that brightness.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The engine was disposed.</exception>
-    public void Attach(ILightingDevice device, double brightness)
+    public void Attach(ILightingDevice device, double brightness) => Attach(device, brightness, null);
+
+    /// <summary>
+    /// Starts painting a device with its LED layouts (null = the default for its kind: rings for fan
+    /// hubs, strips otherwise; see <see cref="DeviceGeometry.For"/> for the device database's layouts).
+    /// The device is placed on the canvas automatically until <see cref="SetPlacement"/> pins it.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The engine was disposed.</exception>
+    public void Attach(ILightingDevice device, double brightness, DeviceGeometry? geometry)
     {
         ArgumentNullException.ThrowIfNull(device);
         var buffers = device.Zones.Select(z => new Rgb[Math.Max(0, z.LedCount)]).ToArray();
+        var fitted = Fit(device, geometry);
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_slots.Any(s => ReferenceEquals(s.Device, device))) return;
-            _slots = [.. _slots, new Slot(device, buffers) { Brightness = Math.Clamp(double.IsNaN(brightness) ? 1 : brightness, 0, 1) }];
+            Slot[] next = [.. _slots, new Slot(device, buffers, fitted) { Brightness = Math.Clamp(double.IsNaN(brightness) ? 1 : brightness, 0, 1) }];
+            Rebake(next); // before publishing: a frame never sees a slot without its positions
+            _slots = next;
             if (_thread is null)
             {
                 _thread = new Thread(Loop) { IsBackground = true, Name = "OBSO lighting", Priority = ThreadPriority.BelowNormal };
@@ -175,6 +296,7 @@ public sealed class LightingEngine : IDisposable
             var next = _slots.Where(s => !ReferenceEquals(s.Device, device)).ToArray();
             if (next.Length == _slots.Length) return false;
             _slots = next;
+            Rebake(next); // the others may move into the free space
             return true;
         }
     }
@@ -219,13 +341,20 @@ public sealed class LightingEngine : IDisposable
             {
                 try
                 {
-                    var look = theme?.LookFor(slot.Device.Kind) ?? ThemeLook.Off;
-                    var frame = new EffectFrame(time, look.Colors, look.Speed, look.Brightness * master * Volatile.Read(ref slot.Brightness), sensor, look.Intensity);
-                    for (int z = 0; z < slot.Buffers.Length; z++)
+                    var bake = slot.Bake;
+                    if (theme is { ResolvedLayers.Count: > 0 })
+                        RenderLayers(slot, bake, theme, time, sensor, theme.Brightness * master * Volatile.Read(ref slot.Brightness));
+                    else
                     {
-                        var buf = slot.Buffers[z];
-                        look.Effect.Render(frame, buf);
-                        slot.Device.SetZone(z, buf);
+                        var look = theme?.LookFor(slot.Device.Kind) ?? ThemeLook.Off;
+                        var frame = new EffectFrame(time, look.Colors, look.Speed, look.Brightness * master * Volatile.Read(ref slot.Brightness), sensor, look.Intensity, look.Direction);
+                        for (int z = 0; z < slot.Buffers.Length; z++)
+                        {
+                            var buf = slot.Buffers[z];
+                            look.Effect.Render(frame, bake.Points[z], buf);
+                            if (bake.HasAbsent[z]) ClearAbsent(bake.Points[z], buf);
+                            slot.Device.SetZone(z, buf);
+                        }
                     }
                     slot.Device.Flush();
                     slot.Failures = 0;
@@ -244,6 +373,44 @@ public sealed class LightingEngine : IDisposable
         Volatile.Write(ref _lastMs, ms);
         if (ms > Volatile.Read(ref _maxMs)) Volatile.Write(ref _maxMs, ms);
         Interlocked.Increment(ref _frames);
+    }
+
+    /// <summary>
+    /// Draws a layered theme into each zone: every layer into the scratch buffer at full brightness,
+    /// blended onto the zone buffer through its mask, then the total brightness on top. No allocation.
+    /// </summary>
+    static void RenderLayers(Slot slot, Baked bake, LightingTheme theme, double time, double? sensor, double brightness)
+    {
+        var layers = theme.ResolvedLayers;
+        // Masks built for an older theme (SetTheme racing this frame) are ignored for one frame: all LEDs.
+        var masks = ReferenceEquals(bake.Theme, theme) ? bake.Masks : null;
+        for (int z = 0; z < slot.Buffers.Length; z++)
+        {
+            var buf = slot.Buffers[z];
+            var scratch = slot.Scratch[z];
+            var points = bake.Points[z];
+            Array.Clear(buf);
+            for (int l = 0; l < layers.Count; l++)
+            {
+                var layer = layers[l];
+                byte[]? weights = masks?[l][z];
+                if (ReferenceEquals(weights, LayerMasks.None) || layer.Opacity <= 0) continue;
+                var look = layer.Look;
+                look.Effect.Render(new EffectFrame(time, look.Colors, look.Speed, 1, sensor, look.Intensity, look.Direction), points, scratch);
+                Compositor.Blend(buf, scratch, weights, layer.Opacity, layer.Blend);
+            }
+            if (brightness < 1)
+                for (int i = 0; i < buf.Length; i++) buf[i] = buf[i].Scale(brightness);
+            if (bake.HasAbsent[z]) ClearAbsent(points, buf);
+            slot.Device.SetZone(z, buf);
+        }
+    }
+
+    /// <summary>Matrix cells without an LED stay black, whatever the effect drew there.</summary>
+    static void ClearAbsent(LedPoint[] points, Rgb[] buf)
+    {
+        for (int i = 0; i < buf.Length && i < points.Length; i++)
+            if (!points[i].Present) buf[i] = Rgb.Black;
     }
 
     /// <summary>Sends black to every device once.</summary>
@@ -281,7 +448,7 @@ public sealed class LightingEngine : IDisposable
             else
             {
                 RenderFrame(_clock.Elapsed.TotalSeconds);
-                bool still = _theme is not { } t || (t.Look.IsStill && t.Parts is null);
+                bool still = _theme is not { } t || t.IsStill;
                 interval = still ? StillInterval : 1.0 / _fps;
             }
             _wake.WaitOne(TimeSpan.FromSeconds(interval));
