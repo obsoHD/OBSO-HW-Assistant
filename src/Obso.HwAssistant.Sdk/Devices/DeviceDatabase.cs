@@ -63,6 +63,11 @@ public sealed class DeviceEntry
     /// <summary>Protocol parameters, e.g. "i2cAddress": "0x49". Numbers are written as text.</summary>
     public Dictionary<string, string>? Params { get; set; }
     public List<ZoneSpec>? Zones { get; set; }
+    /// <summary>
+    /// Key-geometry file for keyboards: the id of <c>devices/layouts/&lt;layout&gt;.json</c>
+    /// (see <see cref="Lighting.KeyLayoutFile"/>). Optional.
+    /// </summary>
+    public string? Layout { get; set; }
     public string Notes { get; set; } = "";
     /// <summary>Issue or document the facts came from.</summary>
     public string? Source { get; set; }
@@ -191,6 +196,7 @@ public sealed partial class DeviceDatabase
             foreach (var (k, v) in ps)
                 if (k.Length is 0 or > 40 || v is null || v.Length > 80 || v.Any(char.IsControl)) Fail($"parameter '{k}' is invalid.");
         }
+        if (e.Layout is not null && !Lighting.KeyLayoutFile.IsValidId(e.Layout)) Fail($"layout '{e.Layout}' must be a layout id: lowercase letters, digits and dashes.");
         foreach (var z in e.Zones ?? [])
             if (z is null || string.IsNullOrWhiteSpace(z.Name) || z.Leds is < 1 or > 1024) Fail($"zone '{z?.Name}' needs a name and 1-1024 LEDs.");
     }
