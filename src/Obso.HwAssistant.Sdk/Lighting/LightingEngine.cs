@@ -93,6 +93,24 @@ public sealed class LightingEngine : IDisposable
     long _frames;
     double _lastMs, _maxMs;
 
+    /// <summary>A key calibration in progress on one device (see <see cref="BeginCalibration"/>).</summary>
+    sealed class Calibration(ILightingDevice device, Rgb[]? extraRow)
+    {
+        public readonly ILightingDevice Device = device;
+        /// <summary>Colours for the row past the matrix (devices with <see cref="IMatrixRowProbe"/>), or null when it isn't probed.</summary>
+        public readonly Rgb[]? ExtraRow = extraRow;
+        public volatile int Index = -1;
+        public volatile bool Ending;
+        // Engine thread only: what the extra row shows now (column lit, -1 = all dim), and at which brightness.
+        public int SentColumn = int.MinValue;
+        public Rgb SentDim;
+    }
+
+    volatile Calibration? _calibration;
+
+    /// <summary>Level of the cells that are not being calibrated (of 255, before brightness).</summary>
+    public const byte CalibrationDim = 14;
+
     /// <summary>
     /// No engine thread: the host calls <see cref="RenderFrame"/> itself. For previews that paint
     /// virtual devices on the UI thread (<see cref="StagePreview"/>).
@@ -260,6 +278,70 @@ public sealed class LightingEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Starts a key calibration on one attached device: until <see cref="EndCalibration"/>, that device
+    /// alone shows every LED dim and the one at <see cref="SetCalibrationCell"/> bright white, ignoring
+    /// the theme and its layers. Frames still go through the normal path (the engine thread,
+    /// <see cref="ILightingDevice.SetZone"/> and <see cref="ILightingDevice.Flush"/>) and are scaled by the
+    /// master, global and device brightness, so lights-off, dimming and pausing still apply. Other devices
+    /// keep their theme. With <paramref name="extraRow"/> and a device that is an
+    /// <see cref="IMatrixRowProbe"/>, cell indices past the zone light the row just below the matrix.
+    /// Returns false if the device isn't attached or another calibration hasn't finished yet.
+    /// </summary>
+    public bool BeginCalibration(ILightingDevice device, bool extraRow = false)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        lock (_gate)
+        {
+            if (Find(device) is null || _calibration is not null) return false;
+            Rgb[]? row = extraRow && device is IMatrixRowProbe p && p.Columns > 0 ? new Rgb[p.Columns] : null;
+            _calibration = new Calibration(device, row);
+        }
+        _wake.Set();
+        return true;
+    }
+
+    /// <summary>
+    /// The LED to light during a calibration: an index into the device's first zone, or (with the extra
+    /// row) zone length + column for a cell of the row past the matrix; -1 lights none. Any thread.
+    /// </summary>
+    public void SetCalibrationCell(int index)
+    {
+        if (_calibration is not { Ending: false } c) return;
+        c.Index = index;
+        _wake.Set();
+    }
+
+    /// <summary>
+    /// Ends a calibration: the next frame turns the extra row (if one was lit) dark again and the device
+    /// goes back to the theme. Any thread.
+    /// </summary>
+    public void EndCalibration()
+    {
+        if (_calibration is not { } c) return;
+        c.Ending = true;
+        _wake.Set();
+    }
+
+    /// <summary>True while a calibration is running (begun and not ended).</summary>
+    public bool IsCalibrating => _calibration is { Ending: false };
+
+    /// <summary>
+    /// Asks an attached <see cref="IMatrixRowProbe"/> device whether it accepts a frame row one past its
+    /// matrix, by sending that row black with the driver's normal, not-saved frame packet. Waits out a
+    /// frame in progress and blocks while the device answers: not for the UI thread. Null if the device
+    /// isn't attached or can't be probed.
+    /// </summary>
+    public RowProbeResult? ProbeExtraRow(ILightingDevice device)
+    {
+        if (device is not IMatrixRowProbe p || p.Columns < 1) return null;
+        lock (_frameLock)
+        {
+            if (Find(device) is null) return null;
+            return p.SendRow(p.Rows, new Rgb[p.Columns]);
+        }
+    }
+
     /// <summary>The theme's sensor reading, already normalised to 0..1, or null.</summary>
     public void SetSensor(double? normalised) =>
         Interlocked.Exchange(ref _sensorBits, BitConverter.DoubleToInt64Bits(normalised is { } v ? Math.Clamp(v, 0, 1) : double.NaN));
@@ -390,13 +472,24 @@ public sealed class LightingEngine : IDisposable
 
         lock (_frameLock)
         {
+            var cal = _calibration;
+            if (cal is { Ending: true } && Find(cal.Device) is null) Interlocked.CompareExchange(ref _calibration, null, cal); // device gone
             foreach (var slot in _slots)
             {
                 try
                 {
                     var bake = slot.Bake;
                     var theme = bake.Theme; // the theme this device's positions and masks were baked for
-                    if (theme is not null && bake.Layers.Count > 0)
+                    bool calibrating = cal is not null && ReferenceEquals(cal.Device, slot.Device);
+                    if (calibrating && cal!.Ending)
+                    {
+                        // Calibration over: dark extra row, then this frame already draws the theme again
+                        calibrating = false;
+                        try { CloseExtraRow(slot, cal); }
+                        finally { Interlocked.CompareExchange(ref _calibration, null, cal); }
+                    }
+                    if (calibrating) RenderCalibration(slot, cal!, master * Volatile.Read(ref slot.Brightness));
+                    else if (theme is not null && bake.Layers.Count > 0)
                         RenderLayers(slot, bake, time, sensor, locks, theme.Brightness * master * Volatile.Read(ref slot.Brightness));
                     else
                     {
@@ -459,6 +552,40 @@ public sealed class LightingEngine : IDisposable
             if (bake.HasAbsent[z]) ClearAbsent(points, buf);
             slot.Device.SetZone(z, buf);
         }
+    }
+
+    /// <summary>Calibration frame: every LED dim, the chosen one white, at the given brightness. No allocation.</summary>
+    static void RenderCalibration(Slot slot, Calibration cal, double brightness)
+    {
+        double b = Math.Clamp(brightness, 0, 1);
+        var dim = new Rgb(CalibrationDim, CalibrationDim, CalibrationDim).Scale(b);
+        var lit = new Rgb(255, 255, 255).Scale(b);
+        int index = cal.Index;
+        for (int z = 0; z < slot.Buffers.Length; z++)
+        {
+            var buf = slot.Buffers[z];
+            Array.Fill(buf, dim);
+            if (z == 0 && index >= 0 && index < buf.Length) buf[index] = lit;
+            slot.Device.SetZone(z, buf);
+        }
+        if (cal.ExtraRow is not { } row || slot.Device is not IMatrixRowProbe probe) return;
+        int zone0 = slot.Buffers.Length > 0 ? slot.Buffers[0].Length : 0;
+        int column = index >= zone0 && index - zone0 < row.Length ? index - zone0 : -1;
+        if (column == cal.SentColumn && dim == cal.SentDim) return; // the device keeps the row it was sent
+        Array.Fill(row, dim);
+        if (column >= 0) row[column] = lit;
+        cal.SentColumn = int.MinValue; // until the device has it
+        probe.SendRow(probe.Rows, row);
+        cal.SentColumn = column;
+        cal.SentDim = dim;
+    }
+
+    /// <summary>After a calibration: the row past the matrix goes dark again (it is not part of normal frames).</summary>
+    static void CloseExtraRow(Slot slot, Calibration cal)
+    {
+        if (cal.ExtraRow is not { } row || slot.Device is not IMatrixRowProbe probe) return;
+        Array.Clear(row);
+        probe.SendRow(probe.Rows, row);
     }
 
     static void Mirror(Slot slot)
