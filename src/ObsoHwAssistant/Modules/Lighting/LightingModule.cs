@@ -536,23 +536,21 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     /// <summary>
     /// Worker thread: which RGB programs are running and whether Windows' Dynamic Lighting is on. While
-    /// a takeover is active (and the user wants it), the keep-off guard first stops or closes again
-    /// whatever came back, so a device isn't released for a program that's about to go.
+    /// a takeover is active (and the user wants it), it also kicks the keep-off guard, which runs as its
+    /// own background task: stopping a service can take seconds, and the shared tick (fans, sensors)
+    /// must never wait for it. When the guard has stopped something, it re-checks the conflicts so the
+    /// next tick picks the devices up again.
     /// </summary>
     void PollConflicts()
     {
         var running = ListProcesses();
-        var takeover = App.Takeover;
         // Only while OBSO's lighting runs: with it off, the other program may have its devices
-        if (_engine is not null && App.Settings.Lighting.KeepOthersOff && takeover.HasActive)
-        {
-            var done = takeover.KeepOff(running);
-            if (done.Count > 0)
+        if (_engine is not null && App.Settings.Lighting.KeepOthersOff)
+            App.Takeover.KickKeepOff(running, done =>
             {
                 _keptOff = done;
-                running = ListProcesses();
-            }
-        }
+                _conflicts = RgbConflicts.Running(ListProcesses().Select(p => p.Name));
+            });
         _conflicts = RgbConflicts.Running(running.Select(p => p.Name));
         try { _dynamicLighting = new DynamicLightingState(new Services.DynamicLightingRegistry().Read(), Services.DynamicLightingRegistry.Devices()); }
         catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException) { _dynamicLighting = DynamicLightingState.None; }

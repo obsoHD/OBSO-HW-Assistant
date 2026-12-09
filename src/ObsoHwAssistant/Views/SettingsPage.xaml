@@ -45,7 +45,7 @@
                     <CheckBox x:Name="SetKeepOff" Style="{StaticResource Toggle}" Margin="0,12,0,0" Content="Keep them off while OBSO lights the devices" Click="KeepOff_Click"/>
                     <TextBlock Style="{StaticResource Hint}" Margin="{StaticResource UnderToggle}" Text="If a program you took over from starts its lighting service or app again (Armoury Crate does), OBSO stops it again, at most every 30 seconds, and tells you."/>
                     <CheckBox x:Name="SetHandBackOff" Style="{StaticResource Toggle}" Margin="0,12,0,0" Content="Hand back when OBSO's Lighting is turned off" Click="HandBackOff_Click"/>
-                    <TextBlock Style="{StaticResource Hint}" Margin="{StaticResource UnderToggle}" Text="Turning off the Lighting feature gives the other programs their services back. Uninstalling OBSO always hands everything back."/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="{StaticResource UnderToggle}" Text="Turning off the Lighting feature gives the other programs their services back. Uninstalling OBSO hands back what was taken over in the Windows account that runs the uninstaller: if another administrator account will uninstall it, hand back here first."/>
                 </StackPanel>
             </Border>
 
