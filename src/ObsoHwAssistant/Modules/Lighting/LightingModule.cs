@@ -53,8 +53,11 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     volatile IReadOnlyList<RgbApp> _conflicts = [];
     IReadOnlyList<RgbApp> _shownConflicts = [];
     int _ticks;
-    // Set from SystemEvents' thread: lighting resumes only when the PC is both awake and unlocked.
-    volatile bool _suspended, _locked;
+    // Set from SystemEvents' thread (sleep, lock) and the UI thread (screen): lighting runs only while
+    // none of the reasons to be dark applies. See UpdateDark.
+    volatile bool _suspended, _locked, _screenOff;
+    readonly Lock _darkGate = new();
+    bool? _darkApplied;
 
     public ThemeLibrary Library { get; } = new();
     public List<FoundDevice> Devices { get; private set; } = [];
@@ -98,6 +101,10 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         _engine.SetTheme(ActiveTheme);
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        App.SystemWindow.ScreenChanged += OnScreenChanged;
+        _screenOff = !App.SystemWindow.ScreenOn;
+        lock (_darkGate) _darkApplied = null;
+        UpdateDark();
         _ = RescanAsync();
     }
 
@@ -108,6 +115,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         // Fan control lets go of hub fans before any device is disposed
         _fanHubs = [];
         FanHubsChanged?.Invoke();
+        App.SystemWindow.ScreenChanged -= OnScreenChanged;
         var engine = _engine;
         _engine = null; // opens that finish from now on see this and dispose their device
         engine?.Dispose(); // stops the thread before the devices go away
@@ -350,30 +358,64 @@ public sealed class LightingModule(AppController app) : AppModule(app)
             DevicesChanged?.Invoke();
         });
 
+    /// <summary>
+    /// Why the lights are dark right now, if they are: asleep, locked (if the user wants that), or the
+    /// screen is off (if the user wants that). Every event that changes one of these calls
+    /// <see cref="UpdateDark"/>, which decides from all of them together, so e.g. the screen coming
+    /// back on at the lock screen keeps the lights off while "off when locked" is on.
+    /// </summary>
+    bool ShouldBeDark()
+    {
+        var s = App.Settings.Lighting;
+        return _suspended || (_locked && s.OffWhenLocked) || (_screenOff && s.OffWhenScreenOff);
+    }
+
+    /// <summary>Pauses (blacked out) or resumes the engine to match <see cref="ShouldBeDark"/>. Any thread.</summary>
+    void UpdateDark()
+    {
+        lock (_darkGate)
+        {
+            var engine = _engine;
+            if (engine is null) return;
+            bool dark = ShouldBeDark();
+            if (_darkApplied == dark) return;
+            _darkApplied = dark;
+            if (dark) engine.Pause(blackout: true); else engine.Resume();
+        }
+    }
+
+    /// <summary>True while the lights are dark because of sleep, lock or the screen being off.</summary>
+    public bool IsDark => _engine is not null && ShouldBeDark();
+
+    /// <summary>The "off when locked / screen off" settings changed (UI thread).</summary>
+    public void DarkSettingsChanged()
+    {
+        App.SettingsEdited();
+        UpdateDark();
+    }
+
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Suspend) { _suspended = true; _engine?.Pause(blackout: true); }
+        if (e.Mode == PowerModes.Suspend) { _suspended = true; UpdateDark(); }
         else if (e.Mode == PowerModes.Resume)
         {
             _suspended = false;
-            // Waking up to the lock screen: stay dark until the user unlocks.
-            if (!(_locked && App.Settings.Lighting.OffWhenLocked)) _engine?.Resume();
+            // Waking up to the lock screen stays dark until the user unlocks (if they want that).
+            UpdateDark();
             Application.Current?.Dispatcher.BeginInvoke(() => _ = RescanAsync());
         }
     }
 
     void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
     {
-        if (e.Reason is SessionSwitchReason.SessionLock)
-        {
-            _locked = true;
-            if (App.Settings.Lighting.OffWhenLocked) _engine?.Pause(blackout: true);
-        }
-        else if (e.Reason is SessionSwitchReason.SessionUnlock)
-        {
-            _locked = false;
-            if (!_suspended) _engine?.Resume();
-        }
+        if (e.Reason is SessionSwitchReason.SessionLock) { _locked = true; UpdateDark(); }
+        else if (e.Reason is SessionSwitchReason.SessionUnlock) { _locked = false; UpdateDark(); }
+    }
+
+    void OnScreenChanged(bool on)
+    {
+        _screenOff = !on;
+        UpdateDark();
     }
 
     static IReadOnlyList<RgbApp> FindConflicts()

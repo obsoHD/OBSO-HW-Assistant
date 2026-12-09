@@ -43,6 +43,7 @@ public partial class LightingPage : UserControl
             Module.DevicesChanged += OnDevicesChanged;
             BuildGallery();
             BuildDevices();
+            LoadAuto();
             _frame.Start();
         };
         Unloaded += (_, _) =>
@@ -222,6 +223,26 @@ public partial class LightingPage : UserControl
         // The report is pasted by the user; nothing is sent in the link itself.
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/obsoHD/OBSO-HW-Assistant/issues/new?template=hardware_support.yml") { UseShellExecute = true }); }
         catch (Exception ex) { ShowStatus($"Couldn't open the browser: {ex.Message}", error: true); }
+    }
+
+    bool _loadingAuto;
+
+    void LoadAuto()
+    {
+        _loadingAuto = true;
+        var s = _app.Settings.Lighting;
+        OffScreen.IsChecked = s.OffWhenScreenOff;
+        OffLocked.IsChecked = s.OffWhenLocked;
+        _loadingAuto = false;
+    }
+
+    void Auto_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingAuto) return;
+        var s = _app.Settings.Lighting;
+        s.OffWhenScreenOff = OffScreen.IsChecked == true;
+        s.OffWhenLocked = OffLocked.IsChecked == true;
+        Module.DarkSettingsChanged();
     }
 
     void OnDevicesChanged() => Dispatcher.BeginInvoke(BuildDevices);

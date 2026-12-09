@@ -22,6 +22,8 @@ public sealed class AppController : IDisposable
     public GameDetector Games { get; } = new();
     /// <summary>The process's one LibreHardwareMonitor instance, shared by Monitors and Fans.</summary>
     public SensorService Sensors { get; } = new();
+    /// <summary>Hidden window for display on/off notifications and global hotkeys.</summary>
+    public SystemWindow SystemWindow { get; } = new();
     public GameInfo? Game { get; private set; }
     public DateTime? GameStartedUtc { get; private set; }
 
@@ -173,5 +175,6 @@ public sealed class AppController : IDisposable
         Fans.Dispose();
         foreach (var m in Modules) m.Dispose();
         Sensors.Dispose();
+        SystemWindow.Dispose();
     }
 }
