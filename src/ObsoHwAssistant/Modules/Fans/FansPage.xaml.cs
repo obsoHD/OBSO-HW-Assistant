@@ -76,6 +76,7 @@ public partial class FansPage : UserControl
     {
         UncleanBanner.Visibility = Module.UncleanExit ? Visibility.Visible : Visibility.Collapsed;
         StalledBanner.Visibility = Module.Stalled ? Visibility.Visible : Visibility.Collapsed;
+        SessionEndBanner.Visibility = Module.StoppedForSessionEnd ? Visibility.Visible : Visibility.Collapsed;
         MarkerProblem.Text = Module.MarkerError ?? "";
         MarkerProblem.Visibility = Module.MarkerError is null ? Visibility.Collapsed : Visibility.Visible;
     }

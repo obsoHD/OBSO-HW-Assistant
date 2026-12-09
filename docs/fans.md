@@ -76,7 +76,7 @@ A 1 Hz control thread, per fan:
   - when you switch the fan off;
   - when the Fans feature is switched off or the app exits (fans are released first, before the
     hub and sensors close; closing LibreHardwareMonitor also restores every header it changed);
-  - before sleep (they're taken again after resume, once the sensor reports);
+  - before sleep, see below (they're taken again after resume, once the sensor reports);
   - when Windows signs out or shuts down (`SessionEnding`, handled synchronously);
   - on a crash the app can still react to: unhandled exceptions on any thread, and process exit.
 - **Nothing is written after a restore.** Once fans are handed back for good (exit, crash, session
@@ -84,6 +84,17 @@ A 1 Hz control thread, per fan:
   that was stuck in a driver call while the restore ran; such a write is handed back again when it
   returns.
 - **Stall watchdog.** If no control step finishes for 5 s, the page says "Fan control stalled".
+- **Sign-out cancelled.** Fans are handed back as soon as Windows starts signing out. If the sign-out
+  is cancelled, fan control stays stopped for this run and the page says to restart the app.
+
+### Sleep
+
+On suspend the control thread is woken and hands every fan back, normally within milliseconds. The app
+doesn't hold Windows back while it does (the notification arrives on the UI thread, which must not
+block), so the hand-back isn't guaranteed to finish before the machine sleeps. That's acceptable
+because on most boards the firmware re-initialises the fan controller on wake (not yet verified on
+the NCT6798D), and after resume every fan waits
+for a fresh sensor reading before it is taken again (and is re-sent within 30 s by the keep-alive).
 
 ### What is not covered: the app killed or the PC losing power
 

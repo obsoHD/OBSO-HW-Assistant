@@ -46,7 +46,7 @@ public partial class App : Application
         AppDomain.CurrentDomain.ProcessExit += (_, _) => _controller?.Fans.EmergencyRestore();
         DispatcherUnhandledException += (_, _) => _controller?.Fans.EmergencyRestore(); // not handled: the app still crashes
         // Sign-out and shutdown: hand the fans back synchronously, before Windows ends the process
-        SessionEnding += (_, _) => _controller?.Fans.EmergencyRestore();
+        SessionEnding += (_, _) => _controller?.Fans.SessionEnding();
         _tray = new TrayIcon(_controller, ShowWindow);
         bool startHidden = e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
         if (!startHidden) ShowWindow();
