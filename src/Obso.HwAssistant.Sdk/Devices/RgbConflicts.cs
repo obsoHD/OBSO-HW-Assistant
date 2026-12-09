@@ -29,11 +29,11 @@ public static class RgbConflicts
             "Quit Razer Synapse, or turn off its lighting (Chroma) for the device."),
         new("Corsair iCUE", ["iCUE", "Corsair.Service", "CorsairService"], ["Corsair"],
             "Quit iCUE, or turn off its control of the device."),
-        new("ASUS Armoury Crate / Aura", ["LightingService", "ArmouryCrate", "AuraService", "Aac3572MbHal_x86", "Aac3572MbHal_x64", "AacKingstonDramHal_x86", "AacKingstonDramHal_x64", "Aac3572DramHal_x86"], ["ASUS"],
+        new("ASUS Armoury Crate / Aura", ["ArmouryCrate", "ArmouryCrate.Service", "ArmouryCrate.UserSessionHelper", "AuraService", "Aac3572MbHal_x86", "Aac3572MbHal_x64", "AacKingstonDramHal_x86", "AacKingstonDramHal_x64", "Aac3572DramHal_x86"], ["ASUS"],
             "In Armoury Crate, turn Aura Sync lighting off, or uninstall its Aura component."),
         new("ASRock Polychrome RGB", ["PolychromeRGB", "ASRPolychromeRGB", "AsrPolychrome"], ["ASRock"],
             "Close ASRock Polychrome RGB and stop it starting with Windows."),
-        new("Gigabyte RGB Fusion / Control Center", ["RGBFusion", "GCC", "AorusEngine", "GigabyteUpdateService"], ["Gigabyte"],
+        new("Gigabyte RGB Fusion / Control Center", ["RGBFusion", "AorusEngine", "GigabyteUpdateService"], ["Gigabyte"],
             "Close RGB Fusion / Gigabyte Control Center, or turn off its lighting control."),
         new("Gainward EXPERTool", ["EXPERTool"], ["Gainward"], "Close EXPERTool."),
     ];

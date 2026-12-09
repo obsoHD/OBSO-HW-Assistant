@@ -68,6 +68,34 @@ public class DeviceDatabaseTests
     }
 
     [Theory]
+    // a GPU I²C protocol may only match an exact card by PCI chip and subsystem
+    [InlineData("gpu with board rule", """{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "gpu-i2c-pny", "match": { "board": { "maker": "ASRock", "models": ["B450"] } } }""")]
+    [InlineData("gpu with usb rule", """{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "gpu-i2c-pny", "match": { "usb": ["1234:5678"] } }""")]
+    [InlineData("gpu with chip wildcard", """{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "gpu-i2c-pny", "match": { "pci": [ { "device": "10DE:*", "subsystem": "10B0:F323" } ] } }""")]
+    [InlineData("gpu with pci and board", """{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "gpu-i2c-pny", "match": { "pci": [ { "device": "10DE:2C02", "subsystem": "10B0:F323" } ], "board": { "maker": "ASRock", "models": ["B450"] } } }""")]
+    [InlineData("usb with pci rule", """{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "razer-hid", "match": { "pci": [ { "device": "10DE:2C02", "subsystem": "10B0:F323" } ] } }""")]
+    [InlineData("usb with board rule", """{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "razer-hid", "match": { "board": { "maker": "ASRock", "models": ["B450"] } } }""")]
+    [InlineData("board with usb rule", """{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "asrock-polychrome", "match": { "usb": ["1234:5678"] } }""")]
+    [InlineData("board with pci rule", """{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "asrock-polychrome", "match": { "pci": [ { "device": "10DE:2C02", "subsystem": "10B0:F323" } ] } }""")]
+    public void Protocols_only_accept_match_rules_for_their_bus(string because, string json)
+    {
+        var ex = Assert.Throws<DeviceDatabaseException>(() => DeviceDatabase.Parse(json));
+        Assert.False(string.IsNullOrEmpty(ex.Message), because);
+    }
+
+    [Theory]
+    [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "razer-hid", "match": { "usb": [null] } }""")]
+    [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "gpu-i2c-pny", "match": { "pci": [null] } }""")]
+    [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "gpu-i2c-pny", "match": { "pci": [ { "device": null, "subsystem": "10B0:F323" } ] } }""")]
+    [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "asrock-polychrome", "match": { "board": { "maker": "ASRock", "models": null } } }""")]
+    [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "asrock-polychrome", "match": { "board": { "maker": null, "models": ["B450"] } } }""")]
+    [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "razer-hid", "match": { "usb": ["1234:5678"] }, "zones": [null] }""")]
+    [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "razer-hid", "match": null }""")]
+    [InlineData("""{ "schema": 1, "id": null, "vendor": null, "product": "Y", "protocol": null, "match": { "usb": ["1234:5678"] } }""")]
+    public void Null_entries_are_rejected_cleanly(string json) =>
+        Assert.Throws<DeviceDatabaseException>(() => DeviceDatabase.Parse(json));
+
+    [Theory]
     [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "run-my-code", "match": { "usb": ["1234:5678"] } }""")]
     [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "razer-hid", "match": { } }""")]
     [InlineData("""{ "schema": 1, "id": "x1", "vendor": "X", "product": "Y", "protocol": "razer-hid", "match": { "usb": ["12345678"] } }""")]
@@ -90,7 +118,9 @@ public class DeviceDatabaseTests
     {
         var inv = new SystemInventory(
         [
-            new(new(Bus.Pci, 0x10DE, 0x2489), "NVIDIA GeForce RTX 3060 Ti", @"PCI\VEN_10DE&DEV_2489&SUBSYS_405A1458\4&SECRET123", new SubsystemId(0x1458, 0x405A)),
+            new(new(Bus.Pci, 0x10DE, 0x2489), "NVIDIA GeForce RTX 3060 Ti", @"PCI\VEN_10DE&DEV_2489&SUBSYS_405A1458\4&SECRET123", new SubsystemId(0x1458, 0x405A), "Display"),
+            new(new(Bus.Pci, 0x10DE, 0x228B), "NVIDIA High Definition Audio", @"PCI\VEN_10DE&DEV_228B\4&SECRET456", new SubsystemId(0x1458, 0x405A), "MEDIA"),
+            new(new(Bus.Pci, 0x8086, 0x7A60), "Intel USB 3.2 eXtensible Host Controller", @"PCI\VEN_8086&DEV_7A60\3&SECRET789", null, "USB"),
             new(new(Bus.Usb, 0x1532, 0x0099), "Razer Basilisk V3", @"USB\VID_1532&PID_0099\SERIALXYZ"),
             new(new(Bus.Usb, 0x0781, 0x5581), "SanDisk USB stick", @"USB\VID_0781&PID_5581\SERIAL2"),
         ], "ASRock", "B450 Gaming K4");
@@ -102,6 +132,9 @@ public class DeviceDatabaseTests
         Assert.DoesNotContain("SECRET", text);
         Assert.DoesNotContain("SERIAL", text);
         Assert.DoesNotContain("SanDisk", text);
+        // only display adapters count as graphics cards, not the GPU's audio or the chipset's USB
+        Assert.DoesNotContain("High Definition Audio", text);
+        Assert.DoesNotContain("eXtensible", text);
     }
 
     [Fact]

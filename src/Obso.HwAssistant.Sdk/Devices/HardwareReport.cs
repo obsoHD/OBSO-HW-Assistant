@@ -17,7 +17,7 @@ public static class HardwareReport
         [0x3842] = "EVGA", [0x1E7D] = "Roccat", [0x320F] = "Glorious", [0x31E3] = "Wooting", [0x1044] = "Gigabyte",
     };
 
-    /// <summary>GPU chip vendors.</summary>
+    /// <summary>GPU chip vendors, used only when the scan couldn't tell the device class.</summary>
     static readonly HashSet<ushort> GpuVendors = [0x10DE, 0x1002, 0x8086];
 
     public static string Build(SystemInventory inv, IEnumerable<(DeviceEntry Entry, DetectedDevice Device)> matched, IEnumerable<RgbApp> running, string windows, string appVersion)
@@ -29,7 +29,10 @@ public static class HardwareReport
         sb.AppendLine($"- Motherboard: {Clean(inv.BoardMaker) ?? "unknown"} {Clean(inv.BoardModel) ?? ""}".TrimEnd());
         sb.AppendLine();
         sb.AppendLine("**Graphics cards** (chip id, then card maker:model subsystem id)");
-        var gpus = inv.Devices.Where(d => d.Id.Bus == Bus.Pci && GpuVendors.Contains(d.Id.VendorId)).ToList();
+        // These vendors also make audio, USB and chipset functions: only list real display adapters.
+        var gpus = inv.Devices.Where(d => d.Id.Bus == Bus.Pci && (d.PnpClass is { } c
+            ? c.Equals("Display", StringComparison.OrdinalIgnoreCase)
+            : GpuVendors.Contains(d.Id.VendorId))).ToList();
         if (gpus.Count == 0) sb.AppendLine("- none found");
         foreach (var g in gpus)
             sb.AppendLine($"- {Clean(g.Name)}: PCI {g.Id.VendorId:X4}:{g.Id.ProductId:X4}, subsystem {(g.Subsystem?.ToString() ?? "unknown")}");
