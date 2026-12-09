@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/lighting.png" alt="Lighting page with animated theme previews and detected devices" width="760">
+  <img src="docs/assets/screenshots/lighting.png" alt="Lighting page: the active theme and a gallery of animated theme previews" width="760">
 </p>
 
 ---
