@@ -1,0 +1,51 @@
+# Security policy
+
+OBSO HW Assistant runs **with administrator rights** (sensors and power settings need them) and talks
+directly to hardware. We treat security bugs as the most important kind of bug.
+
+## Reporting a vulnerability
+
+**Please don't open a public issue for security problems.**
+
+Report privately through GitHub: **Security → Report a vulnerability** on this repository
+(<https://github.com/obsoHD/OBSO-HW-Assistant/security/advisories/new>).
+
+Include what you found, how to reproduce it and the version you tested. We'll acknowledge the report
+within 7 days, keep you updated, and credit you in the release notes unless you'd rather stay
+anonymous.
+
+## Supported versions
+
+Only the latest release gets security fixes.
+
+## How the app is built to stay safe
+
+- **No secrets in the repo.** Nothing in this repository needs a key or token. The Discord Application
+  ID is entered by each user and stored only in their own `%APPDATA%\ObsoHwAssistant\settings.json`.
+  CI scans every push and the full history with [gitleaks](https://github.com/gitleaks/gitleaks), and
+  GitHub secret scanning with push protection is enabled.
+- **No third-party code is loaded at runtime.** Device drivers and effects are compiled into the app.
+  An elevated process that loads plugin DLLs would hand admin rights to whoever can drop a file, so
+  plugins will only ever ship through this repository.
+- **Themes are data, never code.** Theme files are JSON validated by a strict parser
+  (`ThemeFile.Parse`): 64 KB limit, schema version, id pattern, at most 16 colours, known effects
+  only. Imported and downloaded themes are re-serialised and saved under a name derived from their
+  validated id, so a file can't escape the themes folder.
+- **Downloads are https only** with a size cap, a timeout and a redirect limit, and they must stay on
+  https after redirects.
+- **Hardware access is read-only until a driver opts in.** Device detection only reads the Windows
+  device list. Drivers will identify a device before writing to it and never probe unknown I²C
+  addresses.
+- **Dependencies** are audited on every build (NuGet audit fails the build on known-vulnerable
+  packages) and kept current by Dependabot. CI actions are pinned to commit SHAs.
+- **Code scanning** with CodeQL runs on every pull request and weekly.
+
+## Known risk: where you install the app
+
+"Start with Windows" registers a scheduled task that launches the exe **with highest privileges** at
+sign-in. If the exe lives in a folder your normal user account can write to (for example
+`%LOCALAPPDATA%\Programs`), any program running as you could replace it and get admin rights at the
+next sign-in.
+
+**Install the app under `C:\Program Files\`**, which only administrators can change. Development
+builds (anything under a `bin` folder) never register the startup task.
