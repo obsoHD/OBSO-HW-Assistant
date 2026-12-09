@@ -14,6 +14,7 @@ public sealed class TrayIcon : IDisposable
     readonly NotifyIcon _icon = new();
     readonly ContextMenuStrip _menu = new();
     readonly ToolStripMenuItem _cpu, _gpu, _fans, _auto, _discord;
+    readonly ToolStripSeparator _sensorSep, _modeSep;
     readonly ToolStripMenuItem[] _modeItems = new ToolStripMenuItem[3];
     readonly System.Windows.Forms.Timer _clickTimer = new() { Interval = SystemInformation.DoubleClickTime };
     readonly Action _openWindow;
@@ -30,15 +31,17 @@ public sealed class TrayIcon : IDisposable
         _menu.Items.Add(open);
         _menu.Items.Add(new ToolStripSeparator());
         _cpu = Info(); _gpu = Info(); _fans = Info();
-        _menu.Items.AddRange([_cpu, _gpu, _fans, new ToolStripSeparator()]);
+        _sensorSep = new ToolStripSeparator();
+        _menu.Items.AddRange([_cpu, _gpu, _fans, _sensorSep]);
         foreach (var m in PowerModes.All)
         {
             var kind = m.Kind;
-            var item = new ToolStripMenuItem($"{m.Name} mode", IconArt.Render(16, kind, null), (_, _) => _app.SetMode(kind)) { ToolTipText = m.Description };
+            var item = new ToolStripMenuItem($"{m.Name} mode", IconArt.Render(16, kind, null), (_, _) => _app.Cpu.SetMode(kind)) { ToolTipText = m.Description };
             _modeItems[(int)kind] = item;
             _menu.Items.Add(item);
         }
-        _menu.Items.Add(new ToolStripSeparator());
+        _modeSep = new ToolStripSeparator();
+        _menu.Items.Add(_modeSep);
         _auto = new ToolStripMenuItem("Auto Power mode for games", null, (_, _) =>
         {
             _app.Settings.AutoGamePower = !_app.Settings.AutoGamePower;
@@ -53,11 +56,13 @@ public sealed class TrayIcon : IDisposable
         _menu.Items.Add(new ToolStripMenuItem("Exit", null, (_, _) => System.Windows.Application.Current.Shutdown()));
 
         _icon.ContextMenuStrip = _menu;
-        _clickTimer.Tick += (_, _) => { _clickTimer.Stop(); _app.CycleMode(); };
+        // Single click cycles the CPU mode; without CPU control it just opens the window
+        _clickTimer.Tick += (_, _) => { _clickTimer.Stop(); if (_app.Cpu.IsRunning) _app.Cpu.CycleMode(); else _openWindow(); };
         _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) { _clickTimer.Stop(); _clickTimer.Start(); } };
         _icon.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) { _clickTimer.Stop(); _openWindow(); } };
 
         _app.Changed += Refresh;
+        _app.ModulesChanged += Refresh;
         _app.Notice += msg => _icon.ShowBalloonTip(1500, "OBSO HW Assistant", msg, ToolTipIcon.None);
         Refresh();
         _icon.Visible = true;
@@ -77,17 +82,26 @@ public sealed class TrayIcon : IDisposable
         foreach (var st in d.Statuses)
         {
             var id = st.Id;
-            _discord.DropDownItems.Add(new ToolStripMenuItem(st.Title, null, (_, _) => _app.SetDiscordStatus(id)) { Checked = d.ActiveId == id });
+            _discord.DropDownItems.Add(new ToolStripMenuItem(st.Title, null, (_, _) => _app.Discord.SetStatus(id)) { Checked = d.ActiveId == id });
         }
         _discord.DropDownItems.Add(new ToolStripSeparator());
-        _discord.DropDownItems.Add(new ToolStripMenuItem("Show nothing", null, (_, _) => _app.SetDiscordStatus(null)) { Checked = d.ActiveId == null });
+        _discord.DropDownItems.Add(new ToolStripMenuItem("Show nothing", null, (_, _) => _app.Discord.SetStatus(null)) { Checked = d.ActiveId == null });
     }
 
     void Refresh()
     {
-        var s = _app.Last;
-        var mode = _app.Mode;
-        for (int i = 0; i < 3; i++) _modeItems[i].Checked = i == (int)mode;
+        bool mon = _app.Monitoring.IsRunning, cpuOn = _app.Cpu.IsRunning;
+        var s = mon ? _app.Monitoring.Last : null;
+        CpuModeKind? mode = cpuOn ? _app.Cpu.Mode : null;
+
+        // Only show what the enabled features provide
+        _cpu.Visible = _gpu.Visible = _fans.Visible = _sensorSep.Visible = mon;
+        foreach (var item in _modeItems) item.Visible = cpuOn;
+        _modeSep.Visible = cpuOn || _app.Discord.IsRunning;
+        _auto.Visible = cpuOn;
+        _discord.Visible = _app.Discord.IsRunning;
+
+        for (int i = 0; i < 3; i++) _modeItems[i].Checked = i == (int?)mode;
         _auto.Checked = _app.Settings.AutoGamePower;
 
         if (s != null)
@@ -98,13 +112,15 @@ public sealed class TrayIcon : IDisposable
         }
         else
         {
-            _cpu.Text = _app.SensorError != null ? "Sensors unavailable" : "Reading sensors…";
+            _cpu.Text = _app.Monitoring.SensorError != null ? "Sensors unavailable" : "Reading sensors…";
             _gpu.Text = _fans.Text = "–";
         }
 
-        var tip = s != null
-            ? $"{PowerModes.NameOf(mode)} · CPU {s.CpuTemp:0}°C {s.CpuPower:0}W · GPU {s.GpuTemp:0}°C"
-            : $"OBSO HW Assistant · {PowerModes.NameOf(mode)}";
+        var modeName = mode is { } mk ? PowerModes.NameOf(mk) : null;
+        var parts = new List<string>();
+        if (modeName != null) parts.Add(modeName);
+        if (s != null) parts.Add($"CPU {s.CpuTemp:0}°C {s.CpuPower:0}W · GPU {s.GpuTemp:0}°C");
+        var tip = parts.Count > 0 ? string.Join(" · ", parts) : "OBSO HW Assistant";
         if (_app.Game != null) tip = $"{_app.Game.Name} · {tip}";
         _icon.Text = tip.Length > 127 ? tip[..127] : tip;
 
@@ -120,6 +136,8 @@ public sealed class TrayIcon : IDisposable
 
     public void Dispose()
     {
+        _app.Changed -= Refresh;
+        _app.ModulesChanged -= Refresh;
         _icon.Visible = false;
         _icon.Dispose();
         _menu.Dispose();

@@ -1,0 +1,193 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Obso.HwAssistant.Sdk.Devices;
+using Obso.HwAssistant.Sdk.Lighting;
+using ObsoHwAssistant.Controls;
+
+namespace ObsoHwAssistant.Modules.Lighting;
+
+public partial class LightingPage : UserControl
+{
+    readonly AppController _app;
+    readonly DispatcherTimer _frame;
+    readonly Stopwatch _clock = Stopwatch.StartNew();
+    readonly LedStrip _activeStrip = new(48, 16, 3);
+    readonly List<(LightingTheme Theme, LedStrip Strip)> _previews = [];
+
+    LightingModule Module => _app.Lighting;
+
+    public LightingPage(AppController app)
+    {
+        _app = app;
+        InitializeComponent();
+        ActiveStripHost.Child = _activeStrip;
+        // ~30 fps, and only while the page is on screen
+        _frame = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, (_, _) => RenderFrame(), Dispatcher);
+        _frame.Stop();
+        Loaded += (_, _) =>
+        {
+            Module.DevicesChanged += OnDevicesChanged;
+            BuildGallery();
+            BuildDevices();
+            _frame.Start();
+        };
+        Unloaded += (_, _) =>
+        {
+            Module.DevicesChanged -= OnDevicesChanged;
+            _frame.Stop();
+        };
+    }
+
+    void RenderFrame()
+    {
+        double t = _clock.Elapsed.TotalSeconds;
+        if (Module.ActiveTheme is { } active) _activeStrip.Render(active, t, Module.SensorFor(active));
+        foreach (var (theme, strip) in _previews) strip.Render(theme, t, Module.SensorFor(theme));
+    }
+
+    void BuildGallery()
+    {
+        Gallery.Children.Clear();
+        _previews.Clear();
+        var activeId = Module.ActiveTheme?.Id;
+        foreach (var entry in Module.Library.Themes)
+        {
+            var t = entry.Theme;
+            var strip = new LedStrip(16, 10, 2) { Margin = new Thickness(0, 0, 0, 10) };
+            _previews.Add((t, strip));
+            var meta = new DockPanel();
+            if (!entry.BuiltIn)
+            {
+                var del = new Button { Style = (Style)FindResource("DangerLink"), Content = "Delete", VerticalAlignment = VerticalAlignment.Center };
+                del.Click += (_, e) => { e.Handled = true; DeleteTheme(t); };
+                DockPanel.SetDock(del, Dock.Right);
+                meta.Children.Add(del);
+            }
+            meta.Children.Add(new TextBlock { Text = entry.BuiltIn ? $"{Effects.Find(t.Effect)?.Name} · built-in" : $"{Effects.Find(t.Effect)?.Name} · by {(t.Author.Length > 0 ? t.Author : "unknown")}", Style = (Style)FindResource("Hint"), TextTrimming = TextTrimming.CharacterEllipsis });
+            var card = new RadioButton
+            {
+                Style = (Style)FindResource("ThemeCard"), GroupName = "theme", Width = 214, Margin = new Thickness(0, 0, 10, 10),
+                IsChecked = t.Id == activeId, ToolTip = t.Description.Length > 0 ? t.Description : null,
+                Content = new StackPanel { Children = { strip, new TextBlock { Text = t.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis }, meta } },
+            };
+            card.Checked += (_, _) => { Module.SetActive(t.Id); UpdateActive(); };
+            Gallery.Children.Add(card);
+        }
+        foreach (var p in Module.Library.Problems)
+            Gallery.Children.Add(new TextBlock { Text = $"Skipped {p}", Style = (Style)FindResource("Hint"), Foreground = new SolidColorBrush(Color.FromRgb(255, 200, 80)), TextWrapping = TextWrapping.Wrap, Width = 660 });
+        UpdateActive();
+    }
+
+    void UpdateActive()
+    {
+        var t = Module.ActiveTheme;
+        ActiveName.Text = t?.Name ?? "No theme";
+        ActiveDescription.Text = t?.Description ?? "";
+        ActiveEffect.Text = t == null ? "" : $"{Effects.Find(t.Effect)?.Name} · speed {t.Speed:0.##} · brightness {t.Brightness:P0}";
+        var needsSensor = t?.Sensor != null;
+        SensorNote.Visibility = needsSensor ? Visibility.Visible : Visibility.Collapsed;
+        SensorNote.Text = !needsSensor ? "" : _app.Monitoring.IsRunning
+            ? $"Follows {t!.Sensor}: {t.SensorMin:0} → {t.SensorMax:0}."
+            : $"Follows {t!.Sensor}, but Monitors is off in Settings → Features, so there's no reading.";
+    }
+
+    void DeleteTheme(LightingTheme t)
+    {
+        if (MessageBox.Show(Window.GetWindow(this), $"Delete the theme \"{t.Name}\"?", "OBSO HW Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        Module.Library.Delete(t.Id);
+        BuildGallery();
+    }
+
+    void Import_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog { Filter = "Theme files (*.json)|*.json", Title = "Import a lighting theme" };
+        if (dlg.ShowDialog(Window.GetWindow(this)) != true) return;
+        Try(() => Module.Library.ImportFile(dlg.FileName));
+    }
+
+    async void Download_Click(object sender, RoutedEventArgs e)
+    {
+        DownloadButton.IsEnabled = false;
+        ShowStatus("Downloading…", error: false);
+        try { Installed(await Module.Library.DownloadAsync(DownloadUrl.Text)); DownloadUrl.Clear(); }
+        catch (Exception ex) { ShowStatus(Reason(ex), error: true); }
+        finally { DownloadButton.IsEnabled = true; }
+    }
+
+    void Try(Func<LightingTheme> install)
+    {
+        try { Installed(install()); }
+        catch (Exception ex) { ShowStatus(Reason(ex), error: true); }
+    }
+
+    void Installed(LightingTheme t)
+    {
+        ShowStatus($"Installed “{t.Name}”.", error: false);
+        BuildGallery();
+    }
+
+    static string Reason(Exception e) => e switch
+    {
+        ThemeException => e.Message,
+        IOException or UnauthorizedAccessException => $"Couldn't read or save the file: {e.Message}",
+        System.Net.Http.HttpRequestException or TaskCanceledException => "Couldn't download the file. Check the link and your connection.",
+        _ => $"Something went wrong: {e.Message}",
+    };
+
+    void ShowStatus(string text, bool error)
+    {
+        ThemeStatus.Text = text;
+        ThemeStatus.Foreground = error ? new SolidColorBrush(Color.FromRgb(240, 128, 128)) : (Brush)FindResource("Text2");
+        ThemeStatus.Visibility = Visibility.Visible;
+    }
+
+    void OpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        Directory.CreateDirectory(ThemeLibrary.Folder);
+        Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { ThemeLibrary.Folder }, UseShellExecute = false });
+    }
+
+    async void Rescan_Click(object sender, RoutedEventArgs e) => await Module.RescanAsync();
+
+    void OnDevicesChanged() => Dispatcher.BeginInvoke(BuildDevices);
+
+    void BuildDevices()
+    {
+        DeviceList.Children.Clear();
+        if (Module.ScanError is { } err)
+            DeviceList.Children.Add(new TextBlock { Text = $"Couldn't list devices: {err}", Style = (Style)FindResource("Hint") });
+        else if (Module.Devices.Count == 0)
+            DeviceList.Children.Add(new TextBlock { Text = "No supported lighting devices found. Supported hardware is listed in the README.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        foreach (var d in Module.Devices)
+        {
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(d.Entry.Support == SupportLevel.Supported ? Color.FromRgb(0x1d, 0x3b, 0x2c) : Color.FromRgb(0x2d, 0x24, 0x45)),
+                Child = new TextBlock
+                {
+                    FontSize = 11, FontWeight = FontWeights.Bold,
+                    Text = d.Entry.Support switch { SupportLevel.Supported => "SUPPORTED", SupportLevel.Preview => "PREVIEW", _ => "DRIVER PLANNED" },
+                    Foreground = new SolidColorBrush(d.Entry.Support == SupportLevel.Supported ? Color.FromRgb(64, 214, 140) : Color.FromRgb(0xb5, 0x8c, 0xff)),
+                },
+            };
+            DockPanel.SetDock(chip, Dock.Right);
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            row.Children.Add(chip);
+            row.Children.Add(new StackPanel
+            {
+                Children =
+                {
+                    new TextBlock { Text = $"{d.Entry.Vendor} {d.Entry.Product}", FontSize = 14, FontWeight = FontWeights.SemiBold },
+                    new TextBlock { Text = $"{d.Entry.Kind} · {d.Device.Id} · {d.Entry.Notes}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
+                },
+            });
+            DeviceList.Children.Add(row);
+        }
+    }
+}

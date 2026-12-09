@@ -1,52 +1,94 @@
 using System.Windows.Threading;
+using ObsoHwAssistant.Core;
+using ObsoHwAssistant.Modules.Cpu;
+using ObsoHwAssistant.Modules.Discord;
+using ObsoHwAssistant.Modules.Lighting;
+using ObsoHwAssistant.Modules.Monitoring;
 using ObsoHwAssistant.Services;
 
 namespace ObsoHwAssistant;
 
 /// <summary>
-/// The app's state and main loop: every 3 s it reads sensors (on a worker thread), records history,
-/// runs game detection / auto Power, and pushes Discord presence. UI pieces subscribe to Changed.
+/// Hosts the feature modules and runs the main loop. Every 3 s each running module collects in the
+/// background (sensors, etc.), games are detected if any module needs them, then each module updates
+/// on the UI thread and <see cref="Changed"/> fires.
 /// </summary>
 public sealed class AppController : IDisposable
 {
     public const int SampleSeconds = 3;
-    public const int HistoryMax = 30 * 60 / SampleSeconds;
 
     public AppSettings Settings { get; } = AppSettings.Load();
-    public List<Sample?> History { get; } = new(HistoryMax);
-    public Sample? Last { get; private set; }
-    public CpuModeKind Mode { get; private set; }
+    public GameDetector Games { get; } = new();
     public GameInfo? Game { get; private set; }
     public DateTime? GameStartedUtc { get; private set; }
-    public bool ManualDuringGame { get; private set; }
-    public DiscordPresence Discord { get; } = new();
-    public GameDetector Games { get; } = new();
-    public string? SensorError => _sensors.Error;
 
-    /// <summary>Raised on the UI thread after every sample and on any state change.</summary>
+    public MonitoringModule Monitoring { get; }
+    public CpuModule Cpu { get; }
+    public LightingModule Lighting { get; }
+    public DiscordModule Discord { get; }
+    /// <summary>All modules, in navigation order.</summary>
+    public IReadOnlyList<AppModule> Modules { get; }
+
+    /// <summary>Raised on the UI thread after every tick and on any state change.</summary>
     public event Action? Changed;
+    /// <summary>A module was switched on or off.</summary>
+    public event Action? ModulesChanged;
     /// <summary>Short user-facing notices (mode switched, game started…), for tray balloons.</summary>
     public event Action<string>? Notice;
+    public event Action<GameInfo>? GameStarted;
+    public event Action<GameInfo>? GameEnded;
 
-    readonly Sensors _sensors = new();
     readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     readonly DispatcherTimer _timer;
-    CpuModeKind? _modeBeforeGame;
     bool _busy;
 
     public AppController()
     {
-        Mode = PowerModes.Get();
+        Monitoring = new MonitoringModule(this);
+        Cpu = new CpuModule(this);
+        Lighting = new LightingModule(this);
+        Discord = new DiscordModule(this);
+        Modules = [Monitoring, Cpu, Lighting, Discord];
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SampleSeconds) };
         _timer.Tick += async (_, _) => await TickAsync();
     }
 
     public async Task StartAsync()
     {
-        await Task.Run(() => { _sensors.Open(); Games.RefreshRoots(); });
+        foreach (var m in Modules)
+            if (IsEnabled(m)) Start(m);
+        ModulesChanged?.Invoke(); // the window and tray may already exist: let them pick up the modules
+        await Task.Run(Games.RefreshRoots);
         await TickAsync();
         _timer.Start();
     }
+
+    public bool IsEnabled(AppModule m) => Settings.Modules.TryGetValue(m.Id, out var on) ? on : m.EnabledByDefault;
+
+    /// <summary>Turns a feature on or off, remembers the choice and updates the UI.</summary>
+    public void SetEnabled(AppModule m, bool on)
+    {
+        Settings.Modules[m.Id] = on;
+        if (on) Start(m); else Stop(m);
+        SettingsEdited();
+        ModulesChanged?.Invoke();
+    }
+
+    void Start(AppModule m)
+    {
+        try { m.SetRunning(true); }
+        catch (Exception e) { Notify($"{m.Name} couldn't start: {e.Message}"); }
+    }
+
+    static void Stop(AppModule m)
+    {
+        try { m.SetRunning(false); } catch { /* best effort on shutdown */ }
+    }
+
+    /// <summary>Game detection runs only while a module that uses it is on.</summary>
+    bool NeedsGames =>
+        (Cpu.IsRunning && Settings.AutoGamePower) ||
+        (Discord.IsRunning && Settings.Discord.Enabled && Settings.Discord.ShowGames);
 
     async Task TickAsync()
     {
@@ -54,112 +96,73 @@ public sealed class AppController : IDisposable
         _busy = true;
         try
         {
-            var autoPower = Settings.AutoGamePower;
-            // Detection also feeds the Discord "Playing <game>" status
-            var detect = autoPower || (Settings.Discord.Enabled && Settings.Discord.ShowGames);
+            var running = Modules.Where(m => m.IsRunning).ToList();
+            var detect = NeedsGames;
             var extra = Settings.ExtraGames.ToList();
             var ignore = Settings.IgnoreGames.ToList();
-            var (sample, game) = await Task.Run(() =>
+            var game = await Task.Run(() =>
             {
-                var s = _sensors.Read();
-                var g = detect ? Games.FindRunningGame(extra, ignore) : null;
-                return (s, g);
+                foreach (var m in running)
+                    try { m.CollectInBackground(); } catch { /* one module failing must not stop the others */ }
+                return detect ? Games.FindRunningGame(extra, ignore) : null;
             });
 
-            Last = sample;
-            History.Add(sample);
-            if (History.Count > HistoryMax) History.RemoveRange(0, History.Count - HistoryMax);
-            Mode = PowerModes.Get(); // pick up changes made outside the app
-            UpdateGame(game, autoPower);
-            PushDiscord();
+            UpdateGame(game);
+            foreach (var m in running)
+                if (m.IsRunning)
+                    try { m.OnTick(); } catch { }
             Changed?.Invoke();
         }
         finally { _busy = false; }
     }
 
-    void UpdateGame(GameInfo? game, bool autoPower)
+    void UpdateGame(GameInfo? game)
     {
         if (game != null && Game == null)
         {
             Game = game;
             GameStartedUtc = DateTime.UtcNow;
-            ManualDuringGame = false;
-            _modeBeforeGame = null;
-            if (autoPower)
-            {
-                _modeBeforeGame = Mode;
-                if (Mode != CpuModeKind.Power)
-                {
-                    Apply(CpuModeKind.Power);
-                    Notice?.Invoke($"{game.Name} started — Power mode on");
-                }
-            }
+            GameStarted?.Invoke(game);
         }
         else if (game == null && Game != null)
         {
-            var name = Game.Name;
-            var restore = _modeBeforeGame;
-            var manual = ManualDuringGame;
-            Game = null; GameStartedUtc = null; _modeBeforeGame = null; ManualDuringGame = false;
-            // Only restore if the user didn't pick a mode themselves while playing
-            if (!manual && restore is { } r && r != Mode)
-            {
-                Apply(r);
-                Notice?.Invoke($"{name} closed — back to {PowerModes.NameOf(r)} mode");
-            }
+            var ended = Game;
+            Game = null;
+            GameStartedUtc = null;
+            GameEnded?.Invoke(ended);
         }
         else if (game != null && game != Game) Game = game;
     }
-    /// <summary>Mode chosen by the user (tray, menu, window).</summary>
-    public void SetMode(CpuModeKind kind)
-    {
-        if (Game != null) ManualDuringGame = true;
-        Apply(kind);
-        Notice?.Invoke($"{PowerModes.NameOf(kind)} mode on");
-        Changed?.Invoke();
-    }
 
-    public void CycleMode() => SetMode((CpuModeKind)(((int)Mode + 1) % 3));
-
-    void Apply(CpuModeKind kind)
-    {
-        PowerModes.Set(kind);
-        Mode = kind;
-    }
-
-    public void PushDiscord()
-    {
-        try { Discord.Apply(Settings.Discord, Game, GameStartedUtc); } catch { }
-    }
-
-    /// <summary>Make a saved status live (or null to show nothing).</summary>
-    public void SetDiscordStatus(string? id)
-    {
-        Settings.Discord.ActiveId = id;
-        SettingsEdited();
-    }
+    public void Notify(string message) => Notice?.Invoke(message);
+    public void RaiseChanged() => Changed?.Invoke();
 
     DispatcherTimer? _saveDebounce;
     /// <summary>Call after editing Settings; saves (debounced) and re-applies presence.</summary>
     public void SettingsEdited(bool affectsGames = false)
     {
-        if (affectsGames && !Settings.AutoGamePower) _modeBeforeGame = null;
+        if (affectsGames && !Settings.AutoGamePower) Cpu.ForgetRestore();
         _saveDebounce ??= new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Background, (_, _) =>
         {
             _saveDebounce!.Stop();
-            Settings.Save();
-            PushDiscord();
+            SaveSettings();
+            Discord.Push();
         }, _ui);
         _saveDebounce.Stop();
         _saveDebounce.Start();
         Changed?.Invoke();
     }
 
+    void SaveSettings()
+    {
+        try { Settings.Save(); }
+        catch (Exception e) { Notify($"Couldn't save settings: {e.Message}"); }
+    }
+
     public void Dispose()
     {
         _timer.Stop();
-        if (_saveDebounce?.IsEnabled == true) Settings.Save();
-        Discord.Dispose();
-        _sensors.Dispose();
+        if (_saveDebounce?.IsEnabled == true) SaveSettings();
+        foreach (var m in Modules) m.Dispose();
     }
 }

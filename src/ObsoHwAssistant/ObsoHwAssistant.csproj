@@ -3,8 +3,6 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <!-- WinForms only for the tray NotifyIcon -->
     <UseWindowsForms>true</UseWindowsForms>
@@ -12,7 +10,7 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>ObsoHwAssistant</AssemblyName>
     <RootNamespace>ObsoHwAssistant</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>0.2.0</Version>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
@@ -29,11 +27,19 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\obso-logo.png" />
+    <!-- Built-in lighting themes, from the repo's themes folder -->
+    <EmbeddedResource Include="..\..\themes\*.json" LogicalName="ObsoHwAssistant.themes.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="DiscordRichPresence" Version="1.6.1.70" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <!-- System.Management (device scan) comes with LibreHardwareMonitorLib -->
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Obso.HwAssistant.Sdk\Obso.HwAssistant.Sdk.csproj" />
   </ItemGroup>
 
 </Project>

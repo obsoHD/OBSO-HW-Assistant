@@ -23,17 +23,19 @@ public static class IconArt
     static readonly Color BarOff = Color.FromArgb(78, 82, 92);
     static readonly string FontName = new InstalledFontCollection().Families.Any(f => f.Name == "Bahnschrift") ? "Bahnschrift" : "Segoe UI";
 
-    public static Color TextColor(CpuModeKind mode, double? temp) => temp switch
+    public static Color TextColor(CpuModeKind? mode, double? temp) => temp switch
     {
-        null => ModeColors[(int)mode],
+        null => mode is { } m ? ModeColors[(int)m] : Color.FromArgb(181, 140, 255),
         >= 85 => Color.FromArgb(255, 90, 90),
         >= 75 => Color.FromArgb(255, 200, 80),
         _ => Color.White,
     };
 
-    public static Bitmap Render(int size, CpuModeKind mode, double? temp)
+    /// <summary>mode = null (CPU control off) draws no level bar.</summary>
+    public static Bitmap Render(int size, CpuModeKind? mode, double? temp)
     {
-        var text = temp is { } t ? Math.Round(t).ToString("0") : "SQP"[(int)mode].ToString();
+        var text = temp is { } t ? Math.Round(t).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            : mode is { } m0 ? "SQP"[(int)m0].ToString() : "O";
         var bmp = new Bitmap(size, size);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -46,8 +48,9 @@ public static class IconArt
             g.FillPath(bg, tile);
 
         // Level bar
-        int idx = (int)mode;
-        if (small)
+        int idx = mode is { } mm ? (int)mm : -1;
+        if (idx < 0) { /* no CPU control: no bar */ }
+        else if (small)
         {
             g.SmoothingMode = SmoothingMode.None;
             int barH = 2, barY = size - barH - 1, gap = 1;

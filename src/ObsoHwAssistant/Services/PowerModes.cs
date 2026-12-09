@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 
 namespace ObsoHwAssistant.Services;
@@ -28,15 +29,21 @@ public static class PowerModes
     public static CpuModeKind Get()
     {
         var scheme = ActiveScheme();
-        PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref SubProcessor, ref ProcThrottleMax, out var v);
+        Check(PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref SubProcessor, ref ProcThrottleMax, out var v), "read the processor state");
         return v >= 100 ? CpuModeKind.Power : v >= 99 ? CpuModeKind.Quiet : CpuModeKind.Silent;
     }
 
+    /// <summary>Throws <see cref="Win32Exception"/> if Windows refuses the change.</summary>
     public static void Set(CpuModeKind kind)
     {
         var scheme = ActiveScheme();
-        PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref SubProcessor, ref ProcThrottleMax, All[(int)kind].Percent);
-        PowerSetActiveScheme(IntPtr.Zero, ref scheme); // re-apply so the change takes effect now
+        Check(PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref SubProcessor, ref ProcThrottleMax, All[(int)kind].Percent), "change the processor state");
+        Check(PowerSetActiveScheme(IntPtr.Zero, ref scheme), "re-apply the power plan"); // so the change takes effect now
+    }
+
+    static void Check(uint error, string what)
+    {
+        if (error != 0) throw new Win32Exception((int)error, $"Couldn't {what}: {new Win32Exception((int)error).Message}");
     }
 
     static Guid ActiveScheme()

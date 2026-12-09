@@ -12,7 +12,7 @@
     <SolidColorBrush x:Key="Text" Color="#ffffff"/>
     <SolidColorBrush x:Key="Text2" Color="#c3c2b7"/>
     <SolidColorBrush x:Key="Muted" Color="#8a8980"/>
-    <SolidColorBrush x:Key="Accent" Color="#5865F2"/>
+    <SolidColorBrush x:Key="Accent" Color="#8B3DFF"/>
     <SolidColorBrush x:Key="SilentBrush" Color="#5CA8FF"/>
     <SolidColorBrush x:Key="QuietBrush" Color="#40D68C"/>
     <SolidColorBrush x:Key="PowerBrush" Color="#FF9640"/>
@@ -333,5 +333,44 @@
         <Setter Property="Background" Value="{StaticResource CardHover}"/>
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+    </Style>
+    <!-- Row in a pick list (sensor picker) -->
+    <Style x:Key="PickRow" TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="b" CornerRadius="6" Padding="10,7" Background="Transparent">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource CardHover}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Selectable card (lighting themes) -->
+    <Style x:Key="ThemeCard" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="b" CornerRadius="10" Padding="12" Background="#121211" BorderThickness="1.5" BorderBrush="Transparent">
+                        <ContentPresenter/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource CardHover}"/></Trigger>
+                        <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 </ResourceDictionary>

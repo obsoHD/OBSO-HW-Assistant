@@ -36,6 +36,8 @@ public static class StartupTask
     /// </summary>
     public static void RepairIfNeeded()
     {
+        // A development build must never take over the real startup task
+        if (Environment.ProcessPath!.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)) return;
         // Renamed from CPU Mode: move its start-with-Windows task over to the new name
         if (Run(out _, "/Query", "/TN", LegacyTaskName) == 0)
         {
