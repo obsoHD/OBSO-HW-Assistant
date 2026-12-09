@@ -269,7 +269,8 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         {
             _open[id] = device;
             _openEntries[id] = d.Entry;
-            engine.Attach(device, BrightnessOf(d) / 100.0); // cheap: allocates zone buffers and wakes the engine thread
+            // Cheap: allocates zone buffers, works out where each LED sits and wakes the engine thread.
+            engine.Attach(device, BrightnessOf(d) / 100.0, DeviceGeometry.For(d.Entry, device.Zones, DeviceScanner.LayoutFor(d.Entry)));
         }
         PublishFanHubs();
         DevicesChanged?.Invoke();

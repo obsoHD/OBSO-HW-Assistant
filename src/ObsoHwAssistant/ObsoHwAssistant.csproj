@@ -34,6 +34,8 @@
     <EmbeddedResource Include="..\..\themes\*.json" LogicalName="ObsoHwAssistant.themes.%(Filename)%(Extension)" />
     <!-- Device database: which device uses which protocol, from the repo's devices folder -->
     <EmbeddedResource Include="..\..\devices\*.json" LogicalName="ObsoHwAssistant.devices.%(Filename)%(Extension)" />
+    <!-- Keyboard key geometry referenced by device entries ("layout") -->
+    <EmbeddedResource Include="..\..\devices\layouts\*.json" LogicalName="ObsoHwAssistant.layouts.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
