@@ -33,7 +33,11 @@ public sealed partial class HidSharpHost : IHidHost
     {
         var dev = DeviceList.Local.GetHidDevices(endpoint.VendorId, endpoint.ProductId).FirstOrDefault(d => d.DevicePath == endpoint.Path)
             ?? throw new IOException("The device was unplugged.");
-        return new Device(dev, dev.Open());
+        var stream = dev.Open();
+        // A hung device must fail the frame, not freeze the engine (or the UI thread waiting to detach it).
+        stream.WriteTimeout = 500;
+        stream.ReadTimeout = 500;
+        return new Device(dev, stream);
     }
 
     /// <summary>Reuses one buffer per direction, so sending frames allocates nothing.</summary>
