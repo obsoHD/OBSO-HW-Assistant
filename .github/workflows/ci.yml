@@ -33,6 +33,27 @@ jobs:
           $out
           if ($out -match 'has the following vulnerable packages') { throw 'Vulnerable packages found' }
 
+  installer:
+    name: Build installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish
+        run: dotnet publish src/ObsoHwAssistant -c Release -o publish
+      - name: Compile installer script
+        shell: pwsh
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw 'ISCC.exe not found' }
+          & $iscc "/DAppVersion=0.0.0-ci" "/DPublishDir=$PWD\publish" installer\ObsoHwAssistant.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+
   secrets:
     name: Secret scan
     runs-on: ubuntu-latest
