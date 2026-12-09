@@ -210,8 +210,8 @@ hub, a GPU and a motherboard: 313 LEDs). Measured in Release on the development 
 Wave about 0.02 ms per frame; six stacked layers (aurora, ripple, comet, fire, plasma, static keys)
 about 0.3 ms, under 1 % of one core at 30 fps. USB writes stay the dominant cost.
 
-**Not done yet** (separate tasks): a layer editor, a surface editor for placements, and a key
-calibration pass to verify the BlackWidow's matrix cells.
+**Not done yet** (separate tasks): a layer editor and a surface editor for placements. The key
+calibration pass is below ([Key calibration](#key-calibration)).
 
 ### Stage and effect gallery
 
@@ -257,6 +257,41 @@ The top of the Lighting page (research notes: [research/effects.md](research/eff
   with the same mask is replaced; a theme's parts become masked layers; at most 8 layers). The result
   shows on the devices at once and is saved as the user theme `my-lighting` ("My lighting") 0.7 s
   after the last change; "Save as theme" keeps a named copy.
+
+### Key calibration
+
+"Calibrate keys…" on a lit keyboard's Devices row (#60; steps for the hardware test in
+[hardware-test.md](hardware-test.md)) checks which matrix cell lights which key:
+
+- **Session** (`KeyCalibration`, SDK, pure): visits every cell of the built-in layout's matrix row by
+  row, optionally one extra probe row, and records key name / not a key / underglow (numbered in the
+  order found) / skip, with undo. A key name can be recorded once. `BuildLayout` takes each key's
+  rectangle from the built-in file by name (unknown keys, e.g. media keys, go in a column right of the
+  board), keeps the built-in key or underglow on skipped and unreached cells unless that key was found
+  elsewhere, orders underglow by its number, marks the result `verified` only after a full pass
+  without skips, and validates it with the strict `KeyLayoutFile` rules. `Diff` lists moved, added and
+  removed keys, underglow and row changes.
+- **Engine**: `BeginCalibration(device, extraRow)` makes that one device show every LED dim and the
+  cell from `SetCalibrationCell` white, bypassing theme and layers but still through `SetZone` /
+  `Flush` on the engine thread, scaled by master × global × device brightness (so lights-off, dimming
+  and pausing apply). Other devices keep their theme. `EndCalibration` hands it back on the next frame.
+- **Extra row**: a driver may implement `IMatrixRowProbe` (the Razer driver does): send one row, at
+  most one past its matrix, with its normal frame packet (Razer: class 0x0F id 0x03; the custom-frame
+  effect is set with storage 0x00, nothing is written to flash) and report the reply status.
+  `ProbeExtraRow` sends that row black between frames; cells of an accepted extra row are lit through
+  the same call during calibration and turned dark at the end (and on blackout).
+- **Keys** are read only from the calibration window's own `PreviewKeyDown` while it has focus, marked
+  handled; nothing but the key's layout name is kept. `KeyNames` (SDK) maps the virtual key plus
+  Windows' extended flag (read from `ComponentDispatcher.CurrentKeyboardMessage`) to layout names, so
+  numpad Enter and the numpad with Num Lock off are told apart; a test checks it covers every key of
+  every shipped layout that Windows reports. Keys Windows doesn't report (macro keys, Fn, logo) are
+  clicked on the picture (`LightingStage.HitTest`).
+- **Storage**: Save writes `%APPDATA%\ObsoHwAssistant\layouts\<layout-id>.json` through `SafeFile`
+  (`KeyLayoutOverrides`). `DeviceScanner.LayoutFor` prefers that file only if it parses with the
+  strict layout reader (128 KB cap) and has the built-in file's id and matrix size; otherwise the
+  built-in layout is used and the reason is traced and shown as a tooltip. A result with keys in the
+  probe row is saved without that row (the device is driven with the entry's `rows`); Export JSON
+  (a file the user picks, written to a temp file and moved over it) keeps it for a device-file change.
 
 ### Taking over from other RGB software
 
@@ -388,7 +423,7 @@ never replace settings the app never saw.
 
 | What | Where | Why |
 | --- | --- | --- |
-| Settings, user themes | `%APPDATA%\ObsoHwAssistant` | Per user: each Windows user has their own settings, the uninstaller's `--hand-back-all` reads the uninstalling user's takeover records from there, and the uninstaller offers to remove that folder. |
+| Settings, user themes, calibrated key layouts (`layouts\`) | `%APPDATA%\ObsoHwAssistant` | Per user: each Windows user has their own settings, the uninstaller's `--hand-back-all` reads the uninstalling user's takeover records from there, and the uninstaller offers to remove that folder. |
 | Fan-control marker (`fan-control.active`) | `%ProgramData%\ObsoHwAssistant` | Machine-wide: the fans belong to the PC, so another user signing in must see the unclean-exit warning too. |
 | Startup task definition | nowhere on disk | Registered through the Task Scheduler COM API (`ITaskFolder.RegisterTask`) with the XML as a string, so there is no file that `schtasks` reads and another program could swap first. |
 
