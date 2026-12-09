@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Obso.HwAssistant.Sdk.Devices;
 using Obso.HwAssistant.Sdk.Fans;
+using Obso.HwAssistant.Sdk.IO;
 using Obso.HwAssistant.Sdk.Lighting;
 
 namespace ObsoHwAssistant.Services;
@@ -187,44 +188,61 @@ public sealed class FanSettings
 /// A small file that exists while the app has fans under its control. If it's still there at start,
 /// the app didn't get to hand them back (killed, power loss, crash on a stuck thread), and
 /// LibreHardwareMonitor's idea of each header's "default" mode may now be our last manual setting.
+/// The fans belong to the machine, not to one user, so the marker lives in the admin-only
+/// <see cref="MachineState"/> folder; older versions kept it in %APPDATA%, which is still honoured.
 /// </summary>
 public static class FanControlMarker
 {
-    static string FilePath => Path.Combine(AppSettings.Folder, "fan-control.active");
+    const string FileName = "fan-control.active";
+    static string FilePath => Path.Combine(MachineState.Folder, FileName);
+    static string LegacyFilePath => Path.Combine(AppSettings.Folder, FileName);
 
     public static bool Exists
     {
         get
         {
-            try { return File.Exists(FilePath); }
+            try { return File.Exists(FilePath) || File.Exists(LegacyFilePath); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; } // can't tell: assume the worst
         }
     }
 
     /// <summary>
-    /// Writes the marker (no-op if it's there) the same way themes are saved: never through a link in
-    /// the settings folder or above it up to AppData, into a fresh temp file that is then moved into place.
-    /// Throws <see cref="IOException"/> if it can't.
+    /// Writes the marker (no-op if it's there) into the admin-only folder, through <see cref="SafeFile"/>:
+    /// no links on the way, a fresh temp file moved into place. Throws <see cref="IOException"/> if it can't.
     /// </summary>
     public static void Set()
     {
-        if (File.Exists(FilePath) && !IsLink(FilePath)) return;
-        if (File.Exists(FilePath)) File.Delete(FilePath); // a link in its place: deletes the link itself, never its target
         try
         {
-            ThemeStore.Write(AppSettings.Folder, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                Path.GetFileName(FilePath), "OBSO HW Assistant had fans under its control. Deleted when they are handed back.\n");
+            var folder = MachineState.EnsureFolder();
+            var path = Path.Combine(folder, FileName);
+            if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0) return;
+            SafeFile.WriteAllTextAtomic(MachineState.Root, path, "OBSO HW Assistant had fans under its control. Deleted when they are handed back.\n");
         }
-        catch (ThemeException e) { throw new IOException($"the fan-control marker ({e.Message})", e); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new IOException($"the fan-control marker ({e.Message})", e); }
     }
 
-    /// <summary>Deletes the marker (and a link in its place, never a link's target).</summary>
+    /// <summary>Deletes the marker, and one left in %APPDATA% by an older version (a link is deleted itself, never its target).</summary>
     public static void Clear()
     {
-        if (File.Exists(FilePath)) File.Delete(FilePath);
+        SafeFile.Delete(MachineState.Root, FilePath);
+        if (AppSettings.Root is { Length: > 0 } appData) SafeFile.Delete(appData, LegacyFilePath);
     }
+}
 
-    static bool IsLink(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+/// <summary>
+/// Machine-wide state that the elevated app writes: <c>%ProgramData%\ObsoHwAssistant</c>, created with an
+/// explicit ACL (Administrators and SYSTEM full control, Users read) and used only if no one else made it.
+/// Per-user settings stay in %APPDATA% (see docs/architecture.md, "Where files live").
+/// </summary>
+public static class MachineState
+{
+    /// <summary>%ProgramData%: from HKLM, so only administrators can move it.</summary>
+    public static string Root => Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+    public static string Folder => Path.Combine(Root, "ObsoHwAssistant");
+
+    /// <summary>Creates the folder admin-only, or checks an existing one; returns its path. Throws <see cref="IOException"/> if it can't be trusted.</summary>
+    public static string EnsureFolder() => AdminOnlyFolder.Ensure(Root, "ObsoHwAssistant");
 }
 
 /// <summary>Where the main window was and which page it showed, to open the same way next time.</summary>
@@ -255,29 +273,48 @@ public sealed class AppSettings
     public WindowSettings Window { get; set; } = new();
     public UpdateSettings Updates { get; set; } = new();
 
-    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ObsoHwAssistant");
+    /// <summary>%APPDATA%. Settings are per user, so they stay there (see docs/architecture.md, "Where files live").</summary>
+    public static string Root => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+    public static string Folder => Path.Combine(Root, "ObsoHwAssistant");
     static string FilePath => Path.Combine(Folder, "settings.json");
+
+    /// <summary>settings.json is untrusted input (any program running as the user can change it): a larger file is set aside.</summary>
+    public const long MaxFileBytes = SafeFile.DefaultMaxBytes;
 
     static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
         Converters = { new JsonStringEnumConverter() },
+        MaxDepth = 16, // the real file nests only a few levels deep
     };
 
     /// <summary>Settings folder of the app before it was renamed from CPU Mode.</summary>
-    static string LegacyFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CpuMode", "settings.json");
+    static string LegacyFilePath => Path.Combine(Root, "CpuMode", "settings.json");
 
+    /// <summary>
+    /// Reads settings.json through <see cref="SafeFile"/> (no links or hard links, 1 MB limit, limited depth).
+    /// A file that can't be parsed or repaired is renamed aside (settings.json.corrupt-&lt;time&gt;), never deleted,
+    /// and defaults are used.
+    /// </summary>
     public static AppSettings Load()
     {
+        var root = Root;
+        if (string.IsNullOrEmpty(root)) return Defaults();
         try
         {
-            if (!File.Exists(FilePath) && File.Exists(LegacyFilePath))
-            {
-                Directory.CreateDirectory(Folder);
-                File.Copy(LegacyFilePath, FilePath);
-            }
-            if (File.Exists(FilePath) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) is { } s)
+            if (!File.Exists(FilePath) && File.Exists(LegacyFilePath)
+                && SafeFile.ReadAllTextLimited(root, LegacyFilePath, MaxFileBytes) is { } legacy)
+                SafeFile.WriteAllTextAtomic(root, FilePath, legacy);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Couldn't copy the CPU Mode settings: {0}", e.Message);
+        }
+
+        try
+        {
+            if (SafeJsonFile.Load<AppSettings>(root, FilePath, MaxFileBytes, Json, SetAsideNotice) is { } s)
             {
                 // Hand-edited or older files may carry nulls
                 s.Modules ??= new(); s.ExtraGames ??= new(); s.IgnoreGames ??= new();
@@ -305,18 +342,37 @@ public sealed class AppSettings
                 return s;
             }
         }
-        catch { /* corrupt or old format: fall back to defaults */ }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // In use, access denied, a link in the folder path: leave the file alone and run on defaults
+            System.Diagnostics.Trace.TraceWarning("Couldn't read the settings: {0}", e.Message);
+        }
+        catch (Exception e)
+        {
+            // Parsed, but with values the repair above can't cope with: keep the file for the user, start fresh
+            try { SafeJsonFile.SetAside(root, FilePath, e, SetAsideNotice); }
+            catch (Exception e2) when (e2 is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Couldn't set the settings aside: {0}", e2.Message);
+            }
+        }
+        return Defaults();
+    }
+
+    static AppSettings Defaults()
+    {
         var fresh = new AppSettings();
         fresh.Discord.EnsureDefaults();
         return fresh;
     }
 
-    /// <summary>Writes to a temp file first, so a crash mid-save can't leave a half-written settings file.</summary>
-    public void Save()
-    {
-        Directory.CreateDirectory(Folder);
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
-        File.Move(tmp, FilePath, overwrite: true);
-    }
+    static void SetAsideNotice(string movedTo, Exception reason) =>
+        System.Diagnostics.Trace.TraceWarning("Settings couldn't be used ({0}); kept as {1}, starting from defaults.", reason.Message, movedTo);
+
+    /// <summary>
+    /// Saves through <see cref="SafeFile.WriteAllTextAtomic(string, string, string)"/>: no links in the folder path, a
+    /// new random temp file flushed to disk and then moved over settings.json, so a crash mid-save can't leave a
+    /// half-written file and a planted link can't redirect the write.
+    /// </summary>
+    public void Save() => SafeFile.WriteAllTextAtomic(Root, FilePath, JsonSerializer.Serialize(this, Json));
 }

@@ -107,7 +107,8 @@ mode the first time it is changed in a session. After a killed run that mode is 
 setting, so "back to Auto" in the next run returns the header to that fixed speed, not to the BIOS
 curve, until the PC restarts.
 
-So the app writes a small marker file (`fan-control.active` in the settings folder) before it first
+So the app writes a small marker file (`fan-control.active` in `%ProgramData%\ObsoHwAssistant`, an
+admin-only folder, because the fans belong to the machine and not to one user) before it first
 controls a fan, and deletes it once every fan has been handed back. If the marker is there at start:
 
 - no fan is taken under control, whatever the settings say;
@@ -115,8 +116,9 @@ controls a fan, and deletes it once every fan has been handed back. If the marke
   speed until you restart the PC." and the switches stay off until you confirm it;
 - a restart of the PC is the only thing that reliably returns headers to the BIOS curve.
 
-The marker is written through a fresh temp file and a move, and never through a link (a reparse point
-in its place is removed, not followed).
+The marker is written through a fresh temp file and a move, and never through a link (`SafeFile`, see
+[architecture.md](architecture.md#where-files-live)). A marker left in `%APPDATA%\ObsoHwAssistant` by an
+older version still counts, and is removed with the new one.
 - A hub can only hand back all of its fans at once: releasing one hub fan restores the hub, and the
   hub's other controlled fans are sent again on the next tick.
 - Write errors are shown on the fan's card and retried each tick. A device that says it can't set

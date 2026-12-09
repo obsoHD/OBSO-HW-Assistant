@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net.Http;
+using Obso.HwAssistant.Sdk.IO;
 using Obso.HwAssistant.Sdk.Lighting;
 using ObsoHwAssistant.Services;
 
@@ -42,9 +43,10 @@ public sealed class ThemeLibrary
         {
             try
             {
-                var info = new FileInfo(file);
-                if (info.Length > ThemeFile.MaxBytes) throw new ThemeException("File is too large.");
-                var t = ThemeFile.Parse(File.ReadAllBytes(file));
+                // Untrusted: no links or hard links (the app is elevated), size-limited, then strictly parsed
+                var bytes = SafeFile.ReadAllBytesLimited(AppSettings.Root, file, ThemeFile.MaxBytes);
+                if (bytes is null) continue; // gone since the folder was listed
+                var t = ThemeFile.Parse(bytes);
                 if (Themes.Any(x => x.Theme.Id == t.Id)) throw new ThemeException($"Id '{t.Id}' is already used by another theme.");
                 Themes.Add(new ThemeEntry(t, BuiltIn: false));
             }
@@ -62,7 +64,7 @@ public sealed class ThemeLibrary
             throw new ThemeException($"'{t.Id}' is a built-in theme id. Give the theme its own id.");
         // id is [a-z0-9-] only: no path traversal. ThemeStore also refuses links in the folder path
         // (the app runs elevated) and never opens an existing file. Re-serialised: unknown fields and comments are dropped.
-        ThemeStore.Write(Folder, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), t.Id + ".json", ThemeFile.Serialize(t));
+        ThemeStore.Write(Folder, AppSettings.Root, t.Id + ".json", ThemeFile.Serialize(t));
         Load();
         return t;
     }
@@ -96,8 +98,8 @@ public sealed class ThemeLibrary
     public void Delete(string id)
     {
         if (Find(id) is not { BuiltIn: false } e) return;
-        var path = Path.Combine(Folder, e.Theme.Id + ".json");
-        if (File.Exists(path)) File.Delete(path);
+        // No links in the folder path, so an elevated delete can't be redirected; a link file is removed itself
+        SafeFile.Delete(AppSettings.Root, Path.Combine(Folder, e.Theme.Id + ".json"));
         Load();
     }
 }
