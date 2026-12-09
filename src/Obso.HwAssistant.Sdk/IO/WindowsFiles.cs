@@ -57,8 +57,8 @@ internal static class WindowsFiles
         var h = NativeMethods.CreateFileW(path, access, share, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
         missing = false;
         if (!h.IsInvalid) return h;
-        var err = Marshal.GetLastPInvokeError();
-        h.Dispose();
+        int err;
+        using (h) err = Marshal.GetLastPInvokeError();
         if (err is ErrorFileNotFound or ErrorPathNotFound)
         {
             missing = true;

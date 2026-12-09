@@ -29,7 +29,7 @@ public static class AdminOnlyFolder
         | (FileSystemRights)0x40000000 /* GENERIC_WRITE */ | (FileSystemRights)0x10000000 /* GENERIC_ALL */;
 
     /// <summary>Tag in the name of a folder set aside by <see cref="Ensure"/>.</summary>
-    public const string UntrustedTag = "untrusted";
+    public const string SetAsideTag = "untrusted";
 
     /// <summary>
     /// Creates <c>parent\name</c> admin-only, or checks an existing one (setting it aside and starting fresh
@@ -51,7 +51,7 @@ public static class AdminOnlyFolder
         string? problem;
         using (var existing = TryOpen(guard.Handle, name, path, access, out problem))
         {
-            if (existing is not null && (problem = Untrusted(existing, path)) is null) return path;
+            if (existing is not null && (problem = WhyUnusable(existing, path)) is null) return path;
         }
         if (problem is not null)
         {
@@ -62,7 +62,7 @@ public static class AdminOnlyFolder
         var sd = Secure().GetSecurityDescriptorBinaryForm();
         using var created = WindowsFiles.OpenChild(guard.Handle, name, path, access, WindowsFiles.ShareHeld,
             WindowsFiles.FileCreate, WindowsFiles.DirectoryFile, sd)!;
-        if (Untrusted(created, path) is { } why)
+        if (WhyUnusable(created, path) is { } why)
             throw new SafeFileException(SafeFileProblem.NotAdminOnly, $"Couldn't create {path} for administrators only ({why}). Is the app running as administrator?");
         return path;
     }
@@ -80,7 +80,7 @@ public static class AdminOnlyFolder
     }
 
     /// <summary>Null if the open folder is a real folder that only trusted accounts own and can change; else why not.</summary>
-    static string? Untrusted(SafeFileHandle h, string path)
+    static string? WhyUnusable(SafeFileHandle h, string path)
     {
         var info = WindowsFiles.Info(h, path);
         if (info.IsReparsePoint) return "it is a link";
@@ -101,7 +101,7 @@ public static class AdminOnlyFolder
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
         for (var i = 0; i < 100; i++)
         {
-            var aside = $"{name}.{UntrustedTag}-{stamp}{(i == 0 ? "" : "-" + i)}";
+            var aside = $"{name}.{SetAsideTag}-{stamp}{(i == 0 ? "" : "-" + i)}";
             try
             {
                 WindowsFiles.Rename(h, parent, aside, replace: false, path);
