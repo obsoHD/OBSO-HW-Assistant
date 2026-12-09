@@ -168,6 +168,27 @@ Then copy the `publish` folder to **`C:\Program Files\OBSO HW Assistant`** and r
 and for sensors the PawnIO driver, which the [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
 installer sets up.
 
+## Troubleshooting
+
+**"Couldn't save settings: the settings folder is redirected to a location OBSO can't trust"**
+
+The app runs as administrator, so it only writes your settings where a normal program running as you
+could write anyway. Your `%APPDATA%` folder (usually `C:\Users\<you>\AppData\Roaming`) points
+somewhere else, through a junction, a moved `C:\Users`, or a `subst` or mapped drive, and the folder it
+really points to, shown in the message, is not one that OBSO can trust: it is inside Windows, Program
+Files or ProgramData, or your account doesn't own it or can't write to it.
+
+- Point `%APPDATA%` (or the junction) at a folder on a drive you own, for example `D:\Users\<you>\AppData\Roaming`
+  created by your own account, not from an elevated command prompt (folders made by an administrator
+  are owned by Administrators).
+- Or make your account the owner: in that folder's **Properties → Security → Advanced**, change the
+  owner to your account and give it Full control. Don't do this for folders under Windows, Program
+  Files or ProgramData.
+- Restart OBSO HW Assistant afterwards. If the link was changed while the app was running, a restart is
+  all it takes: the app checks where `%APPDATA%` really is once at start and refuses any change after.
+
+Until then the app runs on default settings and saves nothing.
+
 ## For developers
 
 ```powershell

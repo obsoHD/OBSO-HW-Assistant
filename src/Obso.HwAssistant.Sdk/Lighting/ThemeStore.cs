@@ -28,6 +28,7 @@ public static class ThemeStore
             {
                 SafeFileProblem.OutsideRoot => "The themes folder is not where it should be.",
                 SafeFileProblem.RootIsLink => "Your AppData folder is a link to another location, so OBSO HW Assistant won't install themes into it. Copy the theme file into the themes folder yourself.",
+                SafeFileProblem.RootUntrusted => $"Your AppData folder is redirected to a location OBSO HW Assistant can't trust ({e.ActualPath}), so no theme was saved. See README, Troubleshooting.",
                 SafeFileProblem.FolderIsLink => "The themes folder is a link to somewhere else, so nothing was saved.",
                 SafeFileProblem.FileIsLink => "The target theme file is a link, so nothing was saved.",
                 SafeFileProblem.HardLinked => "The target theme file is hard-linked to another file, so nothing was saved.",
