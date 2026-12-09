@@ -9,10 +9,52 @@ namespace Obso.HwAssistant.Sdk.Lighting;
 /// <param name="Brightness">0 .. 1, applied by the effect to every LED.</param>
 /// <param name="Sensor">The theme's sensor mapped to 0..1, or null when there is no reading.</param>
 /// <param name="Intensity">0 .. 1, the effect's own extra knob (density, flame height, strike rate…).</param>
-public readonly record struct EffectFrame(double Time, IReadOnlyList<Rgb> Palette, double Speed, double Brightness, double? Sensor, double Intensity = 0.5);
+/// <param name="Direction">Degrees, for canvas effects that move: 0 = to the right, 90 = up, 180 = left, 270 = down.</param>
+public readonly record struct EffectFrame(double Time, IReadOnlyList<Rgb> Palette, double Speed, double Brightness, double? Sensor, double Intensity = 0.5, double Direction = 0);
+
+/// <summary>Where an effect draws.</summary>
+public enum EffectSpace
+{
+    /// <summary>Along each zone in LED order, as a 1-D strip (index 0 = first LED).</summary>
+    Strip,
+    /// <summary>At each LED's real position on the shared canvas, so motion crosses keys and devices continuously.</summary>
+    Canvas,
+}
+
+/// <summary>Which knob a parameter is, so a UI can pick the right control.</summary>
+public enum EffectParamKind { Speed, Intensity, Direction, Palette }
 
 /// <summary>
-/// A lighting effect: a pure function from (frame, LED index) to colour. Effects keep no state
+/// One knob an effect uses, for building its controls. <see cref="Meaning"/> says what it does for
+/// this effect (e.g. "Flame height"); for a palette, <see cref="Min"/>/<see cref="Max"/> are colour counts.
+/// </summary>
+public sealed record EffectParam(EffectParamKind Kind, string Label, string? Meaning, double Min, double Max, double Default);
+
+/// <summary>Builds the usual parameter lists.</summary>
+public static class EffectParams
+{
+    public static EffectParam Speed { get; } = new(EffectParamKind.Speed, "Speed", null, 0, 1, 0.5);
+    public static EffectParam Direction { get; } = new(EffectParamKind.Direction, "Direction", "Degrees: 0 right, 90 up, 180 left, 270 down", 0, 360, 0);
+    public static EffectParam Palette(string? meaning = null) => new(EffectParamKind.Palette, "Palette", meaning, 1, ThemeFile.MaxColors, 3);
+    public static EffectParam Intensity(string meaning) => new(EffectParamKind.Intensity, "Intensity", meaning, 0, 1, 0.5);
+
+    /// <summary>
+    /// The knobs an effect uses when it doesn't list its own: palette, speed (unless it is still),
+    /// intensity (if it has a meaning) and direction (canvas effects).
+    /// </summary>
+    public static IReadOnlyList<EffectParam> For(ILightingEffect effect)
+    {
+        ArgumentNullException.ThrowIfNull(effect);
+        var list = new List<EffectParam>(4) { Palette() };
+        if (effect is not (StaticEffect or SensorEffect)) list.Add(Speed);
+        if (effect.IntensityMeaning is { } meaning) list.Add(Intensity(meaning));
+        if (effect.Space == EffectSpace.Canvas) list.Add(Direction);
+        return list;
+    }
+}
+
+/// <summary>
+/// A lighting effect: a pure function from (frame, LED) to colour. Effects keep no state
 /// between frames and allocate nothing per frame, so one instance can drive every device at once.
 /// Randomness comes from hashing (LED, time slot), so the same moment always looks the same.
 /// </summary>
@@ -24,8 +66,17 @@ public interface ILightingEffect
     string Description { get; }
     /// <summary>What <see cref="EffectFrame.Intensity"/> controls, or null if the effect ignores it.</summary>
     string? IntensityMeaning => null;
+    /// <summary>Where the effect draws. Strip effects only implement the 1-D <see cref="Render(in EffectFrame, Span{Rgb})"/>.</summary>
+    EffectSpace Space => EffectSpace.Strip;
+    /// <summary>The knobs this effect uses, for building its controls. Not for the render path.</summary>
+    IReadOnlyList<EffectParam> Params => EffectParams.For(this);
     /// <summary>Fills <paramref name="leds"/> (one strip, index 0 = first LED) for this frame.</summary>
     void Render(in EffectFrame frame, Span<Rgb> leds);
+    /// <summary>
+    /// Fills <paramref name="leds"/> knowing where each LED is (<paramref name="points"/>, same length).
+    /// The default draws the 1-D strip, so strip effects look exactly as they always did.
+    /// </summary>
+    void Render(in EffectFrame frame, ReadOnlySpan<LedPoint> points, Span<Rgb> leds) => Render(frame, leds);
 }
 
 /// <summary>The built-in effects, looked up by id.</summary>
@@ -114,13 +165,27 @@ public sealed class WaveEffect : ILightingEffect
 {
     public string Id => "wave";
     public string Name => "Wave";
-    public string Description => "The palette flows along the LEDs.";
+    public string Description => "The palette flows across every device in one direction.";
+    public EffectSpace Space => EffectSpace.Canvas;
+
+    /// <summary>Canvas units per palette loop.</summary>
+    public const double Wavelength = 0.6;
+
     public void Render(in EffectFrame frame, Span<Rgb> leds)
     {
         var f = frame;
         double shift = f.Time * Effects.Hz(f.Speed) * 0.5;
         for (int i = 0; i < leds.Length; i++)
             leds[i] = Effects.Gradient(f.Palette, (double)i / Math.Max(1, leds.Length) - shift, wrap: true).Scale(f.Brightness);
+    }
+
+    public void Render(in EffectFrame frame, ReadOnlySpan<LedPoint> points, Span<Rgb> leds)
+    {
+        if (points.Length != leds.Length) { Render(frame, leds); return; }
+        var f = frame;
+        double shift = f.Time * Effects.Hz(f.Speed) * 0.5;
+        for (int i = 0; i < leds.Length; i++)
+            leds[i] = Effects.Gradient(f.Palette, LightingCanvas.Along(points[i], f.Direction) / Wavelength - shift, wrap: true).Scale(f.Brightness);
     }
 }
 
