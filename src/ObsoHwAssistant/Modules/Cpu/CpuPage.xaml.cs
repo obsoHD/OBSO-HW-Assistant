@@ -23,9 +23,11 @@ public partial class CpuPage : UserControl
         ModeQuiet.IsChecked = mode == CpuModeKind.Quiet;
         ModePower.IsChecked = mode == CpuModeKind.Power;
         AutoGame.IsChecked = _app.Settings.AutoGamePower;
-        AutoStatus.Text = !_app.Settings.AutoGamePower ? "Auto Power for games: off"
-            : _app.Game != null ? $"{_app.Game.Name} running — Power mode{(_app.Cpu.ManualDuringGame ? " (manual override)" : "")}"
-            : "Auto Power for games: on · no game running";
+        AutoStatus.Text = !_app.Settings.AutoGamePower ? ""
+            : _app.Game is not { } game ? "No game running right now."
+            : _app.Cpu.ManualDuringGame ? $"{game.Name} is running. You changed the mode while playing, so it stays as you set it."
+            : $"{game.Name} is running, so Power mode is on.";
+        AutoStatus.Visibility = AutoStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     void Mode_Click(object sender, RoutedEventArgs e)
