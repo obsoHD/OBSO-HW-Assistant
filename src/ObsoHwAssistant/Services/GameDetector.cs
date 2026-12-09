@@ -8,7 +8,10 @@ using Microsoft.Win32;
 
 namespace ObsoHwAssistant.Services;
 
-public sealed record GameInfo(string Name, int? SteamAppId)
+/// <param name="Name">Display name (Steam/Epic name, or the exe name).</param>
+/// <param name="SteamAppId">Steam app id, when known.</param>
+/// <param name="Exe">Process name without ".exe" and without a path, e.g. "eldenring".</param>
+public sealed record GameInfo(string Name, int? SteamAppId, string? Exe = null)
 {
     /// <summary>Steam's store header art, usable directly as a Discord image URL.</summary>
     public string? ArtworkUrl => SteamAppId is { } id ? $"https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/header.jpg" : null;
@@ -108,10 +111,10 @@ public sealed class GameDetector
                 alive.Add(p.Id);
                 if (found != null) continue;
                 var name = p.ProcessName;
-                if (extra.Contains(name)) { found = new GameInfo(name, null); continue; }
+                if (extra.Contains(name)) { found = new GameInfo(name, null, name); continue; }
                 if (ignore.Contains(name) || IgnoreExe.Contains(name)) continue;
                 if (!_pidCache.TryGetValue(p.Id, out var game))
-                    _pidCache[p.Id] = game = Classify(ImagePath(p.Id));
+                    _pidCache[p.Id] = game = Classify(ImagePath(p.Id)) is { } g ? g with { Exe = name } : null;
                 found = game;
             }
         }
