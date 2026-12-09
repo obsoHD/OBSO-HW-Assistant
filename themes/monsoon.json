@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "monsoon",
+  "name": "Monsoon",
+  "author": "OBSO Digital",
+  "description": "Heavy, fast rain that never stops.",
+  "category": "nature",
+  "palette": ["#020A12", "#2E86DE", "#54A0FF", "#C8E6FF"],
+  "effect": "rain",
+  "speed": 0.75,
+  "brightness": 1,
+  "intensity": 1
+}

@@ -3,9 +3,11 @@
   "id": "studio-white",
   "name": "Studio White",
   "author": "OBSO Digital",
-  "description": "Plain neutral white for photos and calm work.",
+  "description": "Clean, warm white light. Great for photos and a tidy build.",
+  "category": "ambient",
   "palette": ["#FFF4E5"],
   "effect": "static",
-  "speed": 0,
-  "brightness": 0.8
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.5
 }

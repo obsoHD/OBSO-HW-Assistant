@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "toxic",
+  "name": "Toxic",
+  "author": "OBSO Digital",
+  "description": "Radioactive green ooze.",
+  "category": "neon",
+  "palette": ["#0B3D0B", "#39FF14", "#B4FF00", "#0B3D0B"],
+  "effect": "plasma",
+  "speed": 0.4,
+  "brightness": 1,
+  "intensity": 0.6
+}

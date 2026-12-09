@@ -51,13 +51,23 @@ so most CPUs, GPUs and motherboards work out of the box.
 
 ## Lighting
 
-- **Themes**: a palette plus an effect. Six are built in: OBSO Violet, Arctic, Ember, Aurora,
-  Studio White and Thermal.
-- **Effects**: static, breathing, colour cycle, wave, and **sensor-driven**, where colour follows a
-  reading (e.g. blue when the CPU is cool, red when it's hot).
+- **54 themes in 7 groups**: OBSO, Nature, Ambient, Party, Neon, Seasonal and Sensor. Fireplace,
+  Thunderstorm, Ocean, Aurora, Starry Night, Lava Lamp, Disco Fever, Popcorn, Fireworks, Synthwave,
+  Matrix, Christmas Lights and more.
+- **25 effects**: classics (static, breathing, cycle, wave, rainbow), nature (fire, candle, lightning,
+  rain, ocean, aurora, twinkle, sunrise, lava), motion (comet, scanner, ripple, plasma, bouncing balls),
+  party (disco, popcorn, fireworks, emergency lights, heartbeat), and **sensor-driven** colour that
+  follows a reading, e.g. blue when the CPU is cool, red when it's hot.
+- **Light on your PC**: every effect is a pure function that allocates no memory while it runs; the
+  test suite checks this for each one.
 - **Bring your own**: import a theme file or download one from a link. Themes are plain data, so a
   theme can't run anything on your PC. Make your own with [docs/themes.md](docs/themes.md).
 - **Device detection**: shows which supported RGB devices are plugged in.
+
+<p align="center">
+  <img src="docs/assets/screenshots/effects.png" alt="Every built-in theme on a 48-LED strip, time running downwards" width="760"><br>
+  <sub>Every built-in theme on a 48-LED strip, with time running downwards.</sub>
+</p>
 
 > **Status:** themes, effects and previews work today. Native device drivers are the next milestone;
 > until they land, your current RGB software keeps driving the hardware.

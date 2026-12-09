@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "ocean",
+  "name": "Ocean",
+  "author": "OBSO Digital",
+  "description": "Rolling deep-sea waves with light catching the crests.",
+  "category": "nature",
+  "palette": ["#001226", "#003C78", "#0077B6", "#00B4D8", "#CAF0F8"],
+  "effect": "ocean",
+  "speed": 0.4,
+  "brightness": 1,
+  "intensity": 0.6
+}

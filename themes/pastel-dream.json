@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "pastel-dream",
+  "name": "Pastel Dream",
+  "author": "OBSO Digital",
+  "description": "Every LED drifting together through soft pastels.",
+  "category": "ambient",
+  "palette": ["#FFADAD", "#FFD6A5", "#FDFFB6", "#CAFFBF", "#9BF6FF", "#BDB2FF"],
+  "effect": "cycle",
+  "speed": 0.2,
+  "brightness": 0.9,
+  "intensity": 0.5
+}

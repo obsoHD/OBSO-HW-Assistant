@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "lava-lamp",
+  "name": "Lava Lamp",
+  "author": "OBSO Digital",
+  "description": "Retro lava lamp: blobs rising, merging and splitting.",
+  "category": "ambient",
+  "palette": ["#2A0014", "#FF2D55", "#FF9500", "#FFD60A"],
+  "effect": "lava",
+  "speed": 0.3,
+  "brightness": 1,
+  "intensity": 0.5
+}

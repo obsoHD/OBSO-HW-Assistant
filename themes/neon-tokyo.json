@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "neon-tokyo",
+  "name": "Neon Tokyo",
+  "author": "OBSO Digital",
+  "description": "Neon signs reflecting in rain puddles.",
+  "category": "neon",
+  "palette": ["#0B0D17", "#FF2DAA", "#00E5FF", "#7C4DFF"],
+  "effect": "ripple",
+  "speed": 0.55,
+  "brightness": 1,
+  "intensity": 0.65
+}

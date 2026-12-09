@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "halloween",
+  "name": "Halloween",
+  "author": "OBSO Digital",
+  "description": "Pumpkin orange and witch purple bubbling in a cauldron.",
+  "category": "seasonal",
+  "palette": ["#14001F", "#FF6D00", "#7B2CBF", "#FF9E00"],
+  "effect": "lava",
+  "speed": 0.35,
+  "brightness": 1,
+  "intensity": 0.6
+}

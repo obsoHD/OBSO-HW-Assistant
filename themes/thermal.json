@@ -4,10 +4,12 @@
   "name": "Thermal",
   "author": "OBSO Digital",
   "description": "Colour follows CPU temperature: blue when cool, red when hot.",
+  "category": "sensor",
   "palette": ["#2979FF", "#00E5FF", "#00E676", "#FFEA00", "#FF1744"],
   "effect": "sensor",
   "speed": 0.5,
   "brightness": 1,
+  "intensity": 0.5,
   "sensor": "cpu.temp",
   "sensorMin": 35,
   "sensorMax": 85

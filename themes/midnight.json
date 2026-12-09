@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "midnight",
+  "name": "Midnight",
+  "author": "OBSO Digital",
+  "description": "A dim, deep blue for late nights.",
+  "category": "ambient",
+  "palette": ["#0A0F2C", "#1C2E6B", "#0A0F2C"],
+  "effect": "static",
+  "speed": 0.5,
+  "brightness": 0.45,
+  "intensity": 0.5
+}

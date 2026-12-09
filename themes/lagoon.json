@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "lagoon",
+  "name": "Tropical Lagoon",
+  "author": "OBSO Digital",
+  "description": "Shallow turquoise water over white sand.",
+  "category": "nature",
+  "palette": ["#003B46", "#07575B", "#00A8A8", "#5CE1E6", "#FFFFFF"],
+  "effect": "ocean",
+  "speed": 0.3,
+  "brightness": 1,
+  "intensity": 0.45
+}

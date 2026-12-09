@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "violet-storm",
+  "name": "Violet Storm",
+  "author": "OBSO Digital",
+  "description": "A purple sky torn by electric strikes.",
+  "category": "nature",
+  "palette": ["#200A3A", "#E9D5FF"],
+  "effect": "lightning",
+  "speed": 0.6,
+  "brightness": 1,
+  "intensity": 0.75
+}

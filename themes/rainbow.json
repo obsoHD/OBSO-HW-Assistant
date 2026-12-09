@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "rainbow",
+  "name": "Rainbow",
+  "author": "OBSO Digital",
+  "description": "The full spectrum, flowing.",
+  "category": "party",
+  "palette": ["#FF0000"],
+  "effect": "rainbow",
+  "speed": 0.45,
+  "brightness": 1,
+  "intensity": 1
+}

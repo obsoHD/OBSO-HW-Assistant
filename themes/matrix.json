@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "matrix",
+  "name": "Matrix",
+  "author": "OBSO Digital",
+  "description": "Green code falling down the screen.",
+  "category": "neon",
+  "palette": ["#000800", "#00FF41", "#00C832", "#A8FFB8"],
+  "effect": "rain",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.75
+}

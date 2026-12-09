@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "christmas",
+  "name": "Christmas Lights",
+  "author": "OBSO Digital",
+  "description": "Red, green and gold fairy lights.",
+  "category": "seasonal",
+  "palette": ["#D00000", "#00A651", "#FFD700", "#FFFFFF"],
+  "effect": "twinkle",
+  "speed": 0.35,
+  "brightness": 1,
+  "intensity": 0.8
+}

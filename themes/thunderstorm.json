@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "thunderstorm",
+  "name": "Thunderstorm",
+  "author": "OBSO Digital",
+  "description": "Dark rolling clouds, then sudden white strikes.",
+  "category": "nature",
+  "palette": ["#1B2340", "#DDE6FF"],
+  "effect": "lightning",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.55
+}

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "gpu-heat",
+  "name": "GPU Heat",
+  "author": "OBSO Digital",
+  "description": "Colour follows GPU temperature, blue through violet to red.",
+  "category": "sensor",
+  "palette": ["#00B0FF", "#7C4DFF", "#FF4081", "#FF1744"],
+  "effect": "sensor",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.5,
+  "sensor": "gpu.temp",
+  "sensorMin": 35,
+  "sensorMax": 83
+}

@@ -3,9 +3,11 @@
   "id": "ember",
   "name": "Ember",
   "author": "OBSO Digital",
-  "description": "Coals and flame drifting across the case.",
+  "description": "Warm orange and red drifting slowly, like glowing coals.",
+  "category": "nature",
   "palette": ["#4A0A00", "#FF3D00", "#FF9100", "#FFC400"],
   "effect": "wave",
-  "speed": 0.45,
-  "brightness": 1
+  "speed": 0.4,
+  "brightness": 1,
+  "intensity": 0.5
 }

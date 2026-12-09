@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "valentine",
+  "name": "Valentine",
+  "author": "OBSO Digital",
+  "description": "A pink and red heartbeat.",
+  "category": "seasonal",
+  "palette": ["#FF4D6D", "#FF8FA3", "#C9184A"],
+  "effect": "heartbeat",
+  "speed": 0.35,
+  "brightness": 1,
+  "intensity": 0.7
+}

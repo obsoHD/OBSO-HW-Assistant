@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "obso-ripple",
+  "name": "OBSO Ripple",
+  "author": "OBSO Digital",
+  "description": "Violet rings landing on a dark pond.",
+  "category": "signature",
+  "palette": ["#0E0420", "#8B3DFF", "#C77DFF", "#FFFFFF"],
+  "effect": "ripple",
+  "speed": 0.45,
+  "brightness": 1,
+  "intensity": 0.5
+}

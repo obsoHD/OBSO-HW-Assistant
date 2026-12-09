@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "sakura",
+  "name": "Sakura",
+  "author": "OBSO Digital",
+  "description": "Cherry blossom petals drifting past.",
+  "category": "seasonal",
+  "palette": ["#FFB7C5", "#FF69B4", "#FFF0F5", "#FFC0CB"],
+  "effect": "twinkle",
+  "speed": 0.3,
+  "brightness": 1,
+  "intensity": 0.7
+}

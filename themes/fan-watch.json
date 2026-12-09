@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "fan-watch",
+  "name": "Fan Watch",
+  "author": "OBSO Digital",
+  "description": "Colour follows the fastest fan: calm teal when quiet, orange when loud.",
+  "category": "sensor",
+  "palette": ["#1DE9B6", "#00B0FF", "#FFEA00", "#FF3D00"],
+  "effect": "sensor",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.5,
+  "sensor": "fan.max",
+  "sensorMin": 400,
+  "sensorMax": 2000
+}

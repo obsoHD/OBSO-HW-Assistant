@@ -3,9 +3,11 @@
   "id": "aurora",
   "name": "Aurora",
   "author": "OBSO Digital",
-  "description": "Northern lights: green, teal and violet blending together.",
+  "description": "Northern lights: curtains of green, teal and violet drifting overhead.",
+  "category": "nature",
   "palette": ["#00E676", "#1DE9B6", "#00B0FF", "#7C4DFF"],
-  "effect": "cycle",
-  "speed": 0.3,
-  "brightness": 0.95
+  "effect": "aurora",
+  "speed": 0.4,
+  "brightness": 0.95,
+  "intensity": 0.6
 }

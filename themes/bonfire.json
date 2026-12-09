@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "bonfire",
+  "name": "Bonfire",
+  "author": "OBSO Digital",
+  "description": "Tall, roaring flames that reach the top of every strip.",
+  "category": "nature",
+  "palette": ["#000000", "#5C0000", "#E02A00", "#FF7A00", "#FFE066"],
+  "effect": "fire",
+  "speed": 0.65,
+  "brightness": 1,
+  "intensity": 0.95
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "disco-fever",
+  "name": "Disco Fever",
+  "author": "OBSO Digital",
+  "description": "A lit-up dance floor: every beat, the tiles change colour.",
+  "category": "party",
+  "palette": ["#FF006E", "#FB5607", "#FFBE0B", "#3A86FF", "#8338EC"],
+  "effect": "disco",
+  "speed": 0.55,
+  "brightness": 1,
+  "intensity": 0.3
+}
