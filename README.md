@@ -174,11 +174,13 @@ installer sets up.
 
 The app runs as administrator, so it only writes your settings where a normal program running as you
 could write anyway. Your `%APPDATA%` folder (usually `C:\Users\<you>\AppData\Roaming`) points
-somewhere else, through a junction, a moved `C:\Users`, or a `subst` or mapped drive, and the folder it
-really points to, shown in the message, is not one that OBSO can trust: it is inside Windows, Program
-Files or ProgramData, or your account doesn't own it or can't write to it.
+somewhere else, through a junction, a moved `C:\Users`, a `subst` or mapped drive, or a changed
+AppData location, and the folder it really points to, shown in the message, is not one that OBSO can
+trust: it is on a network share or a removable drive, inside Windows, Program Files or ProgramData,
+or outside your user folder and either not owned by you or not writable by you.
 
-- Point `%APPDATA%` (or the junction) at a folder on a drive you own, for example `D:\Users\<you>\AppData\Roaming`
+- Keep `%APPDATA%` inside your own user folder (any location there works), or point it at a folder
+  on a local drive you own, for example `D:\Users\<you>\AppData\Roaming`
   created by your own account, not from an elevated command prompt (folders made by an administrator
   are owned by Administrators).
 - Or make your account the owner: in that folder's **Properties → Security → Advanced**, change the

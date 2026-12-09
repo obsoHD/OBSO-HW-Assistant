@@ -247,11 +247,14 @@ internal static class WindowsFiles
         : p.StartsWith(@"\\?\", StringComparison.Ordinal) ? p[4..]
         : p;
 
-    /// <summary>The owner and DACL of an open handle (opened with READ_CONTROL), in binary form.</summary>
-    internal static byte[] SecurityDescriptor(SafeFileHandle h, string displayPath)
+    /// <summary>
+    /// The owner and DACL (and, with <paramref name="withLabel"/>, the mandatory integrity label) of an open
+    /// handle (opened with READ_CONTROL), in binary form.
+    /// </summary>
+    internal static byte[] SecurityDescriptor(SafeFileHandle h, string displayPath, bool withLabel = false)
     {
-        const uint OwnerAndDacl = 0x1 | 0x4;
-        var err = NativeMethods.GetSecurityInfo(h, 1 /* SE_FILE_OBJECT */, OwnerAndDacl, out _, out _, out _, out _, out var sd);
+        var what = 0x1u /* OWNER */ | 0x4u /* DACL */ | (withLabel ? 0x10u /* LABEL */ : 0u);
+        var err = NativeMethods.GetSecurityInfo(h, 1 /* SE_FILE_OBJECT */, what, out _, out _, out _, out _, out var sd);
         if (err != 0) throw Win32Error((int)err, displayPath);
         try
         {

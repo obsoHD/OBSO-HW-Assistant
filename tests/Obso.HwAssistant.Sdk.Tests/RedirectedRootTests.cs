@@ -64,13 +64,21 @@ public sealed class RedirectedRootTests : IDisposable
     static bool OwnedByMe(string dir) =>
         new DirectoryInfo(dir).GetAccessControl().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner && owner == Me;
 
-    /// <summary>The real probe, with the folder's security and the protected folders replaceable.</summary>
-    sealed class FakeProbe(Func<DirectorySecurity>? security = null, string[]? protectedFolders = null) : IRootTrustProbe
+    /// <summary>
+    /// The real probe with the folder's security, the protected folders, the profile folder and the drive
+    /// check replaceable. The profile is "none" unless given, so the owner/ACL rule is what gets tested.
+    /// </summary>
+    sealed class FakeProbe(Func<DirectorySecurity>? security = null, string[]? protectedFolders = null,
+        string? profile = null, bool fixedDrive = true, string? sddl = null) : IRootTrustProbe
     {
         public SecurityIdentifier CurrentUser => WindowsRootTrustProbe.Instance.CurrentUser;
         public IReadOnlyList<string> ProtectedFolders => protectedFolders ?? WindowsRootTrustProbe.Instance.ProtectedFolders;
-        public DirectorySecurity ReadSecurity(SafeFileHandle folder, string displayPath) =>
-            security?.Invoke() ?? WindowsRootTrustProbe.Instance.ReadSecurity(folder, displayPath);
+        public string? ProfileFolder => profile;
+        public bool IsLocalFixedDrive(string path) => fixedDrive;
+        public RawSecurityDescriptor ReadSecurity(SafeFileHandle folder, string displayPath) =>
+            sddl is not null ? new RawSecurityDescriptor(sddl)
+            : security is not null ? new RawSecurityDescriptor(security().GetSecurityDescriptorBinaryForm(), 0)
+            : WindowsRootTrustProbe.Instance.ReadSecurity(folder, displayPath);
     }
 
     static DirectorySecurity Security(SecurityIdentifier owner, SecurityIdentifier? writer)
@@ -176,11 +184,11 @@ public sealed class RedirectedRootTests : IDisposable
     }
 
     [Fact]
-    public void An_allowed_root_that_is_not_redirected_works_and_is_pinned_to_where_it_is()
+    public void An_allowed_root_in_the_profile_works_and_is_pinned_to_where_it_is()
     {
         var root = Path.Combine(_base, "plain");
         Directory.CreateDirectory(root);
-        RedirectedRoots.Allow(root, new FakeProbe(() => throw new InvalidOperationException("not asked when not redirected")));
+        RedirectedRoots.Allow(root, new FakeProbe(() => throw new InvalidOperationException("not asked inside the profile"), profile: _base));
         SafeFile.WriteAllTextAtomic(root, Settings(root), "x");
         Assert.Equal("x", File.ReadAllText(Settings(root)));
 
@@ -194,5 +202,95 @@ public sealed class RedirectedRootTests : IDisposable
             Assert.Empty(Directory.GetFileSystemEntries(_other));
         }
         finally { Directory.Delete(root); }
+    }
+
+    [Fact]
+    public void An_unredirected_root_outside_the_profile_owned_by_administrators_is_refused()
+    {
+        var root = Path.Combine(_base, "plain");
+        Directory.CreateDirectory(root);
+        RedirectedRoots.Allow(root, new FakeProbe(() => Security(Administrators, Administrators), profile: _real));
+        Assert.Equal(SafeFileProblem.RootUntrusted,
+            Assert.Throws<SafeFileException>(() => SafeFile.WriteAllTextAtomic(root, Settings(root), "x")).Problem);
+        Assert.Empty(Directory.GetFileSystemEntries(root));
+    }
+
+    // ---- the rule itself, without a real folder (the probe supplies everything RootTrust reads) ----
+
+    static readonly SafeFileHandle NoHandle = new(IntPtr.Zero, ownsHandle: false);
+    const string TrustedInstallerSid = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+
+    static string? Why(FakeProbe probe, string root, string? actual = null) => RootTrust.WhyUntrusted(probe, root, actual ?? root, NoHandle);
+
+    static string Mine(string dacl, string label = "") => $"O:{Me.Value}D:P{dacl}" + (label.Length > 0 ? $"S:{label}" : "");
+
+    [Fact]
+    public void Network_and_device_paths_and_non_fixed_drives_are_refused()
+    {
+        var anything = new FakeProbe(sddl: Mine($"(A;;FA;;;{Me.Value})"), profile: @"C:\Users\me");
+        Assert.NotNull(Why(anything, @"\\127.0.0.1\C$\Windows\System32"));
+        Assert.NotNull(Why(anything, @"C:\Users\me\AppData\Roaming", @"\\server\share\Roaming")); // a mapped drive resolves to UNC
+        Assert.NotNull(Why(anything, @"\\?\C:\Users\me\AppData\Roaming", @"C:\Users\me\AppData\Roaming"));
+        Assert.NotNull(Why(anything, @"\\.\C:\Users\me\AppData\Roaming", @"C:\Users\me\AppData\Roaming"));
+        Assert.NotNull(Why(new FakeProbe(sddl: Mine($"(A;;FA;;;{Me.Value})"), profile: @"E:\Users\me", fixedDrive: false), @"E:\Users\me\AppData\Roaming"));
+    }
+
+    [Fact]
+    public void Inside_the_users_own_profile_is_accepted_whoever_owns_the_folder()
+    {
+        const string adminOwned = "O:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)";
+        Assert.Null(Why(new FakeProbe(sddl: adminOwned, profile: @"C:\Users\me"), @"C:\Users\me\AppData\Roaming"));
+        Assert.Null(Why(new FakeProbe(sddl: adminOwned, profile: @"C:\Users\me"), @"C:\Users\me"));
+        // A moved C:\Users: the profile's real location is what counts
+        Assert.Null(Why(new FakeProbe(sddl: adminOwned, profile: @"D:\Users\me"), @"C:\Users\me\AppData\Roaming", @"D:\Users\me\AppData\Roaming"));
+        // ... but not a sibling that merely starts with the same name
+        Assert.NotNull(Why(new FakeProbe(sddl: adminOwned, profile: @"C:\Users\me"), @"C:\Users\me2\AppData\Roaming"));
+    }
+
+    [Fact]
+    public void An_unredirected_root_outside_the_profile_still_needs_the_owner_and_write_check()
+    {
+        // %APPDATA% set in HKCU to C:\ or to another user's Roaming, no link involved
+        Assert.NotNull(Why(new FakeProbe(sddl: $"O:{TrustedInstallerSid}D:P(A;;FA;;;{TrustedInstallerSid})(A;;0x1301bf;;;AU)", profile: @"C:\Users\me"), @"C:\"));
+        Assert.NotNull(Why(new FakeProbe(sddl: "O:S-1-5-21-1-2-3-1001D:P(A;;FA;;;S-1-5-21-1-2-3-1001)", profile: @"C:\Users\me"), @"C:\Users\other\AppData\Roaming"));
+        // A folder of the user's own elsewhere is fine
+        Assert.Null(Why(new FakeProbe(sddl: Mine($"(A;;FA;;;{Me.Value})"), profile: @"C:\Users\me"), @"D:\Data\Roaming"));
+    }
+
+    [Fact]
+    public void System_folders_are_refused_before_the_profile_check()
+    {
+        var probe = new FakeProbe(sddl: Mine($"(A;;FA;;;{Me.Value})"), protectedFolders: [@"C:\Windows"], profile: @"C:\Windows\me");
+        Assert.NotNull(Why(probe, @"C:\Windows\me\Roaming"));
+    }
+
+    [Fact]
+    public void Deny_entries_owner_rights_and_high_labels_take_write_away()
+    {
+        static string? With(string sddl) => Why(new FakeProbe(sddl: sddl), @"D:\Data\Roaming");
+        var me = Me.Value;
+        Assert.Null(With(Mine($"(A;;FA;;;{me})")));
+        Assert.Null(With(Mine("(A;;0x1301bf;;;AU)")));                                       // via Authenticated Users
+        Assert.NotNull(With(Mine($"(A;;FR;;;{me})")));                                       // read only
+        Assert.NotNull(With(Mine($"(A;;FA;;;{me})(D;;0x6;;;{me})")));                        // explicit deny for the user
+        Assert.NotNull(With(Mine($"(A;;FA;;;{me})(D;;FW;;;WD)")));                           // deny for Everyone
+        Assert.Null(With(Mine($"(A;;FA;;;{me})(D;OICIIO;FW;;;{me})")));                      // a deny only for children doesn't count
+        Assert.Null(With(Mine($"(A;;FA;;;{me})(D;;FW;;;BA)")));                              // a deny for a group the user isn't in
+        Assert.NotNull(With(Mine($"(A;;FA;;;{me})(A;;FR;;;OW)")));                           // OWNER RIGHTS limited to read
+        Assert.Null(With(Mine("(A;;FA;;;OW)")));                                             // OWNER RIGHTS with write
+        Assert.NotNull(With(Mine($"(A;;FA;;;{me})", "(ML;;NW;;;HI)")));                      // high integrity label
+        Assert.NotNull(With(Mine($"(A;;FA;;;{me})", "(ML;;NW;;;SI)")));                      // system integrity label
+        Assert.Null(With(Mine($"(A;;FA;;;{me})", "(ML;;NW;;;ME)")));                         // medium is what the user runs at
+        Assert.Null(With(Mine($"(A;;FA;;;{me})", "(ML;;NW;;;LW)")));
+    }
+
+    [Fact]
+    public void The_real_probe_finds_the_users_profile_on_a_fixed_drive()
+    {
+        var profile = WindowsRootTrustProbe.Instance.ProfileFolder;
+        Assert.False(string.IsNullOrEmpty(profile));
+        Assert.True(Directory.Exists(profile));
+        Assert.True(WindowsRootTrustProbe.Instance.IsLocalFixedDrive(profile!));
+        Assert.True(SafeFile.IsInside(Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)), profile!, allowEqual: false));
     }
 }

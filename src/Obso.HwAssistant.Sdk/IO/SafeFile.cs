@@ -68,9 +68,11 @@ public static class SafeFile
     /// <summary>
     /// Lets <paramref name="root"/> (a per-user folder such as %APPDATA%) sit behind a junction, a moved
     /// profile folder or a <c>subst</c> / mapped drive. Without this, a root whose real location differs
-    /// from its path is refused. With it, the real location is accepted only if it is not in a system
-    /// folder and is a folder the current user owns and can write to (so a program running as the user
-    /// could write there anyway); otherwise operations fail with <see cref="SafeFileProblem.RootUntrusted"/>.
+    /// from its path is refused. With it, the path itself is not trusted either (it may come from HKCU):
+    /// redirected or not, the real location must be on a local fixed drive, outside system folders, and
+    /// either inside the user's profile folder or a folder the current user owns and can write to (so a
+    /// program running as the user could write there anyway); otherwise operations fail with
+    /// <see cref="SafeFileProblem.RootUntrusted"/>.
     /// Decided on the first operation under the root and pinned for the rest of the process: if the root
     /// later resolves anywhere else, it is refused. Call before the first operation; calling again does nothing.
     /// </summary>
