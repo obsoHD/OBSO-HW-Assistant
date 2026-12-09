@@ -14,7 +14,9 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- Native libraries stay next to the exe (in Program Files) instead of being unpacked into a
+         user-writable %TEMP% folder that the elevated app would then load from. -->
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
     <!-- DPI awareness belongs in the manifest for a WPF app; the WinForms analyzer assumes a WinForms app -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
