@@ -16,6 +16,19 @@ sealed class FakeDevice(DeviceKind kind, params int[] zones) : ILightingDevice
     public void Dispose() { }
 }
 
+/// <summary>A device whose first Flush blocks until the test releases it, like a stuck USB write.</summary>
+sealed class StuckDevice : ILightingDevice
+{
+    public readonly ManualResetEventSlim InFlush = new(false);
+    public readonly ManualResetEventSlim Release = new(false);
+    public string Name => "Stuck";
+    public DeviceKind Kind => DeviceKind.LedStrip;
+    public IReadOnlyList<LightingZone> Zones { get; } = [new("z0", 4)];
+    public void SetZone(int zone, ReadOnlySpan<Rgb> leds) { }
+    public void Flush() { InFlush.Set(); Release.Wait(); }
+    public void Dispose() { }
+}
+
 public class EngineTests
 {
     const string RedKeyboardGoldFans = """
@@ -57,19 +70,68 @@ public class EngineTests
         Assert.Equal(LightingEngine.MaxFailures, good.Flushes);
     }
 
-    [Fact]
-    public void A_frame_allocates_nothing()
+    public static IEnumerable<object[]> AllEffects() => Effects.All.Select(e => new object[] { e.Id });
+
+    [Theory]
+    [MemberData(nameof(AllEffects))]
+    public void A_frame_allocates_nothing(string effect)
     {
         using var engine = new LightingEngine();
         engine.Pause(false);
         engine.Attach(new FakeDevice(DeviceKind.Keyboard, 126));
         engine.Attach(new FakeDevice(DeviceKind.FanHub, 34, 34, 34, 34, 34, 34));
-        engine.SetTheme(ThemeFile.Parse("""{ "schema": 1, "id": "ff", "name": "F", "palette": ["#140300", "#FF8A1E"], "effect": "fire", "parts": { "fans": { "effect": "comet" } } }"""));
+        engine.SetTheme(ThemeFile.Parse($$"""{ "schema": 1, "id": "ff", "name": "F", "palette": ["#140300", "#FF8A1E"], "effect": "{{effect}}", "sensor": "cpu.temp", "parts": { "fans": { "effect": "comet" } } }"""));
         engine.SetSensor(0.4);
         engine.RenderFrame(0);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 1; i <= 300; i++) engine.RenderFrame(i / 30.0);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Fact]
+    public void Detach_waits_for_a_frame_that_is_using_the_device()
+    {
+        var engine = new LightingEngine();
+        var d = new StuckDevice();
+        engine.SetTheme(ThemeFile.Parse("""{ "schema": 1, "id": "ww", "name": "W", "palette": ["#FFFFFF"], "effect": "static" }"""));
+        engine.Attach(d);
+        Assert.True(d.InFlush.Wait(3000), "the engine thread never flushed");
+
+        bool detached = false;
+        using var returned = new ManualResetEventSlim(false);
+        var caller = new Thread(() => { detached = engine.Detach(d); returned.Set(); }) { IsBackground = true };
+        caller.Start();
+        // The engine thread is inside Flush: Detach must not return, or the caller would dispose a device in use.
+        Assert.False(returned.Wait(300));
+        d.Release.Set();
+        Assert.True(returned.Wait(3000));
+        Assert.True(detached);
+        Assert.Empty(engine.Devices);
+
+        engine.Dispose();
+        Assert.True(engine.Stopped);
+    }
+
+    [Fact]
+    public void Dispose_reports_a_thread_stuck_in_a_device()
+    {
+        var engine = new LightingEngine();
+        var d = new StuckDevice();
+        engine.Attach(d);
+        Assert.True(d.InFlush.Wait(3000));
+        engine.Dispose(); // gives up after its timeout
+        Assert.False(engine.Stopped);
+        d.Release.Set();
+        Assert.True(SpinWait.SpinUntil(() => engine.Stopped, 3000));
+    }
+
+    [Fact]
+    public void Attach_after_dispose_throws()
+    {
+        var engine = new LightingEngine();
+        engine.Dispose();
+        Assert.True(engine.Stopped);
+        Assert.Throws<ObjectDisposedException>(() => engine.Attach(new FakeDevice(DeviceKind.Mouse, 1)));
     }
 
     [Fact]
@@ -104,6 +166,8 @@ public class EngineTests
         Assert.Throws<ThemeException>(() => ThemeFile.Parse("""{ "schema": 1, "id": "pp", "name": "P", "palette": ["#FFFFFF"], "parts": { "gpu": { "palette": ["red"] } } }"""));
         // a sensor part needs the theme's sensor
         Assert.Throws<ThemeException>(() => ThemeFile.Parse("""{ "schema": 1, "id": "pp", "name": "P", "palette": ["#FFFFFF"], "parts": { "gpu": { "effect": "sensor" } } }"""));
+        // the same part twice, differing only in case
+        Assert.Throws<ThemeException>(() => ThemeFile.Parse("""{ "schema": 1, "id": "pp", "name": "P", "palette": ["#FFFFFF"], "parts": { "GPU": { "palette": ["#FF0000"] }, "gpu": { "palette": ["#00FF00"] } } }"""));
         var ok = ThemeFile.Parse("""{ "schema": 1, "id": "pp", "name": "P", "palette": ["#FFFFFF"], "sensor": "gpu.temp", "parts": { "GPU": { "effect": "sensor" } } }""");
         Assert.IsType<SensorEffect>(ok.LookFor(DeviceKind.Gpu).Effect);
         Assert.Equal("gpu.temp", ok.Sensor);

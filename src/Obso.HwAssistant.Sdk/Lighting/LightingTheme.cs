@@ -49,19 +49,19 @@ public sealed class LightingTheme
     /// <summary>What the whole theme looks like when no part overrides it.</summary>
     [JsonIgnore] public ThemeLook Look { get; private set; } = ThemeLook.Off;
 
-    readonly Dictionary<DeviceKind, ThemeLook> _looks = [];
+    // Never changed in place: the engine thread may be reading it, so a re-validate swaps in a new one.
+    Dictionary<DeviceKind, ThemeLook> _looks = [];
 
     internal void SetColors(IReadOnlyList<Rgb> colors) => Colors = colors;
 
     internal void SetLooks(ThemeLook main, Dictionary<DeviceKind, ThemeLook> byKind)
     {
         Look = main;
-        _looks.Clear();
-        foreach (var (k, v) in byKind) _looks[k] = v;
+        Volatile.Write(ref _looks, new Dictionary<DeviceKind, ThemeLook>(byKind));
     }
 
     /// <summary>The look for one kind of device: its part override if the theme has one, else the main look. No allocation.</summary>
-    public ThemeLook LookFor(DeviceKind kind) => _looks.TryGetValue(kind, out var l) ? l : Look;
+    public ThemeLook LookFor(DeviceKind kind) => Volatile.Read(ref _looks).TryGetValue(kind, out var l) ? l : Look;
 
     /// <summary>Maps a raw sensor reading to 0..1 using SensorMin/SensorMax.</summary>
     public double? Normalize(double? reading) =>
@@ -189,11 +189,13 @@ public static partial class ThemeFile
         {
             if (t.Parts.Count > PartKeys.Count) throw new ThemeException("Too many theme parts.");
             var cleaned = new Dictionary<string, ThemePart>();
+            var seen = new HashSet<string>(); // keys are compared after lowercasing: "GPU" and "gpu" collide
             foreach (var (rawKey, part) in t.Parts)
             {
                 var key = (rawKey ?? "").Trim().ToLowerInvariant();
                 if (!PartKeys.TryGetValue(key, out var kinds))
                     throw new ThemeException($"Unknown theme part '{rawKey}'. Known: {string.Join(", ", PartKeys.Keys)}.");
+                if (!seen.Add(key)) throw new ThemeException($"Theme part '{key}' is given more than once.");
                 if (part is null) continue;
                 var look = ResolvePart(key, part, main);
                 anySensor |= look.Effect is SensorEffect;
