@@ -31,6 +31,7 @@ public partial class SettingsPage : UserControl
         SetDrives.IsChecked = _app.Settings.Monitoring.IncludeDrives;
         _loading = false;
         BuildFeatures();
+        BuildHotkeys();
         _ = Task.Run(StartupTask.IsEnabled).ContinueWith(t => { _loading = true; SetStartup.IsChecked = t.Result; _loading = false; }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -54,8 +55,71 @@ public partial class SettingsPage : UserControl
         }
     }
 
+    readonly Dictionary<HotkeyAction, TextBlock> _hotkeyStatus = [];
+
+    void BuildHotkeys()
+    {
+        HotkeyList.Children.Clear();
+        _hotkeyStatus.Clear();
+        foreach (var action in HotkeyManager.All)
+        {
+            var a = action;
+            var binding = _app.Settings.Hotkeys.For(a);
+            var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), Content = HotkeyManager.NameOf(a), IsChecked = binding.Enabled, VerticalAlignment = VerticalAlignment.Center };
+            var box = new TextBox { Text = binding.Keys, Width = 170, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Click, then press the shortcut" };
+            var status = new TextBlock { Style = (Style)FindResource("Hint"), Margin = new Thickness(52, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
+            _hotkeyStatus[a] = status;
+            toggle.Click += (_, _) => { binding.Enabled = toggle.IsChecked == true; HotkeysEdited(); };
+            box.PreviewKeyDown += (_, e) =>
+            {
+                e.Handled = true; // the box only records shortcuts
+                var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+                if (key is System.Windows.Input.Key.Tab) { e.Handled = false; return; }
+                if (HotkeyManager.Format(System.Windows.Input.Keyboard.Modifiers, key) is not { } text) return;
+                box.Text = text;
+                binding.Keys = text;
+                binding.Enabled = true;
+                toggle.IsChecked = true;
+                HotkeysEdited();
+            };
+            box.GotKeyboardFocus += (_, _) => _app.Hotkeys.Suspend();
+            box.LostKeyboardFocus += (_, _) => { _app.Hotkeys.Apply(); RefreshHotkeys(); };
+            DockPanel.SetDock(box, Dock.Right);
+            HotkeyList.Children.Add(new DockPanel { Margin = new Thickness(0, 10, 0, 0), Children = { box, toggle } });
+            HotkeyList.Children.Add(status);
+        }
+        RefreshHotkeys();
+    }
+
+    void HotkeysEdited()
+    {
+        _app.Hotkeys.Apply();
+        _app.SettingsEdited();
+        RefreshHotkeys();
+    }
+
+    void RefreshHotkeys()
+    {
+        foreach (var (a, status) in _hotkeyStatus)
+        {
+            bool problem = _app.Hotkeys.Problems.TryGetValue(a, out var why);
+            status.Text = problem ? why : _app.Hotkeys.IsActive(a) ? "Active." : _app.Settings.Hotkeys.For(a).Enabled ? "Needs Lighting on in Features." : "Off.";
+            status.Foreground = problem ? ErrorBrush : (System.Windows.Media.Brush)FindResource("Text2");
+        }
+    }
+
+    static readonly System.Windows.Media.Brush ErrorBrush = Frozen(System.Windows.Media.Color.FromRgb(240, 128, 128));
+
+    static System.Windows.Media.SolidColorBrush Frozen(System.Windows.Media.Color c)
+    {
+        var b = new System.Windows.Media.SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
     void RefreshInfo()
     {
+        RefreshHotkeys();
         // Only the extras use game detection
         GamesCard.Visibility = _app.Cpu.IsRunning || _app.Discord.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         SetRoots.Text = $"Watching {_app.Games.Roots.Count} game folders:\n" + string.Join("\n", _app.Games.Roots);
