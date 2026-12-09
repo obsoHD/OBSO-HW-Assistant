@@ -215,6 +215,19 @@ public static class FanControlMarker
     static bool IsLink(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
 }
 
+/// <summary>Where the main window was and which page it showed, to open the same way next time.</summary>
+public sealed class WindowSettings
+{
+    /// <summary>Top-left corner in WPF units; null = centre on screen.</summary>
+    public double? Left { get; set; }
+    public double? Top { get; set; }
+    public double Width { get; set; } = 1100;
+    public double Height { get; set; } = 820;
+    public bool Maximized { get; set; }
+    /// <summary>Module id of the last page, or "settings".</summary>
+    public string LastPage { get; set; } = "";
+}
+
 public sealed class AppSettings
 {
     /// <summary>Feature on/off by module id. Missing entries use the module's default.</summary>
@@ -227,6 +240,7 @@ public sealed class AppSettings
     public LightingSettings Lighting { get; set; } = new();
     public FanSettings Fans { get; set; } = new();
     public HotkeySettings Hotkeys { get; set; } = new();
+    public WindowSettings Window { get; set; } = new();
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ObsoHwAssistant");
     static string FilePath => Path.Combine(Folder, "settings.json");
@@ -261,6 +275,7 @@ public sealed class AppSettings
                 s.Fans.Channels.RemoveAll(c => c is null || string.IsNullOrEmpty(c.Id));
                 foreach (var c in s.Fans.Channels) { c.Custom ??= []; c.Source ??= "cpu.temp"; c.Custom.RemoveAll(p => p is null); }
                 s.Hotkeys ??= new(); s.Hotkeys.FixNulls();
+                s.Window ??= new(); s.Window.LastPage ??= "";
                 s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= []; s.Lighting.RecentThemes ??= []; s.Lighting.GameThemes ??= [];
                 // Upgrading from CPU Mode: keep the features those users already had, which are
                 // opt-in extras for everyone else

@@ -30,12 +30,77 @@ public partial class MainWindow : Window
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/app.ico"));
         LogoImage.Source = new BitmapImage(new Uri("pack://application:,,,/Assets/obso-logo.png"));
         _settings = new SettingsPage(app);
+        RestorePlacement();
+        _currentId = _app.Settings.Window.LastPage; // BuildNav falls back to the first page if it's gone
 
         BuildNav();
         _app.Changed += RefreshSidebar;
         _app.ModulesChanged += BuildNav;
+        LocationChanged += (_, _) => RememberPlacement();
+        SizeChanged += (_, _) => RememberPlacement();
+        StateChanged += (_, _) => RememberPlacement();
         Closed += (_, _) => { _app.Changed -= RefreshSidebar; _app.ModulesChanged -= BuildNav; PageHost.Content = null; };
         RefreshSidebar();
+    }
+
+    // ── Size, position and page, remembered across runs ──
+
+    bool _placementReady;
+
+    void RestorePlacement()
+    {
+        var w = _app.Settings.Window;
+        Width = Math.Max(MinWidth, double.IsFinite(w.Width) ? w.Width : Width);
+        Height = Math.Max(MinHeight, double.IsFinite(w.Height) ? w.Height : Height);
+        if (w.Left is { } left && w.Top is { } top && OnSomeScreen(left, top, Width))
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = left;
+            Top = top;
+        }
+        if (w.Maximized) WindowState = WindowState.Maximized;
+        _placementReady = true;
+    }
+
+    /// <summary>
+    /// True if the title bar at (left, top) would be on a screen that exists now, so a window saved on
+    /// a monitor that has since been unplugged doesn't open out of reach. Screens are in pixels; WPF
+    /// units are converted with the primary screen's scale, which is close enough for this check.
+    /// </summary>
+    static bool OnSomeScreen(double left, double top, double width)
+    {
+        if (!double.IsFinite(left) || !double.IsFinite(top)) return false;
+        var primary = System.Windows.Forms.Screen.PrimaryScreen;
+        double scale = primary is { Bounds.Width: > 0 } p ? SystemParameters.PrimaryScreenWidth / p.Bounds.Width : 1;
+        var titleBar = new Rect(left + 20, top, Math.Max(100, Math.Min(width - 40, 300)), 30);
+        foreach (var s in System.Windows.Forms.Screen.AllScreens)
+        {
+            var a = s.WorkingArea;
+            var area = new Rect(a.X * scale, a.Y * scale, a.Width * scale, a.Height * scale);
+            var overlap = Rect.Intersect(area, titleBar);
+            if (!overlap.IsEmpty && overlap.Width >= 80 && overlap.Height >= 20) return true;
+        }
+        return false;
+    }
+
+    void RememberPlacement()
+    {
+        if (!_placementReady || !IsLoaded) return;
+        var w = _app.Settings.Window;
+        if (WindowState == WindowState.Minimized) return; // keep the last real placement
+        w.Maximized = WindowState == WindowState.Maximized;
+        var r = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+        if (r.IsEmpty || !double.IsFinite(r.Left) || !double.IsFinite(r.Top)) return;
+        w.Left = Math.Round(r.Left); w.Top = Math.Round(r.Top);
+        w.Width = Math.Round(r.Width); w.Height = Math.Round(r.Height);
+        _app.SaveSoon(); // debounced: moving the window fires this many times
+    }
+
+    void RememberPage()
+    {
+        if (_app.Settings.Window.LastPage == _currentId) return;
+        _app.Settings.Window.LastPage = _currentId;
+        _app.SaveSoon();
     }
 
     // ── Window chrome: dark title bar matching the sidebar ──
@@ -82,13 +147,14 @@ public partial class MainWindow : Window
         if (sender == NavSettings)
         {
             // Only remember Settings as a choice when there was something else to pick
-            if (NavList.Children.Count > 0) _currentId = "settings";
+            if (NavList.Children.Count > 0) { _currentId = "settings"; RememberPage(); }
             PageHost.Content = _settings;
             return;
         }
         if (sender is RadioButton { Tag: AppModule m })
         {
             _currentId = m.Id;
+            RememberPage();
             PageHost.Content = m.CreatePage();
         }
     }
