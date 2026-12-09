@@ -23,6 +23,10 @@
                                Text="No control step has finished for over 5 seconds, so fan speeds aren't following temperature. Restart the app; if it keeps happening, switch the fans back to Auto."/>
                 </StackPanel>
             </Border>
+            <Border x:Name="SessionEndBanner" Background="#332b17" CornerRadius="8" Padding="12,10" Margin="0,14,0,0" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Foreground="#FFC850"
+                           Text="Fan control stopped because Windows started signing out. Restart OBSO HW Assistant to control fans again."/>
+            </Border>
             <TextBlock x:Name="MarkerProblem" Style="{StaticResource Hint}" Foreground="#FF6E6E" Margin="0,10,0,0" Visibility="Collapsed"/>
             <TextBlock x:Name="Status" Style="{StaticResource Hint}" Margin="0,10,0,0" Visibility="Collapsed"/>
             <StackPanel x:Name="FanList" Margin="0,16,0,0"/>
