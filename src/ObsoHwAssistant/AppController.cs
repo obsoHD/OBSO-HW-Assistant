@@ -25,6 +25,8 @@ public sealed class AppController : IDisposable
     /// <summary>Hidden window for display on/off notifications and global hotkeys.</summary>
     public SystemWindow SystemWindow { get; } = new();
     public HotkeyManager Hotkeys { get; }
+    /// <summary>Taking devices over from other RGB software, and handing them back.</summary>
+    public RgbTakeover Takeover { get; }
     public GameInfo? Game { get; private set; }
     public DateTime? GameStartedUtc { get; private set; }
 
@@ -67,6 +69,7 @@ public sealed class AppController : IDisposable
         // Core first (monitoring, lighting, fans), then the extras
         Modules = [Monitoring, Lighting, Fans, Cpu, Discord];
         Hotkeys = new HotkeyManager(this);
+        Takeover = new RgbTakeover(this);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SampleSeconds) };
         _timer.Tick += async (_, _) => await TickAsync();
     }
@@ -91,6 +94,8 @@ public sealed class AppController : IDisposable
     {
         Settings.Modules[m.Id] = on;
         if (on) Start(m); else Stop(m);
+        if (m == Lighting && !on && Settings.Lighting.HandBackWhenOff && Takeover.Active.Count > 0)
+            _ = HandBackAfterLightingOffAsync();
         Hotkeys.Apply();
         SettingsEdited();
         ModulesChanged?.Invoke();
@@ -105,6 +110,13 @@ public sealed class AppController : IDisposable
     static void Stop(AppModule m)
     {
         try { m.SetRunning(false); } catch { /* best effort on shutdown */ }
+    }
+
+    async Task HandBackAfterLightingOffAsync()
+    {
+        var errors = await Takeover.HandBackAllAsync();
+        Notify(errors.Count == 0 ? "Lighting is off: your other RGB software has its devices back."
+            : $"Lighting is off, but not everything could be handed back: {errors[0]}");
     }
 
     /// <summary>Game detection runs only while a module that uses it is on.</summary>
@@ -223,6 +235,13 @@ public sealed class AppController : IDisposable
         }, _ui);
         _saveDebounce.Stop();
         _saveDebounce.Start();
+    }
+
+    /// <summary>Saves the settings now (cancelling a pending save). Throws if it can't: for records that must be on disk before acting.</summary>
+    public void SaveSettingsNow()
+    {
+        _saveDebounce?.Stop();
+        Settings.Save();
     }
 
     void SaveSettings()

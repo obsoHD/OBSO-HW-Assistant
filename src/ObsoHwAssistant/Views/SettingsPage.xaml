@@ -36,6 +36,19 @@
                 </StackPanel>
             </Border>
 
+            <Border Style="{StaticResource Section}">
+                <StackPanel>
+                    <TextBlock Text="Other RGB software" Style="{StaticResource H2}"/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8" Text="When you take over from SignalRGB, Armoury Crate, Synapse or iCUE on the Lighting page, OBSO stops only their lighting services and closes their lighting programs, and records exactly what it changed. Hand back restores it."/>
+                    <TextBlock x:Name="TakenOverLabel" Text="TAKEN OVER FROM" Style="{StaticResource Caption}"/>
+                    <StackPanel x:Name="TakeoverList" Margin="0,4,0,0"/>
+                    <CheckBox x:Name="SetKeepOff" Style="{StaticResource Toggle}" Margin="0,12,0,0" Content="Keep them off while OBSO lights the devices" Click="KeepOff_Click"/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="{StaticResource UnderToggle}" Text="If a program you took over from starts its lighting service or app again (Armoury Crate does), OBSO stops it again, at most every 30 seconds, and tells you."/>
+                    <CheckBox x:Name="SetHandBackOff" Style="{StaticResource Toggle}" Margin="0,12,0,0" Content="Hand back when OBSO's Lighting is turned off" Click="HandBackOff_Click"/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="{StaticResource UnderToggle}" Text="Turning off the Lighting feature gives the other programs their services back. Uninstalling OBSO always hands everything back."/>
+                </StackPanel>
+            </Border>
+
             <Border x:Name="HotkeysCard" Style="{StaticResource Section}">
                 <StackPanel>
                     <TextBlock Text="Hotkeys" Style="{StaticResource H2}"/>

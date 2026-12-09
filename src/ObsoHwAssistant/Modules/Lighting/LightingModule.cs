@@ -55,6 +55,11 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     readonly Dictionary<string, PendingOpen> _opening = new(StringComparer.Ordinal);
     volatile IReadOnlyList<RgbApp> _conflicts = [];
     IReadOnlyList<RgbApp> _shownConflicts = [];
+    /// <summary>Windows Dynamic Lighting as last read: the global switch and each LampArray device's own switch.</summary>
+    volatile DynamicLightingState _dynamicLighting = DynamicLightingState.None;
+    DynamicLightingState _shownDynamicLighting = DynamicLightingState.None;
+    /// <summary>What the keep-off guard stopped or closed in the last poll, for a notice on the UI thread.</summary>
+    volatile IReadOnlyList<string> _keptOff = [];
     int _ticks;
     // Set from SystemEvents' thread (sleep, lock) and the UI thread (screen): lighting runs only while
     // none of the reasons to be dark applies. See UpdateDark.
@@ -69,6 +74,17 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     public string? ScanError { get; private set; }
     /// <summary>Other RGB programs running right now.</summary>
     public IReadOnlyList<RgbApp> Conflicts => _conflicts;
+
+    /// <summary>True if Windows' Dynamic Lighting drives this device, so OBSO leaves it alone.</summary>
+    public bool DynamicLightingControls(DeviceEntry entry)
+    {
+        var dl = _dynamicLighting;
+        return DynamicLighting.Controls(entry, dl.Global, dl.Devices);
+    }
+
+    /// <summary>Detected devices with a usable driver that Windows' Dynamic Lighting drives.</summary>
+    public IReadOnlyList<FoundDevice> DevicesHeldByDynamicLighting() =>
+        Devices.Where(d => UsableDriver(d.Entry) is not null && DynamicLightingControls(d.Entry)).ToList();
     public EngineStats? Stats => _engine?.Stats;
     public event Action? DevicesChanged;
 
@@ -160,7 +176,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
         try
         {
-            _conflicts = await Task.Run(FindConflicts);
+            await Task.Run(PollConflicts);
             var inv = await Task.Run(DeviceScanner.Inventory);
             Inventory = inv;
             Devices = DeviceScanner.Match(inv);
@@ -177,7 +193,8 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     /// on, no other RGB program wants it, and the module is running.
     /// </summary>
     bool Wanted(FoundDevice d) =>
-        _engine is not null && UsableDriver(d.Entry) is not null && IsEnabled(d) && RgbConflicts.For(d.Entry, _conflicts).Count == 0;
+        _engine is not null && UsableDriver(d.Entry) is not null && IsEnabled(d) && RgbConflicts.For(d.Entry, _conflicts).Count == 0
+        && !DynamicLightingControls(d.Entry);
 
     /// <summary>
     /// The driver for an entry, or null if there is none or it must not be used yet. An entry whose
@@ -272,9 +289,9 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
         // Walk what's open, not the last scan: a device can be open but missing from a newer scan.
         foreach (var (id, entry) in _openEntries.ToList())
-            if (RgbConflicts.For(entry, running).Count > 0) Close(id);
+            if (RgbConflicts.For(entry, running).Count > 0 || DynamicLightingControls(entry)) Close(id);
         foreach (var (id, ticket) in _opening.ToList())
-            if (RgbConflicts.For(ticket.Entry, running).Count > 0) CancelOpen(id);
+            if (RgbConflicts.For(ticket.Entry, running).Count > 0 || DynamicLightingControls(ticket.Entry)) CancelOpen(id);
     }
 
     /// <summary>Closes open devices the latest scan no longer sees (unplugged, or the PC changed).</summary>
@@ -334,6 +351,11 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         if (UsableDriver(d.Entry) is null) { detail = d.Entry.Notes; return DeviceState.NoDriver; }
         var blocking = RgbConflicts.For(d.Entry, _conflicts);
         if (blocking.Count > 0) { detail = BlockedText(blocking); return DeviceState.Blocked; }
+        if (DynamicLightingControls(d.Entry))
+        {
+            detail = "Windows' Dynamic Lighting is lighting this device, so OBSO HW Assistant leaves it alone. Turn it off in the note above, or in Settings → Personalisation → Dynamic Lighting.";
+            return DeviceState.Blocked;
+        }
         if (!IsEnabled(d)) { detail = "Driver ready. Switch it on to let OBSO HW Assistant control this device."; return DeviceState.Off; }
         if (_opening.ContainsKey(id)) { detail = "Connecting…"; return DeviceState.Off; }
         detail = d.Entry.Notes;
@@ -505,17 +527,69 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         UpdateDark();
     }
 
-    static IReadOnlyList<RgbApp> FindConflicts()
+    static List<RunningProcess> ListProcesses()
     {
         var procs = Process.GetProcesses();
-        try { return RgbConflicts.Running(procs.Select(p => p.ProcessName)); }
+        try { return procs.Select(p => new RunningProcess(p.Id, p.ProcessName)).ToList(); }
         finally { foreach (var p in procs) p.Dispose(); }
+    }
+
+    /// <summary>
+    /// Worker thread: which RGB programs are running and whether Windows' Dynamic Lighting is on. While
+    /// a takeover is active (and the user wants it), the keep-off guard first stops or closes again
+    /// whatever came back, so a device isn't released for a program that's about to go.
+    /// </summary>
+    void PollConflicts()
+    {
+        var running = ListProcesses();
+        var takeover = App.Takeover;
+        // Only while OBSO's lighting runs: with it off, the other program may have its devices
+        if (_engine is not null && App.Settings.Lighting.KeepOthersOff && takeover.HasActive)
+        {
+            var done = takeover.KeepOff(running);
+            if (done.Count > 0)
+            {
+                _keptOff = done;
+                running = ListProcesses();
+            }
+        }
+        _conflicts = RgbConflicts.Running(running.Select(p => p.Name));
+        try { _dynamicLighting = new DynamicLightingState(new Services.DynamicLightingRegistry().Read(), Services.DynamicLightingRegistry.Devices()); }
+        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException) { _dynamicLighting = DynamicLightingState.None; }
     }
 
     /// <summary>Every ~15 s, re-checks which RGB programs are running (worker thread).</summary>
     public override void CollectInBackground()
     {
-        if (_ticks++ % 5 == 0) _conflicts = FindConflicts();
+        if (_ticks++ % 5 == 0) PollConflicts();
+    }
+
+    /// <summary>Re-checks conflicts now (after a takeover or hand-back) and lets devices go or picks them up.</summary>
+    public async Task RefreshConflictsAsync()
+    {
+        if (_engine is null) return; // Lighting is off: nothing to update
+        await Task.Run(PollConflicts);
+        if (_engine is null) return;
+        ApplyConflicts();
+        DevicesChanged?.Invoke(); // the takeover list changed even if the conflicts didn't
+    }
+
+    /// <summary>UI thread: acts on a changed conflict picture.</summary>
+    void ApplyConflicts()
+    {
+        if (_keptOff is { Count: > 0 } kept)
+        {
+            _keptOff = [];
+            App.Notify($"Stopped again: {string.Join(", ", kept)}. OBSO has taken over from it; hand back on the Lighting page.");
+        }
+        var now = _conflicts;
+        var dl = _dynamicLighting;
+        if (now.SequenceEqual(_shownConflicts) && dl.SameAs(_shownDynamicLighting)) return;
+        _shownConflicts = now;
+        _shownDynamicLighting = dl;
+        ReleaseBlocked(now); // a program was started: let it have the devices it wants
+        Connect(); // a program was closed: devices it held are free now
+        DevicesChanged?.Invoke();
     }
 
     public override void OnTick()
@@ -523,14 +597,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         ApplySchedule();
         ApplyGameTheme();
         if (EffectiveTheme is { } t) _engine?.SetSensor(SensorFor(t));
-        var now = _conflicts;
-        if (!now.SequenceEqual(_shownConflicts))
-        {
-            _shownConflicts = now;
-            ReleaseBlocked(now); // a program was started: let it have the devices it wants
-            Connect(); // a program was closed: devices it held are free now
-            DevicesChanged?.Invoke();
-        }
+        ApplyConflicts();
     }
 
     /// <summary>
@@ -632,6 +699,13 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     }
 
     public override FrameworkElement CreatePage() => _page ??= new LightingPage(App);
+
+    /// <summary>Windows Dynamic Lighting's switches, as read from the registry.</summary>
+    sealed record DynamicLightingState(int? Global, IReadOnlyList<(string Key, int? Enabled)> Devices)
+    {
+        public static readonly DynamicLightingState None = new(null, []);
+        public bool SameAs(DynamicLightingState o) => Global == o.Global && Devices.SequenceEqual(o.Devices);
+    }
 
     /// <summary>A queued open: set <see cref="Cancelled"/> on the UI thread, read on the worker.</summary>
     sealed class PendingOpen(DeviceEntry entry)

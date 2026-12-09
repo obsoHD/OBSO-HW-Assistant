@@ -30,6 +30,8 @@ public partial class SettingsPage : UserControl
         SetIgnore.Text = string.Join(", ", _app.Settings.IgnoreGames);
         SetDrives.IsChecked = _app.Settings.Monitoring.IncludeDrives;
         SetUpdates.IsChecked = _app.Settings.Updates.CheckForUpdates;
+        SetKeepOff.IsChecked = _app.Settings.Lighting.KeepOthersOff;
+        SetHandBackOff.IsChecked = _app.Settings.Lighting.HandBackWhenOff;
         _loading = false;
         BuildFeatures();
         BuildHotkeys();
@@ -145,8 +147,69 @@ public partial class SettingsPage : UserControl
         catch (Exception ex) { UpdateStatus.Text = $"Couldn't open the browser ({ex.Message}). The page is {UpdateCheck.ReleasePageUrl}"; }
     }
 
+    string? _shownTakeovers;
+
+    /// <summary>The "Taken over from" list, rebuilt only when it changes (this runs every tick).</summary>
+    void RefreshTakeovers()
+    {
+        var active = _app.Takeover.Active;
+        var key = string.Join("|", active.Select(r => r.App));
+        if (key == _shownTakeovers) return;
+        _shownTakeovers = key;
+        TakeoverList.Children.Clear();
+        if (active.Count == 0)
+            TakeoverList.Children.Add(new TextBlock { Text = "Nothing. OBSO hasn't stopped or closed any other software.", Style = (Style)FindResource("Hint") });
+        foreach (var r in active)
+        {
+            var name = r.App;
+            var what = r.IsDynamicLighting ? "Windows Dynamic Lighting switched off"
+                : string.Join(", ", r.Services.Select(x => $"service \"{x.Name}\" (was {Obso.HwAssistant.Sdk.Devices.TakeoverPlan.Words(x.OriginalStart)})")
+                    .Concat(r.Processes.Select(x => $"{x.Name} closed")));
+            var back = new Button { Content = "Hand back", Style = (Style)FindResource("GhostButton"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(back, $"Hand back to {name}");
+            back.Click += async (_, _) =>
+            {
+                back.IsEnabled = false;
+                try { await Modules.Lighting.TakeoverDialog.HandBackAsync(_app, name, this); }
+                finally { back.IsEnabled = true; _shownTakeovers = null; RefreshTakeovers(); }
+            };
+            DockPanel.SetDock(back, Dock.Right);
+            TakeoverList.Children.Add(new DockPanel
+            {
+                Margin = new Thickness(0, 6, 0, 0),
+                Children =
+                {
+                    back,
+                    new StackPanel
+                    {
+                        Children =
+                        {
+                            new TextBlock { Text = name, Style = (Style)FindResource("ItemTitle") },
+                            new TextBlock { Text = $"Since {r.TakenUtc.ToLocalTime():g}: {what}.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
+                        },
+                    },
+                },
+            });
+        }
+    }
+
+    void KeepOff_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _app.Settings.Lighting.KeepOthersOff = SetKeepOff.IsChecked == true;
+        _app.SettingsEdited();
+    }
+
+    void HandBackOff_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _app.Settings.Lighting.HandBackWhenOff = SetHandBackOff.IsChecked == true;
+        _app.SettingsEdited();
+    }
+
     void RefreshInfo()
     {
+        RefreshTakeovers();
         RefreshHotkeys();
         RefreshUpdates();
         // Used by the extras and by game themes in Lighting
