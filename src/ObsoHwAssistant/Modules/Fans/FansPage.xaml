@@ -1,0 +1,15 @@
+<UserControl x:Class="ObsoHwAssistant.Modules.Fans.FansPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Margin="28,22,28,28">
+            <TextBlock Text="Fans" Style="{StaticResource H1}"/>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
+                       Text="Fan curves for motherboard headers and fan hubs. Every fan stays on its BIOS or hub curve until you switch it to OBSO. If its sensor stops reporting or reaches 90 °C the fan runs at 100 %, and it goes back to BIOS or hub control when the app exits, the PC sleeps or you switch it off."/>
+            <TextBlock x:Name="Status" Style="{StaticResource Hint}" Margin="0,10,0,0" Visibility="Collapsed"/>
+            <StackPanel x:Name="FanList" Margin="0,16,0,0"/>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
+                       Text="Corsair iCUE LINK hub fans appear here once the hub is switched on in Lighting. Fans are listed by header; a header without a fan shows no speed."/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

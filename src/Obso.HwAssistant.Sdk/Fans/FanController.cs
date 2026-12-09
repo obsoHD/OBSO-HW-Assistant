@@ -86,6 +86,8 @@ public sealed class FanController : IDisposable
     /// <summary>One entry per channel, updated each tick.</summary>
     public IReadOnlyList<FanChannelStatus> Status => _status;
     public bool IsPaused { get { lock (_gate) return _paused || _pauseRequested; } }
+    /// <summary>True once a <see cref="Pause"/> has been carried out (every fan handed back).</summary>
+    public bool PauseApplied { get { lock (_gate) return _paused; } }
 
     /// <summary>
     /// Takes a fan under curve control, or updates its curve and source if it's already controlled
@@ -128,7 +130,7 @@ public sealed class FanController : IDisposable
             _toRelease.Add(e);
             PublishStatus();
         }
-        _wake.Set();
+        Wake();
         return true;
     }
 
@@ -139,7 +141,7 @@ public sealed class FanController : IDisposable
     public void Pause()
     {
         lock (_gate) _pauseRequested = true;
-        _wake.Set();
+        Wake();
     }
 
     /// <summary>After <see cref="Pause"/>: fans re-arm on their next good reading.</summary>
@@ -151,7 +153,7 @@ public sealed class FanController : IDisposable
             _paused = false;
             foreach (var e in _entries) { e.Follower.Reset(); e.LastSent = null; }
         }
-        _wake.Set();
+        Wake();
     }
 
     /// <summary>Starts the 1 Hz control thread.</summary>
@@ -317,10 +319,16 @@ public sealed class FanController : IDisposable
     {
         if (_stopping) return;
         _stopping = true;
-        _wake.Set();
+        Wake();
         var t = _thread;
         if (t is not null && t != Thread.CurrentThread) t.Join(TimeSpan.FromSeconds(3));
         RestoreAll();
         if (t is null || !t.IsAlive) _wake.Dispose();
+    }
+
+    void Wake()
+    {
+        try { _wake.Set(); }
+        catch (ObjectDisposedException) { /* already shut down: nothing left to wake */ }
     }
 }

@@ -2,6 +2,7 @@ using System.Windows.Threading;
 using ObsoHwAssistant.Core;
 using ObsoHwAssistant.Modules.Cpu;
 using ObsoHwAssistant.Modules.Discord;
+using ObsoHwAssistant.Modules.Fans;
 using ObsoHwAssistant.Modules.Lighting;
 using ObsoHwAssistant.Modules.Monitoring;
 using ObsoHwAssistant.Services;
@@ -19,12 +20,15 @@ public sealed class AppController : IDisposable
 
     public AppSettings Settings { get; } = AppSettings.Load();
     public GameDetector Games { get; } = new();
+    /// <summary>The process's one LibreHardwareMonitor instance, shared by Monitors and Fans.</summary>
+    public SensorService Sensors { get; } = new();
     public GameInfo? Game { get; private set; }
     public DateTime? GameStartedUtc { get; private set; }
 
     public MonitoringModule Monitoring { get; }
     public CpuModule Cpu { get; }
     public LightingModule Lighting { get; }
+    public FansModule Fans { get; }
     public DiscordModule Discord { get; }
     /// <summary>All modules, in navigation order.</summary>
     public IReadOnlyList<AppModule> Modules { get; }
@@ -47,9 +51,10 @@ public sealed class AppController : IDisposable
         Monitoring = new MonitoringModule(this);
         Cpu = new CpuModule(this);
         Lighting = new LightingModule(this);
+        Fans = new FansModule(this);
         Discord = new DiscordModule(this);
-        // Core first (monitoring, lighting), then the extras
-        Modules = [Monitoring, Lighting, Cpu, Discord];
+        // Core first (monitoring, lighting, fans), then the extras
+        Modules = [Monitoring, Lighting, Fans, Cpu, Discord];
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SampleSeconds) };
         _timer.Tick += async (_, _) => await TickAsync();
     }
@@ -164,6 +169,9 @@ public sealed class AppController : IDisposable
     {
         _timer.Stop();
         if (_saveDebounce?.IsEnabled == true) SaveSettings();
+        // Fans first: they go back to BIOS/hub control while the hub and sensors are still open
+        Fans.Dispose();
         foreach (var m in Modules) m.Dispose();
+        Sensors.Dispose();
     }
 }
