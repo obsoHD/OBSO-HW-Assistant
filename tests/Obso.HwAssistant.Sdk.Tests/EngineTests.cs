@@ -123,6 +123,18 @@ public class EngineTests
         Assert.False(engine.SetDeviceBrightness(new FakeDevice(DeviceKind.Mouse, 1), 0.3)); // not attached
     }
 
+    [Fact]
+    public void A_device_attached_with_a_brightness_starts_at_it()
+    {
+        using var engine = new LightingEngine();
+        engine.Pause(false);
+        var strip = new FakeDevice(DeviceKind.LedStrip, 3);
+        engine.Attach(strip, 0.2);
+        engine.SetTheme(ThemeFile.Parse(StaticRed));
+        engine.RenderFrame(0);
+        Assert.All(strip.Sent[0], c => Assert.Equal(new Rgb(255, 0, 0).Scale(0.2), c));
+    }
+
     public static IEnumerable<object[]> AllEffects() => Effects.All.Select(e => new object[] { e.Id });
 
     [Theory]
