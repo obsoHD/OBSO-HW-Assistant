@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Obso.HwAssistant.Sdk.Devices;
 using Obso.HwAssistant.Sdk.Fans;
 using Obso.HwAssistant.Sdk.Lighting;
 
@@ -119,6 +120,17 @@ public sealed class LightingSettings
     /// this list: the user decides when OBSO takes over a device from its own software.
     /// </summary>
     public List<string> EnabledDevices { get; set; } = [];
+    /// <summary>
+    /// Other RGB software OBSO has taken devices over from: what was stopped, closed or switched off,
+    /// with the original start types. Saved before anything changes; handed back from the Lighting
+    /// page, Settings, or the uninstaller. Repaired on load (<see cref="Takeovers.Repair"/>): the file is
+    /// user-writable and the app is elevated, so only allow-listed names survive.
+    /// </summary>
+    public List<TakeoverRecord> Takeovers { get; set; } = [];
+    /// <summary>While a takeover is active, stop or close again whatever the other program brings back (at most every 30 s per item).</summary>
+    public bool KeepOthersOff { get; set; } = true;
+    /// <summary>Hand everything back to the other RGB software when the Lighting feature is switched off.</summary>
+    public bool HandBackWhenOff { get; set; } = true;
     /// <summary>Animation frame rate, 10..60.</summary>
     public int Fps { get; set; } = 30;
     /// <summary>
@@ -279,6 +291,7 @@ public sealed class AppSettings
                 s.Window ??= new(); s.Window.LastPage ??= "";
                 s.Updates ??= new(); s.Updates.LatestVersion ??= ""; s.Updates.NotifiedVersion ??= "";
                 s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= []; s.Lighting.RecentThemes ??= [];
+                s.Lighting.Takeovers = Obso.HwAssistant.Sdk.Devices.Takeovers.Repair(s.Lighting.Takeovers);
                 // JSON gives a case-sensitive dictionary with keys as typed: rebuild it with normalised keys
                 s.Lighting.GameThemes = Obso.HwAssistant.Sdk.Lighting.GameThemes.Normalize(s.Lighting.GameThemes);
                 // Upgrading from CPU Mode: keep the features those users already had, which are
