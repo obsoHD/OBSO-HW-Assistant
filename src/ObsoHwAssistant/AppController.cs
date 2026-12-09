@@ -24,6 +24,7 @@ public sealed class AppController : IDisposable
     public SensorService Sensors { get; } = new();
     /// <summary>Hidden window for display on/off notifications and global hotkeys.</summary>
     public SystemWindow SystemWindow { get; } = new();
+    public HotkeyManager Hotkeys { get; }
     public GameInfo? Game { get; private set; }
     public DateTime? GameStartedUtc { get; private set; }
 
@@ -57,6 +58,7 @@ public sealed class AppController : IDisposable
         Discord = new DiscordModule(this);
         // Core first (monitoring, lighting, fans), then the extras
         Modules = [Monitoring, Lighting, Fans, Cpu, Discord];
+        Hotkeys = new HotkeyManager(this);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SampleSeconds) };
         _timer.Tick += async (_, _) => await TickAsync();
     }
@@ -65,6 +67,7 @@ public sealed class AppController : IDisposable
     {
         foreach (var m in Modules)
             if (IsEnabled(m)) Start(m);
+        Hotkeys.Apply();
         ModulesChanged?.Invoke(); // the window and tray may already exist: let them pick up the modules
         await Task.Run(Games.RefreshRoots);
         await TickAsync();
@@ -78,6 +81,7 @@ public sealed class AppController : IDisposable
     {
         Settings.Modules[m.Id] = on;
         if (on) Start(m); else Stop(m);
+        Hotkeys.Apply();
         SettingsEdited();
         ModulesChanged?.Invoke();
     }
