@@ -1,6 +1,6 @@
 # Builds the app's brand assets from the master logo (docs/assets/obso-logo.png):
 #   src/ObsoHwAssistant/Assets/obso-logo.png  - sidebar / About logo (160 px tall)
-#   src/ObsoHwAssistant/Assets/app.ico        - exe and window icon (16-256 px, PNG-compressed entries)
+#   (app.ico is built by tools/make-app-icon.py)
 # Pass -Source to rebuild the master from a larger original first.
 param([string]$Source)
 
@@ -33,26 +33,6 @@ try {
     # Sidebar / About logo
     $h = 160; $w = [int]($logo.Width * $h / $logo.Height)
     $b = Resize $logo $w $h; Save-Png $b (Join-Path $assets 'obso-logo.png'); $b.Dispose()
-
-    # Icon: logo centred on a square transparent canvas
-    $sizes = 16, 24, 32, 48, 64, 128, 256
-    $pngs = foreach ($s in $sizes) {
-        $ih = $s; $iw = [int]($logo.Width * $ih / $logo.Height)
-        $bmp = Resize $logo $iw $ih $s $s
-        $ms = New-Object System.IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
-        , $ms.ToArray()
-    }
-    $out = New-Object System.IO.MemoryStream; $bw = New-Object System.IO.BinaryWriter $out
-    $bw.Write([uint16]0); $bw.Write([uint16]1); $bw.Write([uint16]$sizes.Count)
-    $offset = 6 + 16 * $sizes.Count
-    for ($i = 0; $i -lt $sizes.Count; $i++) {
-        $s = $sizes[$i]; $dim = if ($s -ge 256) { 0 } else { $s }
-        $bw.Write([byte]$dim); $bw.Write([byte]$dim); $bw.Write([byte]0); $bw.Write([byte]0)
-        $bw.Write([uint16]1); $bw.Write([uint16]32); $bw.Write([uint32]$pngs[$i].Length); $bw.Write([uint32]$offset)
-        $offset += $pngs[$i].Length
-    }
-    foreach ($p in $pngs) { $bw.Write($p) }
-    [System.IO.File]::WriteAllBytes((Join-Path $assets 'app.ico'), $out.ToArray())
 }
 finally { $logo.Dispose() }
 Write-Host "Brand assets written to $assets"
