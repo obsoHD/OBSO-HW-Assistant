@@ -51,7 +51,9 @@ so most CPUs, GPUs and motherboards work out of the box.
 
 ## Lighting
 
-- **54 themes in 7 groups**: OBSO, Nature, Ambient, Party, Neon, Seasonal and Sensor. Fireplace,
+- **Every part can differ**: one theme can paint the keyboard solid red, run gold comets around the
+  fans and make the GPU beat, instead of every device showing the same thing.
+- **55 themes in 7 groups**: OBSO, Nature, Ambient, Party, Neon, Seasonal and Sensor. Fireplace,
   Thunderstorm, Ocean, Aurora, Starry Night, Lava Lamp, Disco Fever, Popcorn, Fireworks, Synthwave,
   Matrix, Christmas Lights and more.
 - **25 effects**: classics (static, breathing, cycle, wave, rainbow), nature (fire, candle, lightning,
@@ -62,7 +64,12 @@ so most CPUs, GPUs and motherboards work out of the box.
   test suite checks this for each one.
 - **Bring your own**: import a theme file or download one from a link. Themes are plain data, so a
   theme can't run anything on your PC. Make your own with [docs/themes.md](docs/themes.md).
-- **Device detection**: shows which supported RGB devices are plugged in.
+- **One light engine**: a single background thread paints every device, at 30 fps for animations
+  and twice a second for still colours, and allocates no memory per frame. Lights go off when the PC
+  sleeps (and, if you like, when it's locked).
+- **No fighting over devices**: if SignalRGB, Synapse, iCUE, Armoury Crate or OpenRGB is using a
+  device, the app leaves it alone and tells you which program to close, instead of both flickering.
+- **Device detection**: shows which supported RGB devices are plugged in and what state each is in.
 
 <p align="center">
   <img src="docs/assets/screenshots/effects.png" alt="Every built-in theme on a 48-LED strip, time running downwards" width="760"><br>
