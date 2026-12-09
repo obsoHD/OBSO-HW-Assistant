@@ -23,7 +23,7 @@
                 <StackPanel DockPanel.Dock="Bottom">
                     <Border x:Name="ModeCardSide" Style="{StaticResource CardBorder}" Padding="12,10">
                         <StackPanel>
-                            <TextBlock Text="Current mode" Style="{StaticResource Hint}"/>
+                            <TextBlock Text="CPU MODE" Style="{StaticResource Caption}"/>
                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                                 <Ellipse x:Name="SideModeDot" Width="9" Height="9" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="SideModeText" FontWeight="SemiBold" Margin="8,0,0,0"/>
@@ -33,7 +33,7 @@
                     </Border>
                 </StackPanel>
                 <StackPanel>
-                    <StackPanel x:Name="NavList"/>
+                    <StackPanel x:Name="NavList" AutomationProperties.Name="Pages"/>
                     <RadioButton x:Name="NavSettings" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" Content="Settings"/>
                 </StackPanel>
             </DockPanel>
