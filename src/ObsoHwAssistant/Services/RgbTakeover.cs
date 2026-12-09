@@ -16,7 +16,7 @@ namespace ObsoHwAssistant.Services;
 /// thread or the app's shared tick. Every call that talks to services or processes runs on the pool.
 /// </para>
 /// </summary>
-public sealed class RgbTakeover
+public sealed class RgbTakeover : IDisposable
 {
     readonly AppController _app;
     readonly WindowsServiceControl _services = new();
@@ -148,6 +148,8 @@ public sealed class RgbTakeover
             finally { Volatile.Write(ref _keepOffBusy, 0); }
         });
     }
+
+    public void Dispose() => _set.Dispose();
 
     void PutInSettings(TakeoverRecord record)
     {

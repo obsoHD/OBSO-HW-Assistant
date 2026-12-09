@@ -273,7 +273,7 @@ public static class Takeovers
     /// <summary>
     /// True if <paramref name="path"/> may be started again for <paramref name="processName"/>: a fully
     /// qualified local path to "&lt;processName&gt;.exe" inside one of <paramref name="roots"/> (the app
-    /// passes Program Files, Program Files (x86) and ProgramData), with nothing relative, no "..", no
+    /// passes Program Files and Program Files (x86) only: anyone can create folders in ProgramData), with nothing relative, no "..", no
     /// network share and none of <c>" , ; %</c> or wildcards. It is still launched without admin rights,
     /// and the app checks for links along the path right before launching.
     /// </summary>
@@ -449,54 +449,74 @@ public sealed class TakeoverRunner(IServiceControl services, IProcessControl pro
 }
 
 /// <summary>
-/// The takeovers in force, shared by the keep-off guard (a background task) and hand-back. One lock
-/// covers both: keep-off works on the records under it, and a hand-back takes its record out under it
-/// <b>before</b> restoring anything, so the guard can never stop a service that is being handed back.
-/// A hand-back that fails puts the record back.
+/// The takeovers in force, shared by the keep-off guard (a background task), hand-back and the UI.
+/// Two locks with different jobs:
+/// <list type="bullet">
+/// <item>the list lock guards only the list and is never held while a service or process is touched,
+/// so <see cref="Put"/>, <see cref="Snapshot"/> and the like return at once, even on the UI thread
+/// while a guard pass is stopping a service;</item>
+/// <item>the pass gate keeps a hand-back and a keep-off pass from overlapping. A hand-back takes its
+/// record out of the list <b>first</b>, then waits for a pass in progress to finish, so the guard can
+/// never stop a service that is being started again. A keep-off pass that finds a hand-back running
+/// skips its turn instead of waiting (the next poll comes in ~15 s).</item>
+/// </list>
+/// A hand-back that fails puts the record back, so it can be tried again.
 /// </summary>
-public sealed class TakeoverSet(TakeoverRunner runner, KeepOffGuard? guard = null)
+public sealed class TakeoverSet(TakeoverRunner runner, KeepOffGuard? guard = null) : IDisposable
 {
-    readonly Lock _gate = new();
+    readonly Lock _list = new();
+    readonly SemaphoreSlim _pass = new(1, 1);
     readonly KeepOffGuard _guard = guard ?? new KeepOffGuard();
     readonly List<TakeoverRecord> _active = [];
 
     /// <summary>A copy of the records in force.</summary>
-    public IReadOnlyList<TakeoverRecord> Snapshot() { lock (_gate) return [.. _active]; }
+    public IReadOnlyList<TakeoverRecord> Snapshot() { lock (_list) return [.. _active]; }
 
     /// <summary>True if the keep-off guard has anything to watch (Dynamic Lighting isn't watched).</summary>
-    public bool HasWatched { get { lock (_gate) return _active.Any(r => !r.IsDynamicLighting); } }
+    public bool HasWatched { get { lock (_list) return _active.Any(r => !r.IsDynamicLighting); } }
 
     /// <summary>Replaces everything (settings loaded).</summary>
     public void Reset(IEnumerable<TakeoverRecord> records)
     {
-        lock (_gate) { _active.Clear(); _active.AddRange(records); }
+        lock (_list) { _active.Clear(); _active.AddRange(records); }
     }
 
-    /// <summary>Adds a record, or replaces the one for the same app.</summary>
+    /// <summary>Adds a record, or replaces the one for the same app. Never waits for a keep-off pass.</summary>
     public void Put(TakeoverRecord record)
     {
-        lock (_gate)
+        lock (_list)
         {
             int i = _active.FindIndex(r => r.App == record.App);
             if (i >= 0) _active[i] = record; else _active.Add(record);
         }
     }
 
-    public void Remove(TakeoverRecord record) { lock (_gate) _active.Remove(record); }
+    public void Remove(TakeoverRecord record) { lock (_list) _active.Remove(record); }
 
-    /// <summary>Runs the keep-off guard over the records in force (see <see cref="TakeoverRunner.KeepOff"/>).</summary>
+    /// <summary>
+    /// One keep-off pass over a snapshot of the records in force (see <see cref="TakeoverRunner.KeepOff"/>).
+    /// Skipped (returns nothing) while a hand-back is running. Can block for seconds: background only.
+    /// </summary>
     public IReadOnlyList<string> KeepOff(IReadOnlyList<RunningProcess> running, DateTime nowUtc)
     {
-        lock (_gate) return runner.KeepOff(_active.Where(r => !r.IsDynamicLighting).ToList(), running, _guard, nowUtc);
+        if (!_pass.Wait(0)) return [];
+        try
+        {
+            List<TakeoverRecord> watched;
+            lock (_list) watched = _active.Where(r => !r.IsDynamicLighting).ToList();
+            lock (_guard) return runner.KeepOff(watched, running, _guard, nowUtc);
+        }
+        finally { _pass.Release(); }
     }
 
     /// <summary>
-    /// Hands <paramref name="record"/> back: out of the set first (waiting for a keep-off pass in
-    /// progress), then restored; back into the set if anything failed, so it can be tried again.
+    /// Hands <paramref name="record"/> back: out of the list first, then (once a keep-off pass in
+    /// progress has finished) restored; back into the list if anything failed. Can block for seconds.
     /// </summary>
     public HandBackResult HandBack(TakeoverRecord record)
     {
-        lock (_gate) _active.Remove(record);
+        lock (_list) _active.Remove(record);
+        _pass.Wait();
         HandBackResult result;
         try { result = runner.HandBack(record); }
         catch
@@ -504,9 +524,12 @@ public sealed class TakeoverSet(TakeoverRunner runner, KeepOffGuard? guard = nul
             Put(record);
             throw;
         }
+        finally { _pass.Release(); }
         if (result.Errors.Count > 0) Put(record);
         return result;
     }
+
+    public void Dispose() => _pass.Dispose();
 }
 
 /// <summary>
