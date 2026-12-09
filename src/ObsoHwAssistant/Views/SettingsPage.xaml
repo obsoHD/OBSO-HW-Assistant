@@ -21,6 +21,14 @@
                 </StackPanel>
             </Border>
 
+            <Border x:Name="HotkeysCard" Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+                <StackPanel>
+                    <TextBlock Text="Hotkeys" Style="{StaticResource H2}"/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,4" TextWrapping="Wrap" Text="Work everywhere in Windows. Click a box and press the new shortcut (with Ctrl, Alt or Win)."/>
+                    <StackPanel x:Name="HotkeyList"/>
+                </StackPanel>
+            </Border>
+
             <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
                 <StackPanel>
                     <TextBlock Text="Sensors" Style="{StaticResource H2}"/>
