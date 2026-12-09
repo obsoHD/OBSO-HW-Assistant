@@ -552,17 +552,42 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     void OnDeviceFailed(ILightingDevice device, Exception e) =>
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
-            // The engine already detached it.
-            foreach (var (id, d) in _open.Where(p => ReferenceEquals(p.Value, device)).ToList())
-            {
-                _open.Remove(id);
-                _openEntries.Remove(id);
-                _failed[id] = e.Message;
-                PublishFanHubs();
-                _worker.Post(() => DisposeQuietly(d));
-            }
+            // The engine already detached it. A device that stopped itself for safety was dropped on its
+            // first failed frame; DropTripped may also have got to it first, in which case it is no longer in _open.
+            foreach (var id in _open.Where(p => ReferenceEquals(p.Value, device)).Select(p => p.Key).ToList())
+                MarkFailed(id, device is ISafetyTrip { TripReason: { } why } ? why : e.Message, device is ISafetyTrip { TripReason: not null });
             DevicesChanged?.Invoke();
         });
+
+    /// <summary>
+    /// UI thread, every tick: lets go of open devices that stopped themselves for safety (the LINK
+    /// hub's cooling guard). The guard also runs on its own timer while the lights are paused (locked,
+    /// screen off, switched off), when no frame would ever fail and tell the engine, so without this
+    /// poll the device would keep showing as lit. Reading <see cref="ISafetyTrip.TripReason"/> never
+    /// waits on the device.
+    /// </summary>
+    void DropTripped()
+    {
+        List<(string Id, string Why)>? tripped = null;
+        foreach (var (id, device) in _open)
+            if (device is ISafetyTrip { TripReason: { } why }) (tripped ??= []).Add((id, why));
+        if (tripped is null) return;
+        foreach (var (id, why) in tripped) MarkFailed(id, why, safetyTrip: true);
+        DevicesChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// UI thread: stops using a device that failed or stopped itself, disposes it in the background and
+    /// shows it as Failed with <paramref name="reason"/>. Connect skips failed devices, so it is not
+    /// reopened by a rescan; only switching it off and on again (<see cref="SetEnabled"/>) clears that.
+    /// </summary>
+    void MarkFailed(string id, string reason, bool safetyTrip)
+    {
+        string name = _openEntries.TryGetValue(id, out var entry) ? $"{entry.Vendor} {entry.Product}" : id;
+        Close(id); // out of the engine (a no-op if it already dropped it), fan control lets go, then dispose
+        _failed[id] = reason;
+        if (safetyTrip) App.Notify($"{name}: {reason}");
+    }
 
     /// <summary>
     /// Why the lights are dark right now, if they are: asleep, locked (if the user wants that), or the
@@ -744,6 +769,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     public override void OnTick()
     {
+        DropTripped();
         ApplySchedule();
         ApplyGameTheme();
         if (EffectiveTheme is { } t) _engine?.SetSensor(SensorFor(t));

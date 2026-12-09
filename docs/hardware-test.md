@@ -63,6 +63,8 @@ The hub is now `preview`. Still to check, with a **powered** fan and the hub lit
    switch instead).
 3. Cooling guard: unplug a spinning fan's power while lit. Within a few seconds the hub should go back
    to its own fan curves and Lighting should show the device as failed with a "Cooling guard" message.
+   Repeat with the lights switched off (tray menu) or the screen locked: the hub should still go back
+   and show as failed within a few seconds, without the lights coming back on.
 
 Limits of the guard: it only notices a fan that nearly stops (or stops reporting). If software mode
 pins the fans at a fixed duty instead of following the curves, it won't notice; check that by warming

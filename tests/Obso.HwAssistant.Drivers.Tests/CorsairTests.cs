@@ -803,6 +803,77 @@ public class CorsairTests
     }
 
     [Fact]
+    public void Slow_checks_are_counted_per_fan()
+    {
+        // Channel 1 (A) and channel 2 (B) each bad once in turn: no fan was bad twice in a row.
+        var sim = TypicalHub();
+        sim.Rpm = Rpm(null, 1200, 1100);
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        Assert.Equal(2, hub.WatchedFans);
+        for (int i = 0; i < 3; i++)
+        {
+            sim.Rpm = Rpm(null, 100, 1100);
+            Assert.True(hub.CheckCooling());
+            sim.Rpm = Rpm(null, 1200, 100);
+            Assert.True(hub.CheckCooling());
+        }
+        Assert.False(hub.CoolingTripped);
+
+        // A bad twice in a row trips, B being fine meanwhile. (A was good on the last check, so this starts at 0.)
+        sim.Rpm = Rpm(null, 100, 1100);
+        Assert.True(hub.CheckCooling());
+        Assert.False(hub.CheckCooling());
+        Assert.True(hub.CoolingTripped);
+        Assert.Contains("the fan on hub channel 1 went from 1200 rpm to 100 rpm", hub.TripReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Failed_speed_read_leaves_the_slow_counts_alone()
+    {
+        var sim = TypicalHub();
+        sim.Rpm = Rpm(null, 1200);
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+
+        // A failed read doesn't count as a slow check...
+        sim.FailRpmReads = 1;
+        Assert.True(hub.CheckCooling());
+        sim.Rpm = Rpm(null, 100);
+        Assert.True(hub.CheckCooling()); // first bad check
+        Assert.False(hub.CoolingTripped);
+
+        // ...nor does it reset one: bad, failed read, bad is still two bad checks in a row.
+        sim.FailRpmReads = 1;
+        Assert.True(hub.CheckCooling());
+        Assert.False(hub.CheckCooling());
+        Assert.True(hub.CoolingTripped);
+        Assert.Contains("hub channel 1", hub.TripReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Trip_is_surfaced_through_ISafetyTrip()
+    {
+        var sim = TypicalHub();
+        sim.Rpm = Rpm(null, 1200);
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        var trip = Assert.IsAssignableFrom<ISafetyTrip>(hub); // what the app polls
+        Assert.Null(trip.TripReason);
+
+        sim.Rpm = Rpm(null, 0);
+        Assert.True(hub.CheckCooling());
+        Assert.Null(hub.TripReason);
+        Assert.False(hub.CheckCooling());
+
+        var e = Assert.Throws<IOException>(hub.Flush);
+        Assert.Equal(e.Message, trip.TripReason);
+        Assert.StartsWith("Cooling guard:", trip.TripReason, StringComparison.Ordinal);
+        // The hub was already handed back when the reason became visible.
+        Assert.Equal(ModeHardware, sim.Commands(CmdSetProperty).Last()[ArgsOffset + 2]);
+    }
+
+    [Fact]
     public void Curve_ramping_a_fan_down_does_not_trip()
     {
         var sim = TypicalHub();
@@ -973,6 +1044,8 @@ public class CorsairTests
         while (!hub.CoolingTripped && DateTime.UtcNow < until) Thread.Sleep(10);
 
         Assert.True(hub.CoolingTripped);
+        // What the app polls while lighting is paused: the trip is visible without any Flush.
+        Assert.StartsWith("Cooling guard: the fan on hub channel 1", hub.TripReason, StringComparison.Ordinal);
         hub.Dispose();
         Assert.Equal(ModeHardware, sim.Commands(CmdSetProperty).Last()[ArgsOffset + 2]);
     }

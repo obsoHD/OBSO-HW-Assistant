@@ -95,6 +95,8 @@ engine thread, every frame:  for each device → for each zone → effect.Render
 - Animated looks run at the configured fps (default 30); still ones (static, sensor) twice a second.
 - No devices attached → no thread.
 - A device that fails `MaxFailures` frames in a row is dropped and reported; the others keep going.
+  A device that stopped itself for safety (`ISafetyTrip.TripReason` set) is dropped on its first
+  failed frame.
 - `Pause(blackout)` on sleep, lock, screen off or "lights off", `Resume()` when none of those
   applies any more (the Lighting module decides from all of them together).
 - Brightness is theme × `MasterBrightness` × `GlobalBrightness` (the dimming schedule) × the
@@ -527,9 +529,13 @@ this itself (`LinkHubDevice`):
   if they can't be read at all. Fans at or below 300 rpm then (unpowered) are not watched.
 - Every couple of seconds (from `Flush`, and from a timer while no frames are sent) it reads the speeds
   again. A watched fan that reads 0, has no reading, or is below 300 rpm (or 60 % of its starting
-  speed, if lower) on two checks in a row, or three failed reads in a row, hands the hub back to
-  hardware mode; `Flush` then throws with the reason, so the engine drops the device and the Lighting
-  page shows it.
+  speed, if lower) on two checks in a row (counted per fan: two fans each bad once don't add up),
+  or three failed reads in a row (a failed read leaves the per-fan counts alone), hands the hub back
+  to hardware mode and sets `TripReason` (`ISafetyTrip`). `Flush` then throws with the reason, so the
+  engine drops the device on that first frame. While lighting is paused no frame is sent, so the
+  Lighting module also polls `TripReason` on its UI tick (every 3 s, never waiting on the hub) and
+  drops a tripped device itself. Either way the device shows as failed with the reason, a notice is
+  shown, and it is not reopened on rescans until the user switches it off and on.
 - A refusal is a `DeviceRefusedException` from `Open`: shown as failed with its reason and not retried
   on each rescan. A refused hub that was never switched is left as it was found.
 
