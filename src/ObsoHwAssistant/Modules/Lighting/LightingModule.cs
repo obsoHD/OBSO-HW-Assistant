@@ -29,6 +29,8 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     volatile IReadOnlyList<RgbApp> _conflicts = [];
     IReadOnlyList<RgbApp> _shownConflicts = [];
     int _ticks;
+    // Set from SystemEvents' thread: lighting resumes only when the PC is both awake and unlocked.
+    volatile bool _suspended, _locked;
 
     public ThemeLibrary Library { get; } = new();
     public List<FoundDevice> Devices { get; private set; } = [];
@@ -57,9 +59,17 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
-        _engine?.Dispose(); // stops the thread before the devices go away
+        var engine = _engine;
         _engine = null;
-        CloseAll();
+        engine?.Dispose(); // stops the thread before the devices go away
+        if (engine is null || engine.Stopped) CloseAll();
+        else
+        {
+            // A device is stuck in a write and the thread is still in it: disposing now would pull
+            // the device out from under it. Leave them; the process is going away anyway.
+            Trace.TraceWarning("Lighting engine didn't stop in time; leaving {0} device(s) open.", _open.Count);
+            _open.Clear();
+        }
         Devices = [];
     }
 
@@ -92,6 +102,22 @@ public sealed class LightingModule(AppController app) : AppModule(app)
                 if (driver.Open(d.Entry, d.Device) is { } device) { _open[id] = device; _engine.Attach(device); }
             }
             catch (Exception e) { _failed[id] = e.Message; }
+        }
+    }
+
+    /// <summary>
+    /// Lets go of every open device that a running RGB program now wants, so the two don't fight;
+    /// it then shows as Blocked until that program is closed.
+    /// </summary>
+    void ReleaseBlocked(IReadOnlyList<RgbApp> running)
+    {
+        if (_engine is null) return;
+        foreach (var d in Devices)
+        {
+            if (!_open.TryGetValue(d.Entry.Id, out var device) || RgbConflicts.For(d.Entry, running).Count == 0) continue;
+            _engine.Detach(device); // waits out a frame in progress, so disposing next is safe
+            _open.Remove(d.Entry.Id);
+            try { device.Dispose(); } catch (Exception) { /* closing is best effort */ }
         }
     }
 
@@ -128,14 +154,28 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Suspend) _engine?.Pause(blackout: true);
-        else if (e.Mode == PowerModes.Resume) { _engine?.Resume(); Application.Current?.Dispatcher.BeginInvoke(() => _ = RescanAsync()); }
+        if (e.Mode == PowerModes.Suspend) { _suspended = true; _engine?.Pause(blackout: true); }
+        else if (e.Mode == PowerModes.Resume)
+        {
+            _suspended = false;
+            // Waking up to the lock screen: stay dark until the user unlocks.
+            if (!(_locked && App.Settings.Lighting.OffWhenLocked)) _engine?.Resume();
+            Application.Current?.Dispatcher.BeginInvoke(() => _ = RescanAsync());
+        }
     }
 
     void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
     {
-        if (e.Reason is SessionSwitchReason.SessionLock && App.Settings.Lighting.OffWhenLocked) _engine?.Pause(blackout: true);
-        else if (e.Reason is SessionSwitchReason.SessionUnlock) _engine?.Resume();
+        if (e.Reason is SessionSwitchReason.SessionLock)
+        {
+            _locked = true;
+            if (App.Settings.Lighting.OffWhenLocked) _engine?.Pause(blackout: true);
+        }
+        else if (e.Reason is SessionSwitchReason.SessionUnlock)
+        {
+            _locked = false;
+            if (!_suspended) _engine?.Resume();
+        }
     }
 
     static IReadOnlyList<RgbApp> FindConflicts()
@@ -158,6 +198,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         if (!now.SequenceEqual(_shownConflicts))
         {
             _shownConflicts = now;
+            ReleaseBlocked(now); // a program was started: let it have the devices it wants
             Connect(); // a program was closed: devices it held are free now
             DevicesChanged?.Invoke();
         }
