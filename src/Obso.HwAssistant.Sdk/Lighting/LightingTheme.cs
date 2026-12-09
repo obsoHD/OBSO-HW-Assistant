@@ -254,7 +254,21 @@ public static partial class ThemeFile
         s = (s ?? "").Trim();
         if (required && s.Length == 0) throw new ThemeException($"Theme {field} is required.");
         if (s.Length > max) throw new ThemeException($"Theme {field} is longer than {max} characters.");
-        if (s.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)) throw new ThemeException($"Theme {field} contains control or formatting characters.");
+        if (FindForbiddenChar(s) is { } bad) throw new ThemeException($"Theme {field} contains {Describe(bad)}, which isn't allowed.");
         return s;
     }
+
+    /// <summary>
+    /// The first character not allowed in display text: control characters and invisible formatting
+    /// characters (bidi overrides and isolates, soft hyphen, zero-width space...). U+200D, the zero-width
+    /// joiner that emoji sequences need, is allowed.
+    /// </summary>
+    public static char? FindForbiddenChar(string s)
+    {
+        foreach (var c in s)
+            if (c != '\u200D' && (char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)) return c;
+        return null;
+    }
+
+    public static string Describe(char c) => $"the character U+{(int)c:X4}";
 }
