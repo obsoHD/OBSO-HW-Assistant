@@ -105,6 +105,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         _screenOff = !App.SystemWindow.ScreenOn;
         lock (_darkGate) _darkApplied = null;
         UpdateDark();
+        ApplySchedule();
         _ = RescanAsync();
     }
 
@@ -394,6 +395,30 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         UpdateDark();
     }
 
+    /// <summary>
+    /// Sets the engine's global brightness from the dimming schedule. Runs every tick (3 s), which is
+    /// soon enough for a schedule in minutes, and when the schedule is edited.
+    /// </summary>
+    void ApplySchedule()
+    {
+        if (_engine is not { } engine) return;
+        var s = App.Settings.Lighting;
+        double b = 1;
+        if (s.DimEnabled && DimSchedule.TryParseTime(s.DimFrom, out var from) && DimSchedule.TryParseTime(s.DimUntil, out var until))
+            b = new DimSchedule(from, until).BrightnessAt(TimeOnly.FromDateTime(DateTime.Now), Math.Clamp(s.DimPercent, 0, 100) / 100.0);
+        engine.GlobalBrightness = b;
+    }
+
+    /// <summary>True while the dimming schedule is dimming the lights.</summary>
+    public bool IsDimmed => _engine is { } e && e.GlobalBrightness < 1;
+
+    /// <summary>The dimming schedule was edited (UI thread).</summary>
+    public void ScheduleChanged()
+    {
+        App.SettingsEdited();
+        ApplySchedule();
+    }
+
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Suspend) { _suspended = true; UpdateDark(); }
@@ -433,6 +458,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     public override void OnTick()
     {
+        ApplySchedule();
         if (ActiveTheme is { } t) _engine?.SetSensor(SensorFor(t));
         var now = _conflicts;
         if (!now.SequenceEqual(_shownConflicts))

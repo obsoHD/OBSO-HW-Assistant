@@ -35,6 +35,7 @@ public sealed class LightingEngine : IDisposable
         public readonly ILightingDevice Device = device;
         public readonly Rgb[][] Buffers = buffers;
         public int Failures;
+        public double Brightness = 1; // per device, 0..1; written from any thread with Volatile
     }
 
     readonly object _gate = new();
@@ -52,6 +53,7 @@ public sealed class LightingEngine : IDisposable
     volatile bool _paused;
     volatile bool _blackoutPending;
     double _master = 1;
+    double _global = 1;
     int _fps = 30;
 
     long _frames;
@@ -65,6 +67,39 @@ public sealed class LightingEngine : IDisposable
     {
         get => Volatile.Read(ref _master);
         set { Volatile.Write(ref _master, Math.Clamp(value, 0, 1)); _wake.Set(); }
+    }
+
+    /// <summary>
+    /// Global brightness 0..1, e.g. a night-time dimming schedule. Multiplies the theme's brightness,
+    /// <see cref="MasterBrightness"/> and each device's own brightness. Safe to set from any thread.
+    /// </summary>
+    public double GlobalBrightness
+    {
+        get => Volatile.Read(ref _global);
+        set
+        {
+            var v = Math.Clamp(double.IsNaN(value) ? 1 : value, 0, 1);
+            if (Volatile.Read(ref _global) == v) return;
+            Volatile.Write(ref _global, v);
+            _wake.Set();
+        }
+    }
+
+    /// <summary>
+    /// Sets one attached device's brightness, 0..1 (default 1), on top of the theme and global
+    /// brightness. Safe from any thread. Returns false if the device isn't attached.
+    /// </summary>
+    public bool SetDeviceBrightness(ILightingDevice device, double brightness)
+    {
+        var v = Math.Clamp(double.IsNaN(brightness) ? 1 : brightness, 0, 1);
+        foreach (var slot in _slots)
+        {
+            if (!ReferenceEquals(slot.Device, device)) continue;
+            Volatile.Write(ref slot.Brightness, v);
+            _wake.Set();
+            return true;
+        }
+        return false;
     }
 
     /// <summary>Raised on the engine thread when a device is dropped after repeated errors.</summary>
@@ -167,7 +202,7 @@ public sealed class LightingEngine : IDisposable
         var theme = _theme;
         double sensorRaw = BitConverter.Int64BitsToDouble(Interlocked.Read(ref _sensorBits));
         double? sensor = double.IsNaN(sensorRaw) ? null : sensorRaw;
-        double master = Volatile.Read(ref _master);
+        double master = Volatile.Read(ref _master) * Volatile.Read(ref _global);
         long started = Stopwatch.GetTimestamp();
         List<(ILightingDevice, Exception)>? dropped = null; // allocated only when a device is dropped
 
@@ -178,7 +213,7 @@ public sealed class LightingEngine : IDisposable
                 try
                 {
                     var look = theme?.LookFor(slot.Device.Kind) ?? ThemeLook.Off;
-                    var frame = new EffectFrame(time, look.Colors, look.Speed, look.Brightness * master, sensor, look.Intensity);
+                    var frame = new EffectFrame(time, look.Colors, look.Speed, look.Brightness * master * Volatile.Read(ref slot.Brightness), sensor, look.Intensity);
                     for (int z = 0; z < slot.Buffers.Length; z++)
                     {
                         var buf = slot.Buffers[z];
