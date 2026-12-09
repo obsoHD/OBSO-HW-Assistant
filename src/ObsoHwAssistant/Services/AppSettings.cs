@@ -1,0 +1,111 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ObsoHwAssistant.Services;
+
+public enum DiscordActivityKind { Playing, Listening, Watching, Competing }
+
+/// <summary>
+/// One saved status on the "message board". Discord shows it as
+/// "&lt;you&gt; is {Kind} {Headline}" in the member list, e.g. "Listening to a meeting".
+/// </summary>
+public sealed class DiscordStatus
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public DiscordActivityKind Kind { get; set; } = DiscordActivityKind.Playing;
+    public string Headline { get; set; } = "";
+    public string Message { get; set; } = "";
+    public string LargeImageUrl { get; set; } = "";
+    public string LargeImageText { get; set; } = "";
+    public string SmallImageUrl { get; set; } = "";
+    public string SmallImageText { get; set; } = "";
+    public bool ShowElapsed { get; set; } = true;
+    public string Button1Label { get; set; } = "";
+    public string Button1Url { get; set; } = "";
+    public string Button2Label { get; set; } = "";
+    public string Button2Url { get; set; } = "";
+
+    public static string Verb(DiscordActivityKind k) => k switch
+    {
+        DiscordActivityKind.Listening => "Listening to",
+        DiscordActivityKind.Watching => "Watching",
+        DiscordActivityKind.Competing => "Competing in",
+        _ => "Playing",
+    };
+
+    public string Title => $"{Verb(Kind)} {(string.IsNullOrWhiteSpace(Headline) ? "…" : Headline)}";
+}
+
+public sealed class DiscordSettings
+{
+    public bool Enabled { get; set; }
+    public string ApplicationId { get; set; } = "";
+    public List<DiscordStatus> Statuses { get; set; } = new();
+    /// <summary>The status that's live; null = nothing shown (unless a game is running).</summary>
+    public string? ActiveId { get; set; }
+
+    /// <summary>While the game detector sees a game, show "Playing &lt;game&gt;" instead of the active status.</summary>
+    public bool ShowGames { get; set; } = true;
+    public string GameMessage { get; set; } = "";
+    public bool GameArtwork { get; set; } = true;
+
+    public DiscordStatus? Active => Statuses.FirstOrDefault(s => s.Id == ActiveId);
+
+    public void EnsureDefaults()
+    {
+        if (Statuses.Count > 0) return;
+        Statuses.Add(new DiscordStatus { Kind = DiscordActivityKind.Listening, Headline = "a meeting", Message = "Back soon — text me if it's urgent" });
+        Statuses.Add(new DiscordStatus { Kind = DiscordActivityKind.Watching, Headline = "a movie", Message = "Do not disturb" });
+        Statuses.Add(new DiscordStatus { Kind = DiscordActivityKind.Competing, Headline = "deadlines", Message = "Working, will reply later" });
+        ActiveId = Statuses[0].Id;
+    }
+}
+
+public sealed class AppSettings
+{
+    public bool AutoGamePower { get; set; } = true;
+    public List<string> ExtraGames { get; set; } = new();
+    public List<string> IgnoreGames { get; set; } = new();
+    public DiscordSettings Discord { get; set; } = new();
+
+    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ObsoHwAssistant");
+    static string FilePath => Path.Combine(Folder, "settings.json");
+
+    static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    /// <summary>Settings folder of the app before it was renamed from CPU Mode.</summary>
+    static string LegacyFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CpuMode", "settings.json");
+
+    public static AppSettings Load()
+    {
+        try
+        {
+            if (!File.Exists(FilePath) && File.Exists(LegacyFilePath))
+            {
+                Directory.CreateDirectory(Folder);
+                File.Copy(LegacyFilePath, FilePath);
+            }
+            if (File.Exists(FilePath) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) is { } s)
+            {
+                s.Discord.EnsureDefaults();
+                return s;
+            }
+        }
+        catch { /* corrupt or old format: fall back to defaults */ }
+        var fresh = new AppSettings();
+        fresh.Discord.EnsureDefaults();
+        return fresh;
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(Folder);
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+    }
+}
