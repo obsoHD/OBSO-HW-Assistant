@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using Obso.HwAssistant.Sdk;
 
 namespace ObsoHwAssistant.Services;
 
@@ -27,6 +28,7 @@ public static class UpdateCheck
     public const string ReleasePageUrl = "https://github.com/obsoHD/OBSO-HW-Assistant/releases/latest";
     public const int MaxBytes = 64 * 1024;
     public static readonly TimeSpan Interval = TimeSpan.FromDays(1);
+    static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     // No redirects at all (the API answers directly), no cookies, no proxy credentials, 10 s in all.
     static readonly HttpClient Http = new(new SocketsHttpHandler
@@ -34,19 +36,24 @@ public static class UpdateCheck
         AllowAutoRedirect = false,
         UseCookies = false,
         Credentials = null,
-        ConnectTimeout = TimeSpan.FromSeconds(10),
+        ConnectTimeout = Timeout,
     })
     {
-        Timeout = TimeSpan.FromSeconds(10),
+        Timeout = Timeout,
         MaxResponseContentBufferSize = MaxBytes,
     };
 
     /// <summary>This build's version as major.minor.patch.</summary>
-    public static Version Current { get; } = Normalize(typeof(UpdateCheck).Assembly.GetName().Version ?? new Version(0, 0, 0));
+    public static Version Current { get; } = ReleaseVersion.Normalize(typeof(UpdateCheck).Assembly.GetName().Version ?? new Version(0, 0, 0));
 
     /// <summary>The latest release's version, or null if the answer had none. Throws on network and HTTP errors.</summary>
-    public static async Task<Version?> FetchLatestAsync(CancellationToken ct = default)
+    public static async Task<Version?> FetchLatestAsync(CancellationToken cancel = default)
     {
+        // One deadline for the whole exchange: HttpClient.Timeout stops at the headers when the body is
+        // streamed (ResponseHeadersRead), so the body read needs its own.
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        cts.CancelAfter(Timeout);
+        var ct = cts.Token;
         using var request = new HttpRequestMessage(HttpMethod.Get, ApiUrl);
         request.Headers.UserAgent.ParseAdd($"OBSO-HW-Assistant/{Current.ToString(3)}");
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -68,19 +75,6 @@ public static class UpdateCheck
         return root.TryGetProperty("tag_name", out var tag) && tag.ValueKind == JsonValueKind.String ? ParseTag(tag.GetString()) : null;
     }
 
-    /// <summary>"v1.2.3", "1.2", "v1.2.3-beta.1" → 1.2.3 / 1.2.0 / 1.2.3; null if it isn't a version.</summary>
-    public static Version? ParseTag(string? tag)
-    {
-        if (string.IsNullOrWhiteSpace(tag) || tag.Length > 64) return null;
-        var t = tag.Trim();
-        if (t.StartsWith('v') || t.StartsWith('V')) t = t[1..];
-        int cut = t.IndexOfAny(['-', '+']);
-        if (cut >= 0) t = t[..cut];
-        return Version.TryParse(t, out var v) ? Normalize(v) : null;
-    }
-
-    public static bool IsNewer(Version latest, Version current) => Normalize(latest) > Normalize(current);
-
-    /// <summary>major.minor.patch, missing parts as 0, revision dropped.</summary>
-    static Version Normalize(Version v) => new(v.Major, Math.Max(0, v.Minor), Math.Max(0, v.Build));
+    public static Version? ParseTag(string? tag) => ReleaseVersion.ParseTag(tag);
+    public static bool IsNewer(Version latest, Version current) => ReleaseVersion.IsNewer(latest, current);
 }

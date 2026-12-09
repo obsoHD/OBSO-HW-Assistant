@@ -234,16 +234,19 @@ public partial class LightingPage : UserControl
         catch (Exception ex) { ShowStatus($"Couldn't open the browser: {ex.Message}", error: true); }
     }
 
-    string? _shownGame;
+    string? _shownGame, _shownGameTheme;
 
     void BuildGames()
     {
         _shownGame = _app.Game?.Exe;
+        _shownGameTheme = Module.GameTheme?.Id;
         var map = _app.Settings.Lighting.GameThemes;
         var running = LightingModule.GameKey(_app.Game?.Exe);
         GameNow.Text = _app.Game is not { } g ? "No game running right now. Start one to add it here, or type its exe name."
             : running is null ? $"Playing {g.Name}."
-            : map.ContainsKey(running) ? $"Playing {g.Name} ({running}.exe): {Module.GameTheme?.Name ?? "its theme"} is on."
+            : map.ContainsKey(running) ? (Module.GameTheme is { } gt
+                ? $"Playing {g.Name} ({running}.exe): {gt.Name} is on."
+                : $"Playing {g.Name} ({running}.exe): you picked another theme, so its game theme is back next time it starts.")
             : $"Playing {g.Name} ({running}.exe). Add it to give it a theme.";
         if (running is not null && !map.ContainsKey(running) && AddGameExe.Text.Length == 0) AddGameExe.Text = running + ".exe";
 
@@ -338,7 +341,7 @@ public partial class LightingPage : UserControl
     {
         if (LightsOnToggle.IsChecked != Module.LightsOn) LightsOnToggle.IsChecked = Module.LightsOn;
         if (_shownActive != Module.ActiveTheme?.Id) BuildGallery();
-        if (_shownGame != _app.Game?.Exe) BuildGames();
+        if (_shownGame != _app.Game?.Exe || _shownGameTheme != Module.GameTheme?.Id) BuildGames();
         UpdateDimStatus();
     }
 

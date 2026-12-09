@@ -28,13 +28,15 @@ public static class RgbConflicts
     [
         new("SignalRGB", ["SignalRgb", "SignalRgbService", "SignalRgbLauncher"], [],
             "Right-click the SignalRGB icon in the tray and choose Exit (closing its window only hides it). " +
-            "To keep it from coming back, turn off \"Start with Windows\" in SignalRGB's settings."),
+            "To keep it from coming back, turn off \"Start with Windows\" in SignalRGB's settings. If SignalRgbService still " +
+            "runs, stop the SignalRGB service in Services (Win+R, services.msc) and set it to Manual."),
         new("OpenRGB", ["OpenRGB"], [],
             "Close OpenRGB: right-click its tray icon and choose Quit, or close its window if it has no tray icon. " +
             "If it starts with Windows, remove it in Task Manager → Startup apps."),
         new("Razer Synapse", ["RazerAppEngine", "Razer Synapse 3", "Razer Synapse Service", "RazerSynapse"], ["Razer"],
-            "Right-click the Razer Synapse icon in the tray and choose Exit. Turning Chroma effects off isn't enough: " +
-            "Razer devices stay with Synapse while it runs. To stop it starting with Windows, turn it off in Task Manager → Startup apps."),
+            "Quit Razer Synapse from its tray icon. Turning Chroma effects off isn't enough: Razer devices stay with Synapse " +
+            "while it runs, and part of it is a service. Open Services (Win+R, services.msc), stop \"Razer Synapse Service\" " +
+            "(and \"Razer Chroma SDK Service\" if it's listed) and set them to Manual."),
         new("Corsair iCUE", ["iCUE", "Corsair.Service", "CorsairService"], ["Corsair"],
             "Right-click the iCUE icon in the tray and choose Quit. If it comes back, stop the \"Corsair Service\" " +
             "in Services (Win+R, services.msc) and set it to Manual."),
@@ -45,8 +47,8 @@ public static class RgbConflicts
         new("ASRock Polychrome RGB", ["PolychromeRGB", "ASRPolychromeRGB", "AsrPolychrome"], ["ASRock"],
             "Close ASRock Polychrome RGB from its tray icon, and turn it off in Task Manager → Startup apps so it doesn't start again."),
         new("Gigabyte RGB Fusion / Control Center", ["RGBFusion", "AorusEngine", "GigabyteUpdateService"], ["Gigabyte"],
-            "Close RGB Fusion or Gigabyte Control Center from its tray icon. If Task Manager still shows RGBFusion, AorusEngine " +
-            "or GigabyteUpdateService, end them there and turn Gigabyte Control Center off in Task Manager → Startup apps."),
+            "Close RGB Fusion or Gigabyte Control Center from its tray icon and turn it off in Task Manager → Startup apps. " +
+            "If GigabyteUpdateService still runs, stop it in Services (Win+R, services.msc) and set it to Manual."),
         new("Gainward EXPERTool", ["EXPERTool"], ["Gainward"],
             "Close EXPERTool from its tray icon, and turn it off in Task Manager → Startup apps so it doesn't start again."),
     ];

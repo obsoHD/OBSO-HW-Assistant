@@ -309,6 +309,9 @@ public class EngineTests
             Assert.True(app.Advice.Length >= 60, $"{app.Name}: advice is too vague");
             Assert.True(Places.Any(w => app.Advice.Contains(w, StringComparison.Ordinal)), $"{app.Name}: advice doesn't say where");
             Assert.EndsWith(".", app.Advice);
+            // A program that runs as a Windows service doesn't go away from its tray icon alone
+            if (app.Processes.Any(p => p.Contains("Service", StringComparison.OrdinalIgnoreCase)))
+                Assert.True(app.Advice.Contains("services.msc", StringComparison.Ordinal), $"{app.Name}: runs a service but the advice doesn't say to stop it");
         }
     }
 }

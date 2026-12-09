@@ -103,7 +103,7 @@ public sealed class TrayIcon : IDisposable
         _lighting.DropDownItems.Add(new ToolStripMenuItem("Lights on", null, (_, _) => l.SetLightsOn(true)) { Checked = l.LightsOn });
         _lighting.DropDownItems.Add(new ToolStripMenuItem("Lights off", null, (_, _) => l.SetLightsOn(false)) { Checked = !l.LightsOn });
         _lighting.DropDownItems.Add(new ToolStripSeparator());
-        var activeId = l.ActiveTheme?.Id;
+        var activeId = l.EffectiveTheme?.Id; // what the lights show, a game's theme included
         foreach (var t in l.RecentThemes())
         {
             var id = t.Id;
