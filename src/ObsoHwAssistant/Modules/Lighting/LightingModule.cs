@@ -341,10 +341,12 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     /// </summary>
     public static string BlockedText(IReadOnlyList<RgbApp> blocking)
     {
-        var names = string.Join(" and ", blocking.Select(b => b.Name));
-        var steps = blocking.Count == 1 ? blocking[0].Advice : string.Join(" ", blocking.Select(b => $"{b.Name}: {b.Advice}"));
-        return $"{names} {(blocking.Count == 1 ? "is" : "are")} controlling this device, so OBSO HW Assistant leaves it alone. " +
-               $"To light it here: {steps} It's picked up within about 15 seconds.";
+        if (blocking.Count == 1)
+            return $"{blocking[0].Name} is controlling this device, so OBSO HW Assistant leaves it alone. " +
+                   $"To light it here: {blocking[0].Advice} It's picked up within about 15 seconds.";
+        // Several programs: the steps for each are in the banner above the list
+        return $"{string.Join(" and ", blocking.Select(b => b.Name))} are controlling this device, so OBSO HW Assistant leaves it alone. " +
+               "To light it here, close all of them (steps for each are in the box above). It's picked up within about 15 seconds.";
     }
 
     /// <summary>Detected devices with a usable driver that <paramref name="app"/> would fight over.</summary>
