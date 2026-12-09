@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "thermal",
+  "name": "Thermal",
+  "author": "OBSO Digital",
+  "description": "Colour follows CPU temperature: blue when cool, red when hot.",
+  "palette": ["#2979FF", "#00E5FF", "#00E676", "#FFEA00", "#FF1744"],
+  "effect": "sensor",
+  "speed": 0.5,
+  "brightness": 1,
+  "sensor": "cpu.temp",
+  "sensorMin": 35,
+  "sensorMax": 85
+}

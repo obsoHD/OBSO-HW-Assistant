@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "arctic",
+  "name": "Arctic",
+  "author": "OBSO Digital",
+  "description": "Cold blues and white, breathing slowly.",
+  "palette": ["#E8F6FF", "#5CC8FF", "#1F6FEB"],
+  "effect": "breathing",
+  "speed": 0.3,
+  "brightness": 0.9
+}

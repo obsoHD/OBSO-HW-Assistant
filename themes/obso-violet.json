@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "obso-violet",
+  "name": "OBSO Violet",
+  "author": "OBSO Digital",
+  "description": "The OBSO shield glow: deep violet flowing into ultraviolet.",
+  "palette": ["#3A0CA3", "#7B2CFF", "#B57BFF", "#7B2CFF"],
+  "effect": "wave",
+  "speed": 0.35,
+  "brightness": 1
+}

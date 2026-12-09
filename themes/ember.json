@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "ember",
+  "name": "Ember",
+  "author": "OBSO Digital",
+  "description": "Coals and flame drifting across the case.",
+  "palette": ["#4A0A00", "#FF3D00", "#FF9100", "#FFC400"],
+  "effect": "wave",
+  "speed": 0.45,
+  "brightness": 1
+}

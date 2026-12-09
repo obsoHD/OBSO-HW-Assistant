@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "aurora",
+  "name": "Aurora",
+  "author": "OBSO Digital",
+  "description": "Northern lights: green, teal and violet blending together.",
+  "palette": ["#00E676", "#1DE9B6", "#00B0FF", "#7C4DFF"],
+  "effect": "cycle",
+  "speed": 0.3,
+  "brightness": 0.95
+}

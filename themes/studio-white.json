@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "studio-white",
+  "name": "Studio White",
+  "author": "OBSO Digital",
+  "description": "Plain neutral white for photos and calm work.",
+  "palette": ["#FFF4E5"],
+  "effect": "static",
+  "speed": 0,
+  "brightness": 0.8
+}
