@@ -1,0 +1,48 @@
+# Hardware test notes
+
+Steps for the full test pass on our rig ([#23](https://github.com/obsoHD/OBSO-HW-Assistant/issues/23))
+that need more than ticking a box. The checklist itself lives in that issue.
+
+## Calibrating the BlackWidow V4 key layout
+
+The BlackWidow V4 key layout (`devices/layouts/razer-blackwidow-v4.json`) was written from Razer's
+public grid convention and is marked `verified: false`: until it is checked, a per-key effect may light
+the wrong key. Calibration ([#60](https://github.com/obsoHD/OBSO-HW-Assistant/issues/60)) checks every
+matrix cell on the real keyboard.
+
+Before you start:
+
+- Switch the keyboard on under **Lighting → Devices** (it must show **LIT**) and close Razer Synapse.
+- Lights must be on (not dimmed to zero, screen on, not locked), and the keyboard's own brightness
+  slider up: the calibration frame is scaled by the same brightness as the theme.
+- Num Lock on is easiest; with it off, the numpad keys are still told apart from the navigation block.
+
+Steps:
+
+1. Click **Calibrate keys…** under the keyboard. A window opens.
+2. Optional: tick **Probe for row 8** and click **Start**. OBSO sends one dark frame for an 8th row (the
+   same unsaved frame packet it always sends) and reports whether the keyboard accepted it. If it did,
+   row 8 is visited after the others. Write the answer (accepted / rejected / no answer) in #23.
+3. One LED at a time lights bright white; everything else on the keyboard is dim. For each:
+   - press the key that is lit (only this window reads it, and only while it is in front), or
+   - **click the key on the picture**: needed for M1–M5, Fn, the Razer logo, media keys, and keys
+     Windows acts on itself (Esc, Win), or
+   - **Not a key** if nothing visible lit up, **Underglow** if a light under or around the keyboard lit
+     up (number them in the order you find them; clockwise from the bottom-left corner if you can),
+     **Skip** if unsure (the built-in file is kept for that cell).
+   - **Undo** takes back the last answer. A key can be recorded only once.
+   - The amber key on the picture is where the built-in file puts the lit cell; green keys are recorded.
+4. **Finish…** (at any time; unreached cells keep the built-in file) shows what changed: moved, added
+   and removed keys, underglow count and rows.
+5. **Export JSON…** and attach the file to #23 (or open a pull request replacing
+   `devices/layouts/razer-blackwidow-v4.json`; a full pass with no skips is marked `verified: true`).
+   Then **Save** to use it on this PC: it goes to `%APPDATA%\ObsoHwAssistant\layouts\razer-blackwidow-v4.json`
+   and the Devices card says "Key layout: calibrated on this PC" with **Reset to built-in**.
+6. Check: the keyboard is back on its theme after the window closes, every other device kept its theme
+   during the whole pass, and a wave crosses the keyboard column by column.
+
+If row 8 had keys or underglow, Save keeps only the first 7 rows (OBSO drives the keyboard with the
+row count in `devices/razer-blackwidow-v4.json`); the export has all 8, and the device file needs
+`"rows": "8"` in a pull request before the 8th row can be used.
+
+Known limit: Windows opens the Start menu after the Win key, so click Win on the picture instead.
