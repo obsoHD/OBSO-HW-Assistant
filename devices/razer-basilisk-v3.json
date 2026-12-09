@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "razer-basilisk-v3",
+  "vendor": "Razer",
+  "product": "Basilisk V3",
+  "kind": "mouse",
+  "support": "planned",
+  "protocol": "razer-hid",
+  "match": {
+    "usb": [
+      "1532:0099"
+    ]
+  },
+  "params": {
+    "interface": "3",
+    "setDeviceMode": "true"
+  },
+  "zones": [
+    {
+      "name": "Mouse",
+      "leds": 11
+    }
+  ],
+  "notes": "Logo, scroll wheel and underglow in one packet.",
+  "source": "docs/research/signalrgb.md"
+}

@@ -30,6 +30,8 @@
     <Resource Include="Assets\obso-logo.png" />
     <!-- Built-in lighting themes, from the repo's themes folder -->
     <EmbeddedResource Include="..\..\themes\*.json" LogicalName="ObsoHwAssistant.themes.%(Filename)%(Extension)" />
+    <!-- Device database: which device uses which protocol, from the repo's devices folder -->
+    <EmbeddedResource Include="..\..\devices\*.json" LogicalName="ObsoHwAssistant.devices.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
