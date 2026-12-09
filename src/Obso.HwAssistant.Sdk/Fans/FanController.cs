@@ -140,7 +140,7 @@ public sealed class FanController : IDisposable
             if (e is null) _entries.Add(new Entry(id, device, fan, Follower(curve, minimumDuty), minimumDuty, readTemperature));
             else
             {
-                if (e.Floor != minimumDuty)
+                if (Math.Abs(e.Floor - minimumDuty) > 1e-9)
                 {
                     e.Follower = Follower(curve, minimumDuty);
                     e.Floor = minimumDuty;
@@ -396,7 +396,13 @@ public sealed class FanController : IDisposable
         if (_disposed) return;
         _disposed = true;
         Thread? t;
-        lock (_gate) { t = _thread; _thread = null; if (_run is not null) _run.Stop = true; _run = null; }
+        lock (_gate)
+        {
+            t = _thread;
+            _thread = null;
+            if (_run is not null) _run.Stop = true;
+            _run = null;
+        }
         Wake();
         if (t is not null && t != Thread.CurrentThread) t.Join(TimeSpan.FromSeconds(3));
         RestoreAll();
