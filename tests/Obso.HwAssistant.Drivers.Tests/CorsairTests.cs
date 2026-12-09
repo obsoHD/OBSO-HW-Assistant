@@ -8,15 +8,22 @@ using static Obso.HwAssistant.Drivers.Corsair.BragiProtocol;
 namespace Obso.HwAssistant.Drivers.Tests;
 
 /// <summary>
-/// A simulated LINK hub: answers every request with "OK", serves endpoint reads from canned
-/// payloads, and can record what was sent. Answers are prebuilt, so with recording off it doesn't
-/// allocate (for the zero-allocation test).
+/// A simulated LINK hub: answers every request with "OK", one input report per request like the real
+/// thing, serves endpoint reads from canned payloads, and can record what was sent. It can also hold
+/// back the answer to one request and send it late, after the next request. Answers are prebuilt and
+/// pending answers live in a fixed ring, so with recording off it doesn't allocate (for the
+/// zero-allocation test).
 /// </summary>
 sealed class HubSim : IHidDevice
 {
     readonly Dictionary<byte, byte[]> _replies = [];
-    byte _lastCommand;
+    // Pending answers: (command, endpoint open at the time), oldest first.
+    readonly (byte Command, byte Endpoint)[] _queue = new (byte, byte)[16];
+    int _head, _count;
     byte _openEndpoint;
+    byte _delayCommand;
+    int _delayOccurrence, _seen;
+    (byte Command, byte Endpoint)? _held;
 
     public HubSim(int reportLength = 513) => OutputReportLength = InputReportLength = reportLength;
 
@@ -28,6 +35,10 @@ sealed class HubSim : IHidDevice
     public bool ThrowOnWrite { get; set; }
     public bool Disposed { get; private set; }
     public List<byte[]> Writes { get; } = [];
+    /// <summary>Answers handed out to reads that didn't wait (timeout 0): stale reports drained by the driver.</summary>
+    public int Drained { get; private set; }
+    /// <summary>Answers handed out whose command echo wasn't the last command written.</summary>
+    public int LateAnswers { get; private set; }
 
     /// <summary>Serves <paramref name="payload"/> for reads of <paramref name="endpoint"/>.</summary>
     public void Serve(byte endpoint, byte[] payload)
@@ -38,21 +49,55 @@ sealed class HubSim : IHidDevice
         _replies[endpoint] = r;
     }
 
+    /// <summary>
+    /// Holds back the answer to the <paramref name="occurrence"/>-th (1-based) <paramref name="command"/>
+    /// so its read times out, and sends it just before the answer to the next request.
+    /// </summary>
+    public void AnswerLate(byte command, int occurrence)
+    {
+        _delayCommand = command;
+        _delayOccurrence = occurrence;
+        _seen = 0;
+    }
+
+    byte _lastCommand;
+
+    /// <summary>Delivers a held-back answer now, without waiting for the next request.</summary>
+    public void ReleaseHeld()
+    {
+        if (_held is { } late) { Enqueue(late); _held = null; }
+    }
+
     public void Write(ReadOnlySpan<byte> report)
     {
         if (ThrowOnWrite) throw new IOException("unplugged");
         if (Record) Writes.Add(report.ToArray());
-        _lastCommand = report[CommandOffset];
-        if (_lastCommand == CmdOpenEndpoint) _openEndpoint = report[ArgsOffset + 1];
+        byte cmd = report[CommandOffset];
+        _lastCommand = cmd;
+        if (cmd == CmdOpenEndpoint) _openEndpoint = report[ArgsOffset + 1];
+        if (_held is { } late) { Enqueue(late); _held = null; }
+        if (_delayOccurrence > 0 && cmd == _delayCommand && ++_seen == _delayOccurrence) _held = (cmd, _openEndpoint);
+        else Enqueue((cmd, _openEndpoint));
+    }
+
+    void Enqueue((byte, byte) answer)
+    {
+        if (_count == _queue.Length) return; // a real device drops reports nobody reads
+        _queue[(_head + _count++) % _queue.Length] = answer;
     }
 
     public int Read(Span<byte> report, int timeoutMs)
     {
-        if (Silent) return 0;
+        if (Silent || _count == 0) return 0;
+        var (cmd, endpoint) = _queue[_head];
+        _head = (_head + 1) % _queue.Length;
+        _count--;
+        if (timeoutMs == 0) Drained++;
+        if (cmd != _lastCommand) LateAnswers++;
         report.Clear();
-        if (_lastCommand == CmdReadEndpoint && _replies.TryGetValue(_openEndpoint, out var r))
+        if (cmd == CmdReadEndpoint && _replies.TryGetValue(endpoint, out var r))
             r.AsSpan(0, Math.Min(r.Length, report.Length)).CopyTo(report);
-        report[ReplyCommandOffset] = _lastCommand;
+        report[ReplyCommandOffset] = cmd;
         report[ReplyStatusOffset] = StatusOk;
         return report.Length;
     }
@@ -116,11 +161,12 @@ public class CorsairTests
     }
 
     [Fact]
-    public void Entry_uses_this_driver_and_is_in_preview()
+    public void Entry_uses_this_driver_and_stays_planned_until_tested_on_hardware()
     {
+        // Entering software mode may stop the hub's own fan curves (#23): the app must not open it yet.
         var entry = TestDevices.Entry("corsair-icue-link-hub");
         Assert.Equal(new LinkHubDriver(new FakeHidHost()).Protocol, entry.Protocol);
-        Assert.Equal(SupportLevel.Preview, entry.Support);
+        Assert.Equal(SupportLevel.Planned, entry.Support);
         Assert.Contains(BuiltInDrivers.Create(new FakeHidHost(), null), d => d is LinkHubDriver);
     }
 
@@ -155,6 +201,7 @@ public class CorsairTests
         int reads = 0;
         var fake = new FakeHid(64, 64)
         {
+            ReplyOncePerWrite = true,
             OnRead = last =>
             {
                 var r = new byte[64];
@@ -186,7 +233,7 @@ public class CorsairTests
     [Fact]
     public void Refuses_a_device_that_answers_with_an_error()
     {
-        var fake = new FakeHid(513, 513) { OnRead = last => { var r = new byte[513]; r[ReplyCommandOffset] = last![CommandOffset]; r[ReplyStatusOffset] = 0x05; return r; } };
+        var fake = new FakeHid(513, 513) { ReplyOncePerWrite = true, OnRead = last => { var r = new byte[513]; r[ReplyCommandOffset] = last![CommandOffset]; r[ReplyStatusOffset] = 0x05; return r; } };
         Assert.Null(new LinkHubDriver(new SimHost(fake)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected));
         Assert.DoesNotContain(fake.Writes, w => w[CommandOffset] == CmdSetProperty);
     }
@@ -263,6 +310,7 @@ public class CorsairTests
         var data = new List<byte>(first[WriteDataOffset..]);
         foreach (var w in sim.Writes.Skip(1))
         {
+            Assert.Equal(DefaultDeviceId, w[DeviceIdOffset]); // continuations carry no lighting flag
             Assert.Equal(CmdStreamEndpoint, w[CommandOffset]);
             Assert.Equal(HandleLighting, w[ArgsOffset]);
             data.AddRange(w[StreamDataOffset..]);
@@ -330,25 +378,25 @@ public class CorsairTests
     }
 
     [Fact]
-    public void SetDuty_clamps_to_safe_range_and_names_the_fan_channel()
+    public void SetDuty_is_not_supported_yet_and_sends_nothing()
     {
         var sim = TypicalHub();
         using var hub = Open(sim);
-        var fans = hub;
-
         sim.Writes.Clear();
-        fans.SetDuty(0, 5);
-        fans.SetDuty(2, 150);
 
-        var write = sim.Commands(CmdWriteEndpoint).Last();
-        Assert.Equal(HandleAuxiliary, write[WriteHandleOffset]);
-        Assert.Equal(DataTypeFanSpeeds, BinaryPrimitives.ReadUInt16LittleEndian(write.AsSpan(WriteDataTypeOffset)));
-        var p = write.AsSpan(WriteDataOffset);
-        Assert.Equal(2, p[0]);
-        Assert.Equal(new byte[] { 1, 0, IFanController.MinimumDutyPercent, 0 }, p[1..5].ToArray());
-        Assert.Equal(new byte[] { 4, 0, 100, 0 }, p[5..9].ToArray());
-        Assert.Contains(sim.Writes, w => w[CommandOffset] == CmdOpenEndpoint && w[ArgsOffset + 1] == EndpointFanSpeeds);
-        Assert.Throws<ArgumentOutOfRangeException>(() => fans.SetDuty(3, 50));
+        var e = Assert.Throws<NotSupportedException>(() => hub.SetDuty(0, 50));
+        Assert.Contains("#23", e.Message, StringComparison.Ordinal);
+        Assert.Empty(sim.Writes);
+    }
+
+    [Fact]
+    public void Fan_speed_payload_clamps_nothing_and_lists_channel_and_percent()
+    {
+        // The builder is kept (internal) for when #23 verifies it.
+        var p = new byte[9];
+        Assert.Equal(9, FanSpeedPayload(p, [1, 4], [20, 100]));
+        Assert.Equal(new byte[] { 2, 1, 0, 20, 0, 4, 0, 100, 0 }, p);
+        Assert.Throws<ArgumentException>(() => FanSpeedPayload(new byte[4], [1, 4], [20, 100]));
     }
 
     [Fact]
@@ -363,9 +411,40 @@ public class CorsairTests
         sim.Writes.Clear();
         hub.Flush();
         Assert.Empty(sim.Writes);
+        hub.RestoreAuto(); // already in hardware mode: nothing to send
+        Assert.Empty(sim.Writes);
+    }
 
-        hub.SetDuty(1, 60); // takes control back
-        Assert.Equal(ModeSoftware, sim.Commands(CmdSetProperty).Single()[ArgsOffset + 2]);
+    [Fact]
+    public void A_late_reply_is_skipped_instead_of_answering_the_next_request()
+    {
+        // The third stale-handle close (auxiliary) times out; its answer arrives after the mode
+        // change is sent, ahead of the mode change's own answer. Taking it as the answer would
+        // fail the mode change (wrong command) and every request after it would be one behind.
+        var sim = TypicalHub();
+        sim.AnswerLate(CmdCloseHandle, 3);
+        using var hub = Open(sim);
+
+        Assert.Equal(1, sim.LateAnswers);
+        Assert.Equal(4, hub.Zones.Count);
+        sim.Writes.Clear();
+        hub.Flush();
+        Assert.NotEmpty(sim.Writes);
+    }
+
+    [Fact]
+    public void A_late_reply_already_waiting_is_drained_before_the_next_request()
+    {
+        var sim = TypicalHub();
+        using var hub = Open(sim);
+        sim.AnswerLate(CmdCloseHandle, 1);
+        // A temperature read ends with closing the auxiliary handle; hold that answer back...
+        Assert.True(hub.TryReadTemperatures(new double[4]) >= 0);
+        // ...then let it arrive before anything new is asked: the next request drains it first.
+        sim.ReleaseHeld();
+        int drainedBefore = sim.Drained;
+        Assert.True(hub.TryReadRpm(new int[3]));
+        Assert.True(sim.Drained > drainedBefore);
     }
 
     [Fact]

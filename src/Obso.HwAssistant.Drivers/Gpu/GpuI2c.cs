@@ -106,11 +106,21 @@ internal abstract class I2cLightingDevice(II2cBus bus, string name, IReadOnlyLis
     /// <summary>Sends what changed. Returns false if any write failed.</summary>
     protected abstract bool FlushCore();
 
+    /// <summary>
+    /// Sends the frame. A failed write is tolerated (one bad frame is common on a busy bus), but after
+    /// <see cref="MaxConsecutiveFailures"/> in a row the device stops writing and this throws
+    /// <see cref="IOException"/>, then and on every later call, so the engine drops it and the UI
+    /// shows the error.
+    /// </summary>
     public void Flush()
     {
-        if (Stopped) return;
-        if (FlushCore()) _failures = 0;
-        else if (++_failures >= MaxConsecutiveFailures) Stopped = true;
+        if (!Stopped)
+        {
+            if (FlushCore()) { _failures = 0; return; }
+            if (++_failures < MaxConsecutiveFailures) return;
+            Stopped = true;
+        }
+        throw new IOException($"{Name}: the card stopped answering on its I²C bus.");
     }
 
     /// <summary>

@@ -4,7 +4,7 @@
   "vendor": "Corsair",
   "product": "iCUE LINK System Hub",
   "kind": "fanHub",
-  "support": "preview",
+  "support": "planned",
   "protocol": "corsair-bragi",
   "match": {
     "usb": [
@@ -15,6 +15,6 @@
     "interface": "0",
     "deviceId": "0x01"
   },
-  "notes": "LINK fans, pumps and adapters: lighting, fan speed and temperatures. LED layout comes from the hub's child list.",
+  "notes": "Driver written, waiting for a hardware test (#23). Not used yet: taking over the lighting may stop the hub's stored fan and pump curves.",
   "source": "docs/research/signalrgb.md"
 }

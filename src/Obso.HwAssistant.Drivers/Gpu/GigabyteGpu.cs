@@ -6,6 +6,8 @@ namespace Obso.HwAssistant.Drivers.Gpu;
 /// Gigabyte RGB Fusion GPU controllers (issue #30): fixed-length block writes with no register byte.
 /// Different models put the controller at different addresses, so a device entry lists the candidate
 /// addresses and they are probed in order; nothing outside that list is ever touched.
+/// Every constant here and in the two Gigabyte drivers is listed with its source in
+/// docs/research/signalrgb.md ("GPU: Gigabyte RTX 3060 Ti cards").
 /// </summary>
 internal static class GigabyteGpu
 {
@@ -19,14 +21,14 @@ internal static class GigabyteGpu
     internal static bool KnownController(byte id) => id is 0x10 or 0x11 or 0x12 or 0x14;
 
     /// <summary>
-    /// Picks the controller address. With probing, the first listed address whose probe reply is
-    /// valid wins. Addresses that can't be probed (<paramref name="unprobeable"/>) and entries with
-    /// probing off are only accepted when they are the one and only address listed, so an
-    /// unidentified write can never be a guess between several addresses.
+    /// Picks the controller address. With probing, every listed address is probed in order and the
+    /// first whose reply is valid wins; there are no exceptions. An entry with probing off is only
+    /// accepted when it lists exactly one address, so an unidentified write can never be a guess
+    /// between several addresses.
     /// </summary>
-    public static byte? Select(II2cBus bus, byte[] addresses, bool probe, Func<byte, int> packetLength, Func<byte, bool> unprobeable)
+    public static byte? Select(II2cBus bus, byte[] addresses, bool probe, Func<byte, int> packetLength)
     {
-        if (!probe || addresses.Any(unprobeable))
+        if (!probe)
             return addresses.Length == 1 ? addresses[0] : null;
 
         Span<byte> packet = stackalloc byte[MaxPacket];

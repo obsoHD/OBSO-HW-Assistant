@@ -274,8 +274,8 @@ public class GpuTests
 
         var writes = bus.Log.Where(l => l.Op == 'W').ToList();
         Assert.Equal([0xAB, 0, 0, 0, 0, 0, 0, 0], writes[0].Data);
-        for (int z = 0; z < 4; z++)
-            Assert.Equal([0x88, 0x01, 0x06, 0x63, 0x08, (byte)z, 0, 0], writes[1 + z].Data);
+        for (int z = 0; z < 4; z++) // the mode packet numbers zones from 1
+            Assert.Equal([0x88, 0x01, 0x06, 0x63, 0x08, (byte)(z + 1), 0, 0], writes[1 + z].Data);
 
         bus.Log.Clear();
         for (int z = 0; z < 4; z++) dev.SetZone(z, [new Rgb((byte)z, 0x10, 0x20)]);
@@ -306,16 +306,17 @@ public class GpuTests
     }
 
     [Fact]
-    public void Master_does_not_probe_0x50_but_only_when_it_is_the_only_address()
+    public void Master_probes_every_address_including_0x50()
     {
+        // A controller that doesn't answer the probe is never written to, whatever its address.
         var bus = new SpyBus(); bus.Present.Add(0x50);
-        var dev = new GigabyteMasterDriver(new SpyHost(bus)).Open(Gigabyte("gpu-i2c-gigabyte-master", "0x50", "true"), EagleOc);
-        Assert.NotNull(dev);
-        Assert.DoesNotContain(bus.Log, l => l.Op == 'R' || l.Data is [0xAB, ..]);
+        Assert.Null(new GigabyteMasterDriver(new SpyHost(bus)).Open(Gigabyte("gpu-i2c-gigabyte-master", "0x50", "true"), EagleOc));
+        Assert.Equal([0xAB, 0, 0, 0, 0, 0, 0, 0], Assert.Single(bus.Log, l => l.Op == 'W').Data);
 
-        var bus2 = new SpyBus(); bus2.Present.UnionWith([0x50, 0x66]); bus2.Replies[0x66] = ValidReply;
-        Assert.Null(new GigabyteMasterDriver(new SpyHost(bus2)).Open(Gigabyte("gpu-i2c-gigabyte-master", "0x66 0x50", "true"), EagleOc));
-        Assert.Empty(bus2.Log);
+        var bus2 = new SpyBus(); bus2.Present.UnionWith([0x50, 0x66]); bus2.Replies[0x50] = ValidReply;
+        var dev = new GigabyteMasterDriver(new SpyHost(bus2)).Open(Gigabyte("gpu-i2c-gigabyte-master", "0x66 0x50", "true"), EagleOc);
+        Assert.NotNull(dev);
+        Assert.Contains(bus2.Log, l => l.Op == 'R' && l.Address == 0x50);
     }
 
     [Fact]
@@ -336,8 +337,14 @@ public class GpuTests
         var dev = (I2cLightingDevice)new PnyGpuDriver(new SpyHost(bus)).Open(TestDevices.Entry("gainward-rtx5080-phoenix"), Gainward)!;
         bus.Present.Clear(); // card gone
         bus.Log.Clear();
-        for (int i = 0; i < I2cLightingDevice.MaxConsecutiveFailures + 10; i++) { dev.SetZone(0, [new Rgb((byte)i, 0, 0)]); dev.Flush(); }
+        for (int i = 0; i < I2cLightingDevice.MaxConsecutiveFailures - 1; i++) { dev.SetZone(0, [new Rgb((byte)i, 0, 0)]); dev.Flush(); }
+        Assert.False(dev.Stopped);
+        // The last failure stops it, and from then on every frame throws so the engine drops the
+        // device and the UI shows the error; nothing more reaches the bus.
+        dev.SetZone(0, [new Rgb(0xFF, 0, 0)]);
+        Assert.Throws<IOException>(dev.Flush);
         Assert.True(dev.Stopped);
+        for (int i = 0; i < 10; i++) Assert.Throws<IOException>(dev.Flush);
         Assert.Equal(I2cLightingDevice.MaxConsecutiveFailures, bus.Log.Count(l => l.Op == 'B'));
     }
 
@@ -375,7 +382,10 @@ public class GpuTests
         {
             var e = DeviceDatabase.Parse(File.ReadAllBytes(file));
             if (!e.Protocol.StartsWith("gpu-i2c-", StringComparison.Ordinal)) continue;
-            Assert.Equal(SupportLevel.Preview, e.Support);
+            // An entry that writes without identifying the controller first stays "planned" (never
+            // opened by the app) until it has been tested on real hardware.
+            bool unprobed = GpuI2c.Probe(e) == false;
+            Assert.Equal(unprobed ? SupportLevel.Planned : SupportLevel.Preview, e.Support);
             if (e.Protocol == "gpu-i2c-pny") Assert.NotNull(GpuI2c.Address(e));
             else
             {
@@ -421,6 +431,23 @@ public class GpuTests
         var reg = NvApiI2cBus.Request(0x49, 1234, 1, 5678, 1, 1);
         Assert.Equal((IntPtr)1234, reg.RegAddress);
         Assert.Equal(1u, reg.RegAddressSize);
+    }
+
+    [Fact]
+    public void Gaming_oc_pro_rev_1_is_planned_because_its_controller_does_not_answer_the_probe()
+    {
+        var e = TestDevices.Entry("gigabyte-rtx-3060-ti-gaming-oc-pro-2486-405e");
+        Assert.Equal(SupportLevel.Planned, e.Support);
+        Assert.False(GpuI2c.Probe(e));
+        Assert.Equal([(byte)0x62], GpuI2c.Addresses(e)!);
+    }
+
+    [Fact]
+    public void Nvapi_refuses_ambiguous_gpu_matches()
+    {
+        Assert.Equal(-1, NvApiI2cHost.PickSingle([]));
+        Assert.Equal(3, NvApiI2cHost.PickSingle([3]));
+        Assert.Equal(-1, NvApiI2cHost.PickSingle([1, 2])); // two identical cards: can't tell which one the scan saw
     }
 
     [Fact]
