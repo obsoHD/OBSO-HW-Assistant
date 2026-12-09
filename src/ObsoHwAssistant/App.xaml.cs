@@ -47,7 +47,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, _) => _controller?.Fans.EmergencyRestore(); // not handled: the app still crashes
         // Sign-out and shutdown: hand the fans back synchronously, before Windows ends the process
         SessionEnding += (_, _) => _controller?.Fans.SessionEnding();
-        _tray = new TrayIcon(_controller, ShowWindow);
+        _tray = new TrayIcon(_controller, ShowWindow, ShowPage);
         bool startHidden = e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
         if (!startHidden) ShowWindow();
         // --page=discord|settings opens the window on that page
@@ -72,6 +72,12 @@ public partial class App : Application
         if (!_window.IsVisible) _window.Show();
         if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
         _window.Activate();
+    }
+
+    void ShowPage(string page)
+    {
+        ShowWindow();
+        _window?.ShowPage(page);
     }
 
     protected override void OnExit(ExitEventArgs e)
