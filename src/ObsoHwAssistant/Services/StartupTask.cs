@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security;
 
@@ -31,20 +33,32 @@ public static class StartupTask
             throw new InvalidOperationException(output.Trim().Length > 0 ? output.Trim() : "schtasks couldn't delete the task.");
     }
 
-    /// <summary>ITaskFolder.RegisterTask(name, xml, TASK_CREATE_OR_UPDATE, userId, password, TASK_LOGON_INTERACTIVE_TOKEN, sddl), late-bound.</summary>
+    /// <summary>ITaskFolder.RegisterTask(name, xml, TASK_CREATE_OR_UPDATE, userId, password, TASK_LOGON_INTERACTIVE_TOKEN, sddl), late-bound through IDispatch.</summary>
     static void Register()
     {
         const int CreateOrUpdate = 6, LogonInteractiveToken = 3;
         var type = Type.GetTypeFromProgID("Schedule.Service") ?? throw new InvalidOperationException("The Windows Task Scheduler isn't available.");
-        dynamic service = Activator.CreateInstance(type) ?? throw new InvalidOperationException("The Windows Task Scheduler isn't available.");
+        var service = Activator.CreateInstance(type) ?? throw new InvalidOperationException("The Windows Task Scheduler isn't available.");
+        object? folder = null, task = null;
         try
         {
-            service.Connect();
-            dynamic folder = service.GetFolder("\\");
-            folder.RegisterTask(TaskName, TaskXml(), CreateOrUpdate, null, null, LogonInteractiveToken, null);
+            Call(service, "Connect");
+            folder = Call(service, "GetFolder", "\\") ?? throw new InvalidOperationException("The Task Scheduler's root folder isn't available.");
+            task = Call(folder, "RegisterTask", TaskName, TaskXml(), CreateOrUpdate, null, null, LogonInteractiveToken, null);
         }
         catch (COMException e) { throw new InvalidOperationException(e.Message, e); }
-        finally { Marshal.FinalReleaseComObject(service); }
+        finally
+        {
+            foreach (var o in new[] { task, folder, service })
+                if (o is not null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o);
+        }
+    }
+
+    /// <summary>Late-bound (IDispatch) call; unwraps the COM error so its message reaches the user.</summary>
+    static object? Call(object target, string method, params object?[] args)
+    {
+        try { return target.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, target, args, CultureInfo.InvariantCulture); }
+        catch (TargetInvocationException e) when (e.InnerException is COMException com) { throw new InvalidOperationException(com.Message, com); }
     }
 
     /// <summary>
