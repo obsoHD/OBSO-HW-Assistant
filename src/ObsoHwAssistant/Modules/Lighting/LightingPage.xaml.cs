@@ -41,6 +41,7 @@ public partial class LightingPage : UserControl
         Loaded += (_, _) =>
         {
             Module.DevicesChanged += OnDevicesChanged;
+            _app.Changed += OnAppChanged;
             BuildGallery();
             BuildDevices();
             LoadAuto();
@@ -49,6 +50,7 @@ public partial class LightingPage : UserControl
         Unloaded += (_, _) =>
         {
             Module.DevicesChanged -= OnDevicesChanged;
+            _app.Changed -= OnAppChanged;
             _frame.Stop();
         };
     }
@@ -87,7 +89,7 @@ public partial class LightingPage : UserControl
                 IsChecked = t.Id == activeId, ToolTip = t.Description.Length > 0 ? t.Description : null,
                 Content = new StackPanel { Children = { strip, new TextBlock { Text = t.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis }, meta } },
             };
-            card.Checked += (_, _) => { Module.SetActive(t.Id); UpdateActive(); };
+            card.Checked += (_, _) => { _shownActive = t.Id; Module.SetActive(t.Id); UpdateActive(); };
             Gallery.Children.Add(card);
         }
         foreach (var p in Module.Library.Problems)
@@ -123,9 +125,13 @@ public partial class LightingPage : UserControl
         Add("My themes", "mine", themes.Count(e => !e.BuiltIn));
     }
 
+    /// <summary>The theme the gallery shows as active, to notice a switch from the tray or a hotkey.</summary>
+    string? _shownActive;
+
     void UpdateActive()
     {
         var t = Module.ActiveTheme;
+        _shownActive = t?.Id;
         ActiveName.Text = t?.Name ?? "No theme";
         ActiveDescription.Text = t?.Description ?? "";
         ActiveEffect.Text = t == null ? "" : $"{Effects.Find(t.Effect)?.Name} · speed {t.Speed:0.##} · intensity {t.Intensity:0.##} · brightness {t.Brightness:P0}";
@@ -231,6 +237,7 @@ public partial class LightingPage : UserControl
     {
         _loadingAuto = true;
         var s = _app.Settings.Lighting;
+        LightsOnToggle.IsChecked = !s.LightsOff;
         OffScreen.IsChecked = s.OffWhenScreenOff;
         OffLocked.IsChecked = s.OffWhenLocked;
         DimOn.IsChecked = s.DimEnabled;
@@ -274,7 +281,16 @@ public partial class LightingPage : UserControl
         var s = _app.Settings.Lighting;
         s.OffWhenScreenOff = OffScreen.IsChecked == true;
         s.OffWhenLocked = OffLocked.IsChecked == true;
-        Module.DarkSettingsChanged();
+        if (sender == LightsOnToggle) Module.SetLightsOn(LightsOnToggle.IsChecked == true);
+        else Module.DarkSettingsChanged();
+    }
+
+    /// <summary>Every tick and settings change: the tray or a hotkey may have changed the theme or switched the lights.</summary>
+    void OnAppChanged()
+    {
+        if (LightsOnToggle.IsChecked != Module.LightsOn) LightsOnToggle.IsChecked = Module.LightsOn;
+        if (_shownActive != Module.ActiveTheme?.Id) BuildGallery();
+        UpdateDimStatus();
     }
 
     /// <summary>A small per-device brightness slider with its percentage, for a device row (docked right).</summary>
