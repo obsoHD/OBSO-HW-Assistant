@@ -5,8 +5,8 @@
   "author": "OBSO Digital",
   "description": "Green code falling down the screen.",
   "category": "neon",
-  "palette": ["#000800", "#00FF41", "#00C832", "#A8FFB8"],
-  "effect": "rain",
+  "palette": ["#000800", "#00C832", "#00FF41", "#A8FFB8"],
+  "effect": "matrix",
   "speed": 0.5,
   "brightness": 1,
   "intensity": 0.75
