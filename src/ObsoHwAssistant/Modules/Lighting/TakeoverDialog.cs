@@ -75,8 +75,22 @@ public sealed class TakeoverDialog : Window
         }
         if (!Ask(owner, $"Take over from {rgb.Name}?", $"So OBSO HW Assistant can light the devices {rgb.Name} controls now.", plan.Describe(), rgb.Untouched))
             return;
+        // The dialog may have been open for a while: look again (processes may have exited and their
+        // ids been reused), and do only what the user saw.
+        TakeoverPlan fresh;
+        try { fresh = (await app.Takeover.PlanAsync(rgb)).Within(plan); }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            MessageBox.Show(owner, $"Nothing was changed: couldn't check {rgb.Name}'s services again ({e.Message}).", Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (fresh.IsEmpty)
+        {
+            await app.Lighting.RefreshConflictsAsync();
+            return;
+        }
         IReadOnlyList<string> errors;
-        try { errors = await app.Takeover.TakeOverAsync(plan); }
+        try { errors = await app.Takeover.TakeOverAsync(fresh); }
         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
         {
             MessageBox.Show(owner, $"Nothing was changed: the record of what OBSO takes over couldn't be saved ({e.Message}).", Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -88,16 +102,17 @@ public sealed class TakeoverDialog : Window
     }
 
     /// <summary>"Hand back": restores everything, then offers to start the closed program again.</summary>
-    public static async Task HandBackAsync(AppController app, string name, FrameworkElement from)
+    public static async Task HandBackAsync(AppController app, string appId, FrameworkElement from)
     {
         var owner = GetWindow(from);
-        var result = await app.Takeover.HandBackAsync(name);
+        var name = app.Takeover.For(appId)?.DisplayName ?? appId;
+        var result = await app.Takeover.HandBackAsync(appId);
         if (result.Errors.Count > 0)
             MessageBox.Show(owner, $"Not everything could be handed back to {name}:\n\n{string.Join("\n", result.Errors)}\n\nIt's still listed, so you can try again.", Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
         else if (result.Relaunch is { } path
             && MessageBox.Show(owner, $"{name} has its services back. Start {name} again now?", Caption, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
         {
-            try { app.Takeover.Relaunch(name, path); }
+            try { app.Takeover.Relaunch(appId, path); }
             catch (Exception e) when (e is System.IO.IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
             {
                 MessageBox.Show(owner, $"Couldn't start {name}: {e.Message}", Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -112,7 +127,8 @@ public sealed class TakeoverDialog : Window
         var owner = GetWindow(from);
         if (!Ask(owner, "Turn off Windows Dynamic Lighting?", "So OBSO HW Assistant can light the devices Windows drives with Dynamic Lighting.",
             ["Switch off \"Use Dynamic Lighting on my devices\" (Settings → Personalisation → Dynamic Lighting)."],
-            "Your Dynamic Lighting effect, colours and per-device choices are kept. Hand back switches it on again.", "Turn off"))
+            "Your Dynamic Lighting effect, colours and per-device choices are kept. Windows may only notice the change after you sign out and back in. " +
+            "Hand back switches it on again, unless you've changed it yourself since.", "Turn off"))
             return;
         try { app.Takeover.TurnOffDynamicLighting(); }
         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)

@@ -8,8 +8,13 @@ namespace ObsoHwAssistant.Services;
 /// (<see cref="LightingSettings.Takeovers"/>) before anything is changed, so a crash or power loss
 /// halfway can still be undone, from the app or from the uninstaller (<c>--hand-back-all</c>). What
 /// may be touched comes only from the fixed allow-lists in <see cref="RgbConflicts.Known"/>; the
-/// rules live in the SDK (<see cref="TakeoverPlan"/>, <see cref="TakeoverRunner"/>) where they're tested.
-/// <para>Public methods are for the UI thread, except <see cref="KeepOff"/>.</para>
+/// rules live in the SDK (<see cref="TakeoverPlan"/>, <see cref="TakeoverRunner"/>,
+/// <see cref="TakeoverSet"/>) where they're tested.
+/// <para>
+/// Threading: the settings list is the UI thread's; <see cref="TakeoverSet"/> mirrors it for the
+/// keep-off guard, which runs as its own background task (<see cref="KickKeepOff"/>), never on the UI
+/// thread or the app's shared tick. Every call that talks to services or processes runs on the pool.
+/// </para>
 /// </summary>
 public sealed class RgbTakeover
 {
@@ -17,28 +22,33 @@ public sealed class RgbTakeover
     readonly WindowsServiceControl _services = new();
     readonly WindowsProcessControl _processes = new();
     readonly DynamicLightingRegistry _dynamicLighting = new();
-    readonly TakeoverRunner _runner;
-    readonly KeepOffGuard _guard = new();
-    // Snapshot for the background keep-off check, replaced on the UI thread whenever the list changes.
-    volatile TakeoverRecord[] _active = [];
+    readonly TakeoverSet _set;
+    int _keepOffBusy;
 
     public RgbTakeover(AppController app)
     {
         _app = app;
-        _runner = new TakeoverRunner(_services, _processes, _dynamicLighting);
-        _active = [.. app.Settings.Lighting.Takeovers];
+        _set = new TakeoverSet(new TakeoverRunner(_services, _processes, _dynamicLighting, WindowsProcessControl.RelaunchRoots));
+        _set.Reset(app.Settings.Lighting.Takeovers);
     }
 
-    /// <summary>Takeovers in force, oldest first.</summary>
+    /// <summary>Takeovers in force, oldest first (UI thread).</summary>
     public IReadOnlyList<TakeoverRecord> Active => _app.Settings.Lighting.Takeovers;
 
-    public TakeoverRecord? For(string app) => Active.FirstOrDefault(r => r.App == app);
+    public TakeoverRecord? For(string appId) => Active.FirstOrDefault(r => r.App == appId);
 
-    /// <summary>What taking over from <paramref name="app"/> would do right now. Reads service states and the process list.</summary>
+    /// <summary>
+    /// What taking over from <paramref name="app"/> would do right now. Reads service states, the
+    /// process list and, for the processes it would close, their start times (on the pool).
+    /// </summary>
     public Task<TakeoverPlan> PlanAsync(RgbApp app)
     {
-        var existing = For(app.Name);
-        return Task.Run(() => TakeoverPlan.Build(app, _services.Query, _processes.List(), existing));
+        var existing = For(app.Id);
+        return Task.Run(() =>
+        {
+            var running = _processes.List().Select(p => app.MayClose(p.Name) ? p with { StartTime = _processes.StartTime(p.Id) } : p);
+            return TakeoverPlan.Build(app, _services.Query, running, existing);
+        });
     }
 
     /// <summary>
@@ -47,28 +57,33 @@ public sealed class RgbTakeover
     /// </summary>
     public async Task<IReadOnlyList<string>> TakeOverAsync(TakeoverPlan plan)
     {
-        var existing = For(plan.App.Name);
-        var record = await Task.Run(() => TakeoverRecord.For(plan, existing, DateTime.UtcNow, _processes.ExePath));
-        Put(record);
+        var existing = For(plan.App.Id);
+        var record = await Task.Run(() => TakeoverRecord.For(plan, existing, DateTime.UtcNow, _processes.ExePath, WindowsProcessControl.RelaunchRoots));
+        PutInSettings(record);
         try { _app.SaveSettingsNow(); } // before anything changes
         catch
         {
-            if (existing is null) Remove(record); else Put(existing);
+            if (existing is null) RemoveFromSettings(record); else PutInSettings(existing);
             throw;
         }
-        var errors = await Task.Run(() => _runner.Execute(plan));
-        Trace.TraceInformation("Took over from {0}: {1} service(s), {2} process(es), {3} error(s).", plan.App.Name, plan.Services.Count, plan.Processes.Count, errors.Count);
+        _set.Put(record);
+        var errors = await Task.Run(() => new TakeoverRunner(_services, _processes).Execute(plan));
+        Trace.TraceInformation("Took over from {0}: {1} service(s), {2} process(es), {3} error(s).", plan.App.Id, plan.Services.Count, plan.Processes.Count, errors.Count);
         return errors;
     }
 
-    /// <summary>Hands one takeover back and forgets it. Returns what couldn't be restored and a program that may be started again.</summary>
-    public async Task<HandBackResult> HandBackAsync(string app)
+    /// <summary>
+    /// Hands one takeover back. The record leaves the keep-off guard's set before anything is restored
+    /// (so the guard can't stop what's being started again) and stays in settings if anything failed.
+    /// Returns what couldn't be restored and a program that may be started again.
+    /// </summary>
+    public async Task<HandBackResult> HandBackAsync(string appId)
     {
-        if (For(app) is not { } record) return new HandBackResult([], null);
-        var result = await Task.Run(() => _runner.HandBack(record));
-        if (result.Errors.Count == 0) Remove(record); // else kept, so Hand back can be tried again
+        if (For(appId) is not { } record) return new HandBackResult([], null);
+        var result = await Task.Run(() => _set.HandBack(record));
+        if (result.Errors.Count == 0) RemoveFromSettings(record);
         _app.SettingsEdited();
-        Trace.TraceInformation("Handed back to {0}: {1} error(s).", app, result.Errors.Count);
+        Trace.TraceInformation("Handed back to {0}: {1} error(s).", appId, result.Errors.Count);
         return result;
     }
 
@@ -80,69 +95,83 @@ public sealed class RgbTakeover
         return errors;
     }
 
-    /// <summary>Starts a closed program again, without admin rights. The path is checked against the allow-list once more.</summary>
-    public void Relaunch(string app, string exePath)
+    /// <summary>
+    /// Starts a closed program again, without admin rights. The path is checked against the allow-list
+    /// and install roots once more, and for links along the way, right before launching.
+    /// </summary>
+    public void Relaunch(string appId, string exePath)
     {
-        if (RgbConflicts.Find(app) is not { } a) return;
+        if (RgbConflicts.Find(appId) is not { } a) return;
         var name = System.IO.Path.GetFileNameWithoutExtension(exePath);
-        if (!Takeovers.IsSafeExePath(a, name, exePath)) return;
+        if (!Takeovers.IsSafeExePath(a, name, exePath, WindowsProcessControl.RelaunchRoots)) return;
         _processes.Launch(exePath);
     }
-
-    /// <summary>Windows' Dynamic Lighting switch is on (and Windows has one).</summary>
-    public static bool DynamicLightingOn() => new DynamicLightingRegistry().Read() is 1;
 
     /// <summary>Turns Windows' Dynamic Lighting off, recording that it was on, so hand-back turns it on again.</summary>
     public void TurnOffDynamicLighting()
     {
         var was = _dynamicLighting.Read();
         if (was is not 1) return;
-        if (For(DynamicLighting.Name) is null)
+        if (For(DynamicLighting.Id) is null)
         {
-            Put(new TakeoverRecord { App = DynamicLighting.Name, TakenUtc = DateTime.UtcNow, DynamicLightingWas = 1 });
-            _app.SaveSettingsNow();
+            var record = new TakeoverRecord { App = DynamicLighting.Id, TakenUtc = DateTime.UtcNow, DynamicLightingWas = 1 };
+            PutInSettings(record);
+            try { _app.SaveSettingsNow(); }
+            catch
+            {
+                RemoveFromSettings(record);
+                throw;
+            }
+            _set.Put(record);
         }
         _dynamicLighting.Write(0);
     }
 
     /// <summary>
-    /// Keep-off guard, from the Lighting module's conflict poll (worker thread, every ~15 s): stops or
-    /// closes again whatever a taken-over program brought back, each item at most once per 30 s.
-    /// Returns what it did, for a notice.
+    /// Starts one keep-off pass in the background unless one is still running, and returns at once.
+    /// Called from the Lighting module's conflict poll (~15 s). A pass can take seconds (a service stop
+    /// waits for the service), so it never runs on the shared tick. <paramref name="done"/> gets what it
+    /// stopped or closed, on the pool, if anything.
     /// </summary>
-    public IReadOnlyList<string> KeepOff(IReadOnlyList<RunningProcess> running)
+    public void KickKeepOff(IReadOnlyList<RunningProcess> running, Action<IReadOnlyList<string>> done)
     {
-        var active = _active;
-        if (active.Length == 0) return [];
-        lock (_guard) return _runner.KeepOff(active.Where(r => !r.IsDynamicLighting), running, _guard, DateTime.UtcNow);
+        if (!_set.HasWatched) return;
+        if (Interlocked.CompareExchange(ref _keepOffBusy, 1, 0) != 0) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var result = _set.KeepOff(running, DateTime.UtcNow);
+                if (result.Count > 0) done(result);
+            }
+            catch (Exception e) { Trace.TraceError("Keep-off pass failed: {0}", e); }
+            finally { Volatile.Write(ref _keepOffBusy, 0); }
+        });
     }
 
-    /// <summary>True if the keep-off guard has anything to watch.</summary>
-    public bool HasActive => _active.Any(r => !r.IsDynamicLighting);
-
-    void Put(TakeoverRecord record)
+    void PutInSettings(TakeoverRecord record)
     {
         var list = _app.Settings.Lighting.Takeovers;
         int i = list.FindIndex(r => r.App == record.App);
         if (i >= 0) list[i] = record; else list.Add(record);
-        _active = [.. list];
     }
 
-    void Remove(TakeoverRecord record)
-    {
-        _app.Settings.Lighting.Takeovers.Remove(record);
-        _active = [.. _app.Settings.Lighting.Takeovers];
-    }
+    void RemoveFromSettings(TakeoverRecord record) => _app.Settings.Lighting.Takeovers.RemoveAll(r => r.App == record.App);
 
     /// <summary>
-    /// <c>--hand-back-all</c>, run by the uninstaller: hands back every takeover in this user's settings
-    /// and exits. No window, no tray, no prompts; nothing is started again but the services.
+    /// <c>--hand-back-all</c>, run by the uninstaller: hands back every takeover in <b>this account's</b>
+    /// settings and exits. No window, no tray, no prompts; nothing is started again but the services.
     /// Returns the process exit code: 0 done (or nothing to do), 1 something couldn't be restored.
     /// </summary>
     public static int HandBackAllHeadless()
     {
         var settings = AppSettings.Load();
-        var runner = new TakeoverRunner(new WindowsServiceControl(), new WindowsProcessControl(), new DynamicLightingRegistry());
+        if (settings.Lighting.Takeovers.Count == 0)
+        {
+            Trace.TraceInformation("--hand-back-all: no takeovers in {0}'s settings ({1}); nothing to hand back.", Environment.UserName, AppSettings.Folder);
+            return 0;
+        }
+        var runner = new TakeoverRunner(new WindowsServiceControl(), new WindowsProcessControl(), new DynamicLightingRegistry(), WindowsProcessControl.RelaunchRoots);
         int failed = 0;
         foreach (var r in settings.Lighting.Takeovers.ToList())
         {
@@ -151,6 +180,7 @@ public sealed class RgbTakeover
             foreach (var e in result.Errors) Trace.TraceWarning("Hand back to {0}: {1}", r.App, e);
             if (result.Errors.Count == 0) settings.Lighting.Takeovers.Remove(r);
         }
+        Trace.TraceInformation("--hand-back-all: handed back {0}'s takeovers, {1} error(s).", Environment.UserName, failed);
         try { settings.Save(); }
         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { failed++; }
         return failed == 0 ? 0 : 1;

@@ -26,10 +26,31 @@ public sealed class WindowsServiceControl : IServiceControl
         if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(['\\', '/']) >= 0) throw new ArgumentException("Not a service name.", nameof(name));
     }
 
-    public ServiceState? Query(string name)
+    /// <summary>
+    /// The service with exactly this key name, or null. <see cref="ServiceController"/> also accepts a
+    /// display name and quietly picks whichever service has it; an allow-list of key names must never
+    /// reach a service through someone else's display name.
+    /// </summary>
+    static ServiceController? Open(string name)
     {
         CheckName(name);
-        using var sc = new ServiceController(name);
+        var sc = new ServiceController(name);
+        try
+        {
+            if (string.Equals(sc.ServiceName, name, StringComparison.OrdinalIgnoreCase)) return sc;
+        }
+        catch (InvalidOperationException) { } // not installed
+        sc.Dispose();
+        return null;
+    }
+
+    static ServiceController OpenOrThrow(string name) =>
+        Open(name) ?? throw new InvalidOperationException($"There is no service named \"{name}\".");
+
+    public ServiceState? Query(string name)
+    {
+        using var sc = Open(name);
+        if (sc is null) return null;
         ServiceControllerStatus status;
         ServiceStartMode mode;
         try
@@ -37,7 +58,7 @@ public sealed class WindowsServiceControl : IServiceControl
             status = sc.Status;
             mode = sc.StartType;
         }
-        catch (InvalidOperationException) { return null; } // not installed
+        catch (InvalidOperationException) { return null; } // uninstalled meanwhile
         var start = mode switch
         {
             ServiceStartMode.Automatic => IsDelayed(name) ? ServiceStart.AutomaticDelayed : ServiceStart.Automatic,
@@ -57,8 +78,7 @@ public sealed class WindowsServiceControl : IServiceControl
 
     public void StopService(string name)
     {
-        CheckName(name);
-        using var sc = new ServiceController(name);
+        using var sc = OpenOrThrow(name);
         if (sc.Status is ServiceControllerStatus.Stopped) return;
         if (sc.Status is not ServiceControllerStatus.StopPending) sc.Stop();
         sc.WaitForStatus(ServiceControllerStatus.Stopped, Wait);
@@ -66,8 +86,7 @@ public sealed class WindowsServiceControl : IServiceControl
 
     public void StartService(string name)
     {
-        CheckName(name);
-        using var sc = new ServiceController(name);
+        using var sc = OpenOrThrow(name);
         if (sc.Status is ServiceControllerStatus.Running) return;
         if (sc.Status is not ServiceControllerStatus.StartPending) sc.Start();
         sc.WaitForStatus(ServiceControllerStatus.Running, Wait);
@@ -86,7 +105,8 @@ public sealed class WindowsServiceControl : IServiceControl
         if (scm == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
         try
         {
-            var svc = OpenServiceW(scm, name, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG);
+            // OpenService takes key names only, so a display name can't reach another service here
+            var svc = OpenServiceW(scm, name, SERVICE_CHANGE_CONFIG);
             if (svc == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             try
             {
@@ -105,7 +125,6 @@ public sealed class WindowsServiceControl : IServiceControl
     }
 
     const uint SC_MANAGER_CONNECT = 0x0001;
-    const uint SERVICE_QUERY_CONFIG = 0x0001;
     const uint SERVICE_CHANGE_CONFIG = 0x0002;
     const uint SERVICE_NO_CHANGE = 0xFFFFFFFF;
     const uint SERVICE_AUTO_START = 2;
@@ -146,6 +165,15 @@ public sealed class WindowsProcessControl : IProcessControl
     /// <summary>How long a program gets to close on its own before it's ended.</summary>
     static readonly TimeSpan Grace = TimeSpan.FromSeconds(4);
 
+    /// <summary>Program Files, Program Files (x86) and ProgramData: the only places a closed program is started again from.</summary>
+    public static IReadOnlyList<string> RelaunchRoots { get; } =
+        new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData }
+            .Select(Environment.GetFolderPath)
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Select(p => Path.GetFullPath(p).TrimEnd('\\'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
     public IReadOnlyList<RunningProcess> List()
     {
         var procs = Process.GetProcesses();
@@ -164,22 +192,40 @@ public sealed class WindowsProcessControl : IProcessControl
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException) { return null; }
     }
 
-    /// <summary>Asks its window to close (tray apps usually exit on that), then ends it after <see cref="Grace"/>.</summary>
-    public bool Close(int id)
+    public DateTime? StartTime(int id)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(id);
+            return p.StartTime.ToUniversalTime();
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException) { return null; }
+    }
+
+    /// <summary>
+    /// Asks its window to close (tray apps usually exit on that), then ends it after <see cref="Grace"/>.
+    /// The process behind the id is re-read first: if its name, or its start time when the plan has
+    /// one, differ from <paramref name="expected"/>, the id now belongs to another program and nothing
+    /// is done.
+    /// </summary>
+    public bool Close(RunningProcess expected)
     {
         Process p;
-        try { p = Process.GetProcessById(id); }
+        try { p = Process.GetProcessById(expected.Id); }
         catch (ArgumentException) { return true; } // already gone
         using (p)
         {
             try
             {
                 if (p.HasExited) return true;
+                if (!string.Equals(p.ProcessName, expected.Name, StringComparison.OrdinalIgnoreCase)) return false;
+                if (expected.StartTime is { } t && p.StartTime.ToUniversalTime() != t) return false;
                 if (p.CloseMainWindow() && p.WaitForExit(Grace)) return true;
                 p.Kill();
                 return p.WaitForExit(Grace);
             }
             catch (InvalidOperationException) { return true; } // exited meanwhile
+            catch (Win32Exception) { return false; } // can't read or end it (protected): leave it
         }
     }
 
@@ -190,8 +236,22 @@ public sealed class WindowsProcessControl : IProcessControl
     public void Launch(string exePath)
     {
         if (!File.Exists(exePath)) throw new FileNotFoundException("The program isn't there any more.", exePath);
+        if (HasLink(exePath)) throw new InvalidOperationException("The program's folder is a link to somewhere else, so it isn't started.");
         var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
         using var _ = Process.Start(new ProcessStartInfo(explorer) { UseShellExecute = false, ArgumentList = { exePath } });
+    }
+
+    /// <summary>True if any folder on the way to <paramref name="path"/>, or the file itself, is a junction or symbolic link.</summary>
+    static bool HasLink(string path)
+    {
+        var parts = path.Split('\\');
+        var current = parts[0] + "\\";
+        for (int i = 1; i < parts.Length; i++)
+        {
+            current = Path.Combine(current, parts[i]);
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return true;
+        }
+        return false;
     }
 }
 

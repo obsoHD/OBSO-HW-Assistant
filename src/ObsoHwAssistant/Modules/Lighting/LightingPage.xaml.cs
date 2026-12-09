@@ -469,15 +469,16 @@ public partial class LightingPage : UserControl
         foreach (var r in _app.Takeover.Active)
         {
             var name = r.App;
+            var shown = r.DisplayName;
             var back = new Button { Content = "Hand back", Style = (Style)FindResource("LinkButton"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
-            System.Windows.Automation.AutomationProperties.SetName(back, $"Hand back to {name}");
+            System.Windows.Automation.AutomationProperties.SetName(back, $"Hand back to {shown}");
             back.Click += async (_, _) => { back.IsEnabled = false; try { await TakeoverDialog.HandBackAsync(_app, name, this); } finally { back.IsEnabled = true; } };
             DeviceList.Children.Add(new StackPanel
             {
                 Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10),
                 Children =
                 {
-                    new TextBlock { Text = r.IsDynamicLighting ? "OBSO has turned off Windows Dynamic Lighting ·" : $"OBSO has taken over from {name} ·", Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = r.IsDynamicLighting ? "OBSO has turned off Windows Dynamic Lighting ·" : $"OBSO has taken over from {shown} ·", Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center },
                     back,
                 },
             });
