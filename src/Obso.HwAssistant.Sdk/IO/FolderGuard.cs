@@ -39,18 +39,18 @@ internal sealed class FolderGuard : IDisposable
         var rest = folder.Length > root.Length ? folder[(root.Length + 1)..] : "";
         var segments = rest.Split(System.IO.Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
 
-        var guard = new FolderGuard(folder);
+        FolderGuard? guard = new FolderGuard(folder);
         try
         {
             var ok = OperatingSystem.IsWindows() ? guard.HoldWindows(root, segments, create) : CheckPortable(root, segments, create);
-            if (ok) return guard;
-            guard.Dispose();
-            return null;
+            if (!ok) return null;
+            var held = guard;
+            guard = null; // ownership goes to the caller
+            return held;
         }
-        catch
+        finally
         {
-            guard.Dispose();
-            throw;
+            guard?.Dispose();
         }
     }
 
