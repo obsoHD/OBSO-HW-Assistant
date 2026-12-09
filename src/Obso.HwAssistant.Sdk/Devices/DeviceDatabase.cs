@@ -25,7 +25,7 @@ public sealed class DeviceMatch
 
 public sealed class PciMatch
 {
-    /// <summary>"VVVV:DDDD", or "VVVV:*" for any chip from that vendor.</summary>
+    /// <summary>"VVVV:DDDD". The matcher understands "VVVV:*", but validation refuses it for I²C protocols, the only ones that use PCI rules today.</summary>
     public string Device { get; set; } = "";
     /// <summary>"VVVV:DDDD" subsystem (card maker : model). Required for I²C devices.</summary>
     public string? Subsystem { get; set; }
@@ -74,21 +74,38 @@ public sealed class DeviceEntry
 
 public sealed class DeviceDatabaseException(string message) : Exception(message);
 
+/// <summary>The bus a protocol talks over, which limits how its devices may be matched.</summary>
+public enum ProtocolBus
+{
+    /// <summary>A USB device: matched by USB id only.</summary>
+    Usb,
+    /// <summary>
+    /// The graphics card's I²C bus. Writing to the wrong address can hurt other hardware, so these
+    /// match only by PCI rules naming an exact chip and an exact subsystem (card maker and model).
+    /// </summary>
+    GpuI2c,
+    /// <summary>The motherboard's SMBus: matched by board maker and model only.</summary>
+    BoardSmbus,
+}
+
 /// <summary>Loads, validates and matches device entries.</summary>
 public sealed partial class DeviceDatabase
 {
     public const int MaxBytes = 64 * 1024;
 
-    /// <summary>Protocols the app knows, with whether they go over a shared bus (SMBus/I²C) that needs an exact match.</summary>
-    public static IReadOnlyDictionary<string, bool> Protocols { get; } = new Dictionary<string, bool>
+    /// <summary>
+    /// Protocols the app knows, keyed by id, with the bus each one talks over. The bus decides
+    /// which match rules an entry may use, see <see cref="ProtocolBus"/>.
+    /// </summary>
+    public static IReadOnlyDictionary<string, ProtocolBus> Protocols { get; } = new Dictionary<string, ProtocolBus>
     {
-        ["razer-hid"] = false,
-        ["corsair-bragi"] = false,
-        ["asus-aura-usb"] = false,
-        ["asrock-polychrome"] = true,
-        ["gpu-i2c-pny"] = true,
-        ["gpu-i2c-gigabyte-vision"] = true,
-        ["gpu-i2c-gigabyte-master"] = true,
+        ["razer-hid"] = ProtocolBus.Usb,
+        ["corsair-bragi"] = ProtocolBus.Usb,
+        ["asus-aura-usb"] = ProtocolBus.Usb,
+        ["asrock-polychrome"] = ProtocolBus.BoardSmbus,
+        ["gpu-i2c-pny"] = ProtocolBus.GpuI2c,
+        ["gpu-i2c-gigabyte-vision"] = ProtocolBus.GpuI2c,
+        ["gpu-i2c-gigabyte-master"] = ProtocolBus.GpuI2c,
     };
 
     static readonly JsonSerializerOptions Options = new()
@@ -138,26 +155,32 @@ public sealed partial class DeviceDatabase
         if (string.IsNullOrWhiteSpace(e.Vendor) || string.IsNullOrWhiteSpace(e.Product)) Fail("vendor and product are required.");
         e.Notes ??= "";
         if (e.Vendor.Length > 40 || e.Product.Length > 80 || e.Notes.Length > 300) Fail("text is too long.");
-        if (!Protocols.TryGetValue(e.Protocol ?? "", out var sharedBus)) Fail($"unknown protocol '{e.Protocol}'. Known: {string.Join(", ", Protocols.Keys)}.");
+        if (!Protocols.TryGetValue(e.Protocol ?? "", out var bus)) Fail($"unknown protocol '{e.Protocol}'. Known: {string.Join(", ", Protocols.Keys)}.");
 
         if (e.Match is not { } m) { Fail("needs a match section."); return; }
+        // Each protocol may only be matched the way its bus allows: a USB protocol never lands on
+        // a PCI card, and an I²C/SMBus protocol never writes to anything but its exact hardware.
+        if (m.Usb is { Count: > 0 } && bus != ProtocolBus.Usb) Fail($"protocol '{e.Protocol}' can't use USB match rules.");
+        if (m.Pci is { Count: > 0 } && bus != ProtocolBus.GpuI2c) Fail($"protocol '{e.Protocol}' can't use PCI match rules.");
+        if (m.Board is not null && bus != ProtocolBus.BoardSmbus) Fail($"protocol '{e.Protocol}' can't use a board match rule.");
         int rules = 0;
         foreach (var u in m.Usb ?? [])
         {
-            if (!PairPattern().IsMatch(u) || u.EndsWith('*')) Fail($"USB id '{u}' must be VVVV:PPPP.");
+            if (u is null || !PairPattern().IsMatch(u) || u.EndsWith('*')) Fail($"USB id '{u}' must be VVVV:PPPP.");
             rules++;
         }
         foreach (var p in m.Pci ?? [])
         {
-            if (!PairPattern().IsMatch(p.Device)) Fail($"PCI device '{p.Device}' must be VVVV:DDDD or VVVV:*.");
-            if (p.Subsystem is not null && (!PairPattern().IsMatch(p.Subsystem) || p.Subsystem.EndsWith('*'))) Fail($"PCI subsystem '{p.Subsystem}' must be VVVV:DDDD.");
-            // A shared-bus protocol writes to an I²C address: only ever on an exactly identified card.
-            if (sharedBus && p.Subsystem is null) Fail("I²C devices must name the exact PCI subsystem.");
+            if (p is null) Fail("PCI rule is empty.");
+            // GpuI2c writes to an I²C address: only ever on an exactly identified card.
+            if (p.Device is null || !PairPattern().IsMatch(p.Device) || p.Device.EndsWith('*')) Fail($"PCI device '{p.Device}' must be an exact VVVV:DDDD.");
+            if (p.Subsystem is null) Fail("I²C devices must name the exact PCI subsystem.");
+            if (!PairPattern().IsMatch(p.Subsystem) || p.Subsystem.EndsWith('*')) Fail($"PCI subsystem '{p.Subsystem}' must be VVVV:DDDD.");
             rules++;
         }
         if (m.Board is { } b)
         {
-            if (string.IsNullOrWhiteSpace(b.Maker) || b.Models.Count == 0 || b.Models.Any(string.IsNullOrWhiteSpace)) Fail("board match needs a maker and at least one model.");
+            if (string.IsNullOrWhiteSpace(b.Maker) || b.Models is not { Count: > 0 } || b.Models.Any(string.IsNullOrWhiteSpace)) Fail("board match needs a maker and at least one model.");
             rules++;
         }
         if (rules == 0) Fail("needs at least one match rule.");
@@ -169,7 +192,7 @@ public sealed partial class DeviceDatabase
                 if (k.Length is 0 or > 40 || v is null || v.Length > 80 || v.Any(char.IsControl)) Fail($"parameter '{k}' is invalid.");
         }
         foreach (var z in e.Zones ?? [])
-            if (string.IsNullOrWhiteSpace(z.Name) || z.Leds is < 1 or > 1024) Fail($"zone '{z.Name}' needs a name and 1-1024 LEDs.");
+            if (z is null || string.IsNullOrWhiteSpace(z.Name) || z.Leds is < 1 or > 1024) Fail($"zone '{z?.Name}' needs a name and 1-1024 LEDs.");
     }
 
     internal static bool TryParseNumber(string s, out int value)

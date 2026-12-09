@@ -51,7 +51,7 @@ public static partial class DeviceScanner
     {
         var devices = new Dictionary<(HardwareId, SubsystemId?), DetectedDevice>();
         using (var searcher = new ManagementObjectSearcher(
-            "SELECT Name, PNPDeviceID FROM Win32_PnPEntity WHERE PNPDeviceID LIKE 'USB\\\\VID_%' OR PNPDeviceID LIKE 'PCI\\\\VEN_%'"))
+            "SELECT Name, PNPDeviceID, PNPClass FROM Win32_PnPEntity WHERE PNPDeviceID LIKE 'USB\\\\VID_%' OR PNPDeviceID LIKE 'PCI\\\\VEN_%'"))
         using (var results = searcher.Get())
         {
             foreach (var o in results)
@@ -60,12 +60,13 @@ public static partial class DeviceScanner
                 {
                     var path = o["PNPDeviceID"] as string ?? "";
                     var name = o["Name"] as string ?? "";
+                    var pnpClass = o["PNPClass"] as string; // e.g. "Display"; the report lists only those as GPUs
                     DetectedDevice? d = null;
                     if (UsbId().Match(path) is { Success: true } u)
-                        d = new DetectedDevice(new HardwareId(Bus.Usb, Hex(u.Groups[1].Value), Hex(u.Groups[2].Value)), name, path);
+                        d = new DetectedDevice(new HardwareId(Bus.Usb, Hex(u.Groups[1].Value), Hex(u.Groups[2].Value)), name, path, PnpClass: pnpClass);
                     else if (PciId().Match(path) is { Success: true } p)
                         d = new DetectedDevice(new HardwareId(Bus.Pci, Hex(p.Groups[1].Value), Hex(p.Groups[2].Value)), name, path,
-                            p.Groups[3].Success ? new SubsystemId(Hex(p.Groups[4].Value), Hex(p.Groups[3].Value)) : null);
+                            p.Groups[3].Success ? new SubsystemId(Hex(p.Groups[4].Value), Hex(p.Groups[3].Value)) : null, pnpClass);
                     if (d is not null) devices.TryAdd((d.Id, d.Subsystem), d);
                 }
             }

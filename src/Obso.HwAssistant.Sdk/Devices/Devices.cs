@@ -24,7 +24,8 @@ public readonly record struct SubsystemId(ushort VendorId, ushort DeviceId)
 /// <param name="Name">Name Windows shows for it.</param>
 /// <param name="Subsystem">For PCI devices: the card maker's subsystem id.</param>
 /// <param name="InstancePath">Windows' device path. Can contain a serial number, so never put it in reports.</param>
-public sealed record DetectedDevice(HardwareId Id, string Name, string InstancePath, SubsystemId? Subsystem = null);
+/// <param name="PnpClass">Windows' device class, e.g. "Display" for a graphics card, or null if unknown.</param>
+public sealed record DetectedDevice(HardwareId Id, string Name, string InstancePath, SubsystemId? Subsystem = null, string? PnpClass = null);
 
 /// <summary>One addressable LED run on a device: a key matrix, a fan ring, a strip header.</summary>
 public sealed record LightingZone(string Name, int LedCount);
