@@ -324,11 +324,11 @@ public class EffectGalleryTests(ITestOutputHelper output)
         // About the stage: a 161-key keyboard, 3 fan rings and a strip in a 900 × 260 pixel area.
         var sprites = new List<LedSprite>();
         for (int r = 0; r < 7; r++)
-            for (int c = 0; c < 23; c++) sprites.Add(new LedSprite(60 + c * 26, 110 + r * 22, 22, 18, 3, 3));
+            for (int c = 0; c < 23; c++) sprites.Add(new LedSprite(60f + c * 26f, 110f + r * 22f, 22, 18, 3, 3));
         for (int f = 0; f < 3; f++)
             for (int i = 0; i < 16; i++)
-                sprites.Add(new LedSprite((float)(720 + f * 60 + 22 * Math.Sin(i * Math.PI / 8)), (float)(60 - 22 * Math.Cos(i * Math.PI / 8)), 7, 7, 3.5f, 6));
-        for (int i = 0; i < 40; i++) sprites.Add(new LedSprite(60 + i * 15, 20, 8, 8, 4, 6));
+                sprites.Add(new LedSprite((float)(720.0 + f * 60.0 + 22 * Math.Sin(i * Math.PI / 8)), (float)(60 - 22 * Math.Cos(i * Math.PI / 8)), 7, 7, 3.5f, 6));
+        for (int i = 0; i < 40; i++) sprites.Add(new LedSprite(60f + i * 15f, 20, 8, 8, 4, 6));
         var raster = new LedRaster(900, 260, sprites);
         var colors = new Rgb[sprites.Count];
         var pixels = new int[900 * 260];

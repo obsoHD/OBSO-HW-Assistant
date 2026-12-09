@@ -232,11 +232,20 @@ public partial class LightingPage
             if (device is not null) lit++;
         }
 
-        // Same order as the engine, so the canvas arrangement matches what the hardware gets
-        foreach (var device in Module.EngineDevices)
-            if (found.FirstOrDefault(f => ReferenceEquals(Module.OpenDevice(f), device)) is { } d) Add(d, device);
-        foreach (var d in found)
-            if (!shown.Contains(d.Entry.Id)) Add(d, null);
+        try
+        {
+            // Same order as the engine, so the canvas arrangement matches what the hardware gets
+            var open = Module.EngineDevices
+                .Select(device => (Found: found.FirstOrDefault(f => ReferenceEquals(Module.OpenDevice(f), device)), Device: device))
+                .Where(p => p.Found is not null);
+            foreach (var (d, device) in open) Add(d!, device);
+            foreach (var d in found.Where(d => !shown.Contains(d.Entry.Id))) Add(d, null);
+        }
+        catch
+        {
+            preview.Dispose();
+            throw;
+        }
 
         if (items.Count == 0)
         {
@@ -455,9 +464,9 @@ public partial class LightingPage
     void RefreshThumbnails()
     {
         _thumbsDirty = false;
-        foreach (var card in _cards.Values)
+        // Filtered-out cards are drawn when they are shown again (ApplyFilter marks the thumbnails dirty)
+        foreach (var card in _cards.Values.Where(c => c.Card.Visibility == Visibility.Visible))
         {
-            if (card.Card.Visibility != Visibility.Visible) continue; // filtered out: drawn when shown again
             var theme = ThemeFor(card.Info);
             if (card == _hovered) { _thumbTheme = theme; continue; }
             _stillTime[card.Info.Id] = BrightestMoment(card.Info, theme);
