@@ -23,8 +23,17 @@ a GitHub release with generated notes. The version comes from the tag (`v0.2.0` 
 5. Edit the generated notes if needed. A tag with a suffix (for example `v0.2.0-rc1`) is marked as a
    pre-release.
 
+## Who can release
+
+Any pushed `v*` tag publishes a release, so only maintainers should create tags, and only on `main`.
+Protect this with a repository tag ruleset that restricts creating and deleting `v*` tags to maintainers.
+
 ## Notes
 
+- The installer is unsigned, so Windows SmartScreen may warn on first run. Users can check the download
+  against `SHA256SUMS.txt`.
+- A silent install (`/VERYSILENT`) aborts if the .NET 10 Desktop Runtime is missing, since there is no
+  one to answer the prompt. Install the runtime first.
 - Never move or reuse a published tag. If a release is broken, fix forward with the next version.
 - Running the workflow by hand (workflow_dispatch) builds everything but does not create a release.
 - To try the installer locally, install Inno Setup 6, run
