@@ -15,6 +15,6 @@
     "interface": "0",
     "deviceId": "0x01"
   },
-  "notes": "Lighting tested on one QX fan (#23); fan speed control not supported. Cooling guard: a hub with a pump or unknown child is refused, and if a spinning fan drops below 60 % or stops reporting, the hub goes back to its own fan curves and lighting stops.",
+  "notes": "Lighting tested on one QX fan (#23); fan speed control not supported. Cooling guard: a hub with a pump or unknown child, or unreadable fan speeds, is refused; if a spinning fan nearly stops, the hub goes back to its own fan curves and lighting stops.",
   "source": "docs/research/signalrgb.md"
 }
