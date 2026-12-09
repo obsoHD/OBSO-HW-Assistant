@@ -95,36 +95,67 @@ effect, as before.
 
 Effects marked *canvas* draw at each LED's real position on a shared canvas, so they move across a
 keyboard key by key and carry on from one device to the next (the app arranges your devices
-automatically: keyboard at the bottom, mouse to its right, case parts above). The others work along
-each strip or zone: LED 0 is the start (the bottom of a fan or strip), so rising effects start there.
+automatically: keyboard at the bottom, mouse to its right, case parts above). `direction` steers the
+canvas effects that move one way (0 = right, 90 = up, 180 = left, 270 = down); effects that turn or
+fall around a centre ignore it. The others work along each strip or zone: LED 0 is the start (the
+bottom of a fan or strip), so rising effects start there. Twinkle, rain, lightning, fireworks and
+popcorn draw strips exactly as before and use the canvas on keyboards, fans and grids.
+
+The group is the effect's gallery category. *Still* effects (no speed) are only redrawn when
+something changes.
 
 | Group | Id | What it does | `intensity` controls |
 |---|---|---|---|
-| Classics | `static` | Solid colour, or the palette spread across the LEDs. | – |
-| Classics | `breathing` | Fades in and out, one palette colour per breath. | – |
-| Classics | `cycle` | All LEDs blend through the palette together. | – |
-| Classics | `wave` | *Canvas.* The palette flows across every device in one direction. | – |
-| Classics | `rainbow` | *Canvas.* The full spectrum flowing across every device. Ignores the palette. | Colour saturation |
-| Nature | `fire` | *Canvas.* Flickering flames rising from the bottom of each device. Palette runs from embers to the hottest colour. | Flame height |
-| Nature | `candle` | Warm, irregular flicker like a candle or a fireplace glow. | Flicker strength |
-| Nature | `lightning` | Dark storm clouds with sudden multi-flash strikes. First colour is the sky, last colour the bolt. | How often it strikes |
-| Nature | `rain` | Drops fall along the strip with fading trails. First colour is the background, the rest are drops. | Rain density |
-| Nature | `ocean` | Layered waves rolling along the strip, with light catching the crests. Palette runs from deep water to foam. | Wave height |
-| Nature | `aurora` | *Canvas.* Soft curtains of colour drifting and folding, like the northern lights. | Curtain contrast |
-| Nature | `twinkle` | Stars fade in and out at random, each in a palette colour. | How many stars |
-| Nature | `sunrise` | Slowly moves from night to day and back, light rising from the start of the strip. Palette: night → dawn → day. | Glow spread |
-| Nature | `lava` | Blobs drift, merge and split. First colour is the liquid, the rest are the blobs. | Number of blobs |
+| Ambient | `static` | *Still.* Solid colour, or the palette spread across the LEDs. | – |
+| Ambient | `breathing` | Fades in and out, one palette colour per breath. | – |
+| Ambient | `cycle` | All LEDs blend through the palette together. | – |
+| Ambient | `gradient` | *Canvas, still.* The palette as one smooth gradient across all your devices, at any angle. | – |
+| Ambient | `zones` | *Canvas, still.* Splits your setup into bands, one palette colour each, from left to right or at any angle. | Edge blend |
+| Ambient | `breathing-gradient` | *Canvas.* The palette gradient breathes in and out while drifting slowly across your devices. | Breath depth |
+| Ambient | `flow` | *Canvas.* Smooth clouds of colour drift and curl across your devices, like ink in water. | Pattern scale |
+| Ambient | `sparkle` | *Canvas.* A steady base colour with bright sparks glinting across it. First colour is the base, the rest are sparks. | Sparkle amount |
+| Ambient | `candle` | Warm, irregular flicker like a candle or a fireplace glow. | Flicker strength |
+| Ambient | `aurora` | *Canvas.* Soft curtains of colour drifting and folding, like the northern lights. | Curtain contrast |
+| Ambient | `twinkle` | *Canvas.* Stars fade in and out at random, each in a palette colour. | How many stars |
+| Ambient | `sunrise` | Slowly moves from night to day and back, light rising from the start of the strip. Palette: night → dawn → day. | Glow spread |
+| Ambient | `lava` | Blobs drift, merge and split. First colour is the liquid, the rest are the blobs. | Number of blobs |
+| Ambient | `plasma` | *Canvas.* Psychedelic, smoothly swirling colour field through the palette. | Pattern scale |
+| Motion | `wave` | *Canvas.* The palette flows across every device in one direction. | – |
+| Motion | `rainbow` | *Canvas.* The full spectrum flowing across every device. Ignores the palette. | Colour saturation |
+| Motion | `rainbow-spiral` | *Canvas.* A rainbow spinning out from the centre of each device: rings at zero intensity, spiral arms as you raise it. Ignores the palette. | Spiral arms (0 = rings) |
+| Motion | `sweep` | *Canvas.* The palette wheels around the middle of your setup like a radar beam. | Beam trail (0 = plain colour wheel) |
+| Motion | `swirl` | *Canvas.* Curved arms of colour turn around the centre of each device. Made for fans. | Number of arms |
+| Motion | `shockwave` | *Canvas.* Rings of light burst from the middle of your setup and roll outward across every device. | Ring thickness |
+| Motion | `wipe` | *Canvas.* Each palette colour in turn sweeps across your devices, painting over the one before. | Edge softness |
+| Motion | `starfield` | *Canvas.* Stars drift past at three depths; near ones move faster and shine brighter. | How many stars |
+| Motion | `matrix` | *Canvas.* Streams of code fall down the key columns: bright heads, flickering trails. Palette runs from the tail to the head. | Stream density |
 | Motion | `comet` | *Canvas.* Bright heads racing across your devices with long fading tails, one palette colour each. | Number of comets |
 | Motion | `scanner` | *Canvas.* A bar of light sweeps back and forth across your devices, leaving a fading trail. | Trail length |
 | Motion | `ripple` | *Canvas.* Rings of light spread out from random points, like drops on a pond. | How many drops |
-| Motion | `plasma` | *Canvas.* Psychedelic, smoothly swirling colour field through the palette. | Pattern scale |
 | Motion | `bounce` | Balls drop, bounce and settle, then launch again. One palette colour each. | Number of balls |
+| Nature | `fire` | *Canvas.* Flickering flames rising from the bottom of each device. Palette runs from embers to the hottest colour. | Flame height |
+| Nature | `lightning` | *Canvas.* Dark storm clouds with sudden multi-flash strikes; on a keyboard a jagged bolt. First colour is the sky, last colour the bolt. | How often it strikes |
+| Nature | `rain` | *Canvas.* Drops fall down the key columns (or along a strip) with fading trails and splash at the bottom. First colour is the background, the rest are drops. | Rain density |
+| Nature | `ocean` | Layered waves rolling along the strip, with light catching the crests. Palette runs from deep water to foam. | Wave height |
+| Nature | `meteors` | *Canvas.* Streaks of light shoot diagonally across your setup and burn out. First colour is the night sky. | Meteors at once |
+| Nature | `pond` | *Canvas.* Raindrops land on calm water; their rings spread, cross and fade. First colour is the water. | How hard it rains |
+| Nature | `fireflies` | *Canvas.* Soft lights wander slowly and blink on and off, like fireflies at dusk. | How many fireflies |
 | Party | `disco` | A disco floor: tiles jump to a new colour on every beat and pulse with it. | Tile size |
-| Party | `popcorn` | Kernels pop from the bottom with a flash, fly up and fall back down. | How much is popping |
-| Party | `fireworks` | Rockets climb, burst into sparks that spread out, flicker and fade. | Rockets per minute |
+| Party | `popcorn` | *Canvas.* Kernels pop from the bottom with a flash, fly up and fall back down. | How much is popping |
+| Party | `fireworks` | *Canvas.* Rockets climb, burst into sparks that spread out, flicker and fade. | Rockets per minute |
 | Party | `police` | The two halves double-flash in alternating colours. Uses the first two palette colours. | Flash sharpness |
 | Party | `heartbeat` | Lub-dub: a strong pulse, a softer echo, a rest. Spreads out from the middle. | Pulse spread |
-| Sensor | `sensor` | Colour follows a sensor, e.g. CPU temperature. | – |
+| Sensor | `sensor` | *Still.* Colour follows a sensor, e.g. CPU temperature. | – |
+| Keyboard | `lock-keys` | *Canvas, still.* Lights Caps, Num and Scroll Lock while they are on (palette: Caps, Num, Scroll colours); everything else black. | – |
+
+`lock-keys` is meant as a layer over another effect with `"blend": "max"` (or `add`/`screen`), so the
+black around the lock keys leaves the layer below as it is:
+
+```json
+"layers": [ { }, { "effect": "lock-keys", "palette": ["#FFFFFF", "#FFC400", "#FF2D2D"], "blend": "max" } ]
+```
+
+The app only reads whether the three locks are on (four times a second); it never reads key presses.
 
 ## Installing
 

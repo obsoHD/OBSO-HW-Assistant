@@ -10,7 +10,55 @@ namespace Obso.HwAssistant.Sdk.Lighting;
 /// <param name="Sensor">The theme's sensor mapped to 0..1, or null when there is no reading.</param>
 /// <param name="Intensity">0 .. 1, the effect's own extra knob (density, flame height, strike rate…).</param>
 /// <param name="Direction">Degrees, for canvas effects that move: 0 = to the right, 90 = up, 180 = left, 270 = down.</param>
-public readonly record struct EffectFrame(double Time, IReadOnlyList<Rgb> Palette, double Speed, double Brightness, double? Sensor, double Intensity = 0.5, double Direction = 0);
+/// <param name="LockState">Which of Caps, Num and Scroll Lock are on, as the engine's owner last reported (none by default).</param>
+public readonly record struct EffectFrame(double Time, IReadOnlyList<Rgb> Palette, double Speed, double Brightness, double? Sensor, double Intensity = 0.5, double Direction = 0, LockKeys LockState = LockKeys.None);
+
+/// <summary>
+/// The keyboard lock toggles that are on. Only the toggle state, never which keys are pressed: the
+/// app reads it a few times a second and hands it to the engine (<see cref="LightingEngine.SetLockState"/>).
+/// </summary>
+[Flags]
+public enum LockKeys : byte
+{
+    None = 0,
+    CapsLock = 1,
+    NumLock = 2,
+    ScrollLock = 4,
+}
+
+/// <summary>Gallery group of an effect.</summary>
+public enum EffectCategory
+{
+    /// <summary>Calm, slow or still looks.</summary>
+    Ambient,
+    /// <summary>Patterns that travel across the devices.</summary>
+    Motion,
+    /// <summary>Fire, water, weather and sky.</summary>
+    Nature,
+    /// <summary>Fast, punchy, beat-like.</summary>
+    Party,
+    /// <summary>Driven by a hardware sensor.</summary>
+    Sensor,
+    /// <summary>Made for keyboards, usually as a layer over another effect.</summary>
+    Keyboard,
+}
+
+/// <summary>Outside inputs an effect reads besides time and its knobs, so a UI can say what it needs.</summary>
+[Flags]
+public enum EffectInputs
+{
+    None = 0,
+    /// <summary>A sensor reading (<see cref="EffectFrame.Sensor"/>).</summary>
+    Sensor = 1,
+    /// <summary>Key presses. Needs keyboard input, which is opt-in.</summary>
+    Keys = 2,
+    /// <summary>Audio playing on the PC (opt-in).</summary>
+    Audio = 4,
+    /// <summary>Screen colours (opt-in).</summary>
+    Screen = 8,
+    /// <summary>Caps, Num and Scroll Lock state only (<see cref="EffectFrame.LockState"/>), not key presses.</summary>
+    LockState = 16,
+}
 
 /// <summary>Where an effect draws.</summary>
 public enum EffectSpace
@@ -45,10 +93,20 @@ public static class EffectParams
     public static IReadOnlyList<EffectParam> For(ILightingEffect effect)
     {
         ArgumentNullException.ThrowIfNull(effect);
-        var list = new List<EffectParam>(4) { Palette() };
-        if (effect is not (StaticEffect or SensorEffect)) list.Add(Speed);
+        return For(effect, effect.Space == EffectSpace.Canvas);
+    }
+
+    /// <summary>
+    /// Like <see cref="For(ILightingEffect)"/>, for canvas effects that have no direction (they move
+    /// around a centre, or fall down): <paramref name="direction"/> says whether to list one.
+    /// </summary>
+    public static IReadOnlyList<EffectParam> For(ILightingEffect effect, bool direction, string? paletteMeaning = null)
+    {
+        ArgumentNullException.ThrowIfNull(effect);
+        var list = new List<EffectParam>(4) { Palette(paletteMeaning) };
+        if (!effect.IsStill) list.Add(Speed);
         if (effect.IntensityMeaning is { } meaning) list.Add(Intensity(meaning));
-        if (effect.Space == EffectSpace.Canvas) list.Add(Direction);
+        if (direction) list.Add(Direction);
         return list;
     }
 }
@@ -68,6 +126,15 @@ public interface ILightingEffect
     string? IntensityMeaning => null;
     /// <summary>Where the effect draws. Strip effects only implement the 1-D <see cref="Render(in EffectFrame, Span{Rgb})"/>.</summary>
     EffectSpace Space => EffectSpace.Strip;
+    /// <summary>Gallery group.</summary>
+    EffectCategory Category => EffectCategory.Ambient;
+    /// <summary>Outside inputs the effect reads (sensor, lock state…); none for most.</summary>
+    EffectInputs Inputs => EffectInputs.None;
+    /// <summary>
+    /// True when the effect looks the same frame to frame unless an input changes, so the engine can
+    /// refresh it slowly and a UI can hide the speed knob.
+    /// </summary>
+    bool IsStill => false;
     /// <summary>The knobs this effect uses, for building its controls. Not for the render path.</summary>
     IReadOnlyList<EffectParam> Params => EffectParams.For(this);
     /// <summary>Fills <paramref name="leds"/> (one strip, index 0 = first LED) for this frame.</summary>
@@ -95,6 +162,15 @@ public static class Effects
         new DiscoEffect(), new PopcornEffect(), new FireworksEffect(), new PoliceEffect(), new HeartbeatEffect(),
         // Sensor
         new SensorEffect(),
+        // Canvas: ambient
+        new GradientEffect(), new ZonesEffect(), new BreathingGradientEffect(), new FlowEffect(), new SparkleEffect(),
+        // Canvas: motion
+        new SweepEffect(), new RainbowSpiralEffect(), new SwirlEffect(), new ShockwaveEffect(), new WipeEffect(),
+        new StarfieldEffect(), new MatrixEffect(),
+        // Canvas: nature
+        new MeteorEffect(), new PondEffect(), new FirefliesEffect(),
+        // Keyboard
+        new LockKeysEffect(),
     ];
 
     public static ILightingEffect? Find(string? id) =>
@@ -123,6 +199,8 @@ public static class Effects
 public sealed class StaticEffect : ILightingEffect
 {
     public string Id => "static";
+    public EffectCategory Category => EffectCategory.Ambient;
+    public bool IsStill => true;
     public string Name => "Static";
     public string Description => "Solid colour, or the palette spread across the LEDs.";
     public void Render(in EffectFrame frame, Span<Rgb> leds)
@@ -137,6 +215,7 @@ public sealed class StaticEffect : ILightingEffect
 public sealed class BreathingEffect : ILightingEffect
 {
     public string Id => "breathing";
+    public EffectCategory Category => EffectCategory.Ambient;
     public string Name => "Breathing";
     public string Description => "Fades in and out, one palette colour per breath.";
     public void Render(in EffectFrame frame, Span<Rgb> leds)
@@ -154,6 +233,7 @@ public sealed class BreathingEffect : ILightingEffect
 public sealed class CycleEffect : ILightingEffect
 {
     public string Id => "cycle";
+    public EffectCategory Category => EffectCategory.Ambient;
     public string Name => "Colour cycle";
     public string Description => "All LEDs blend through the palette together.";
     public void Render(in EffectFrame frame, Span<Rgb> leds) =>
@@ -164,6 +244,7 @@ public sealed class CycleEffect : ILightingEffect
 public sealed class WaveEffect : ILightingEffect
 {
     public string Id => "wave";
+    public EffectCategory Category => EffectCategory.Motion;
     public string Name => "Wave";
     public string Description => "The palette flows across every device in one direction.";
     public EffectSpace Space => EffectSpace.Canvas;
@@ -196,6 +277,9 @@ public sealed class WaveEffect : ILightingEffect
 public sealed class SensorEffect : ILightingEffect
 {
     public string Id => "sensor";
+    public EffectCategory Category => EffectCategory.Sensor;
+    public EffectInputs Inputs => EffectInputs.Sensor;
+    public bool IsStill => true;
     public string Name => "Sensor";
     public string Description => "Colour follows a sensor, e.g. CPU temperature.";
     public void Render(in EffectFrame frame, Span<Rgb> leds)

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "gold-dust",
+  "name": "Gold Dust",
+  "author": "OBSO Digital",
+  "description": "Deep red with flecks of gold glinting across the keys.",
+  "category": "ambient",
+  "palette": ["#B00000", "#FFC400", "#FFE082"],
+  "effect": "sparkle",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.45
+}

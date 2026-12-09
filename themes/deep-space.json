@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "deep-space",
+  "name": "Deep Space",
+  "author": "OBSO Digital",
+  "description": "Stars of white, violet and pale blue drifting past at three depths.",
+  "category": "ambient",
+  "palette": ["#FFFFFF", "#B57BFF", "#7FB2FF"],
+  "effect": "starfield",
+  "speed": 0.4,
+  "brightness": 1,
+  "intensity": 0.55
+}

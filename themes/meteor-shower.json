@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "meteor-shower",
+  "name": "Meteor Shower",
+  "author": "OBSO Digital",
+  "description": "A violet night sky crossed by white-hot meteors with golden tails.",
+  "category": "nature",
+  "palette": ["#1A0640", "#FFFFFF", "#B57BFF", "#FFC400"],
+  "effect": "meteors",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.45
+}

@@ -79,6 +79,7 @@ public sealed class LightingEngine : IDisposable
 
     volatile LightingTheme? _theme;
     long _sensorBits = BitConverter.DoubleToInt64Bits(double.NaN); // NaN = no reading
+    int _locks; // LockKeys bits
     volatile bool _paused;
     volatile bool _blackoutPending;
     double _master = 1;
@@ -233,6 +234,20 @@ public sealed class LightingEngine : IDisposable
         Interlocked.Exchange(ref _sensorBits, BitConverter.DoubleToInt64Bits(normalised is { } v ? Math.Clamp(v, 0, 1) : double.NaN));
 
     /// <summary>
+    /// Which lock toggles are on (Caps, Num, Scroll Lock), for effects that show them. The owner polls
+    /// the state, the engine never reads the keyboard. A change wakes the engine so a still theme
+    /// shows it at once.
+    /// </summary>
+    public void SetLockState(LockKeys locks)
+    {
+        int bits = (int)(locks & (LockKeys.CapsLock | LockKeys.NumLock | LockKeys.ScrollLock));
+        if (Interlocked.Exchange(ref _locks, bits) != bits) _wake.Set();
+    }
+
+    /// <summary>The lock state last given to <see cref="SetLockState"/>.</summary>
+    public LockKeys LockState => (LockKeys)Volatile.Read(ref _locks);
+
+    /// <summary>
     /// True once <see cref="Dispose"/> was called and the engine thread has ended (or never started).
     /// If Dispose timed out waiting for a stuck device this stays false: don't dispose devices then.
     /// </summary>
@@ -337,6 +352,7 @@ public sealed class LightingEngine : IDisposable
     {
         double sensorRaw = BitConverter.Int64BitsToDouble(Interlocked.Read(ref _sensorBits));
         double? sensor = double.IsNaN(sensorRaw) ? null : sensorRaw;
+        var locks = (LockKeys)Volatile.Read(ref _locks);
         double master = Volatile.Read(ref _master) * Volatile.Read(ref _global);
         long started = Stopwatch.GetTimestamp();
         List<(ILightingDevice, Exception)>? dropped = null; // allocated only when a device is dropped
@@ -350,11 +366,11 @@ public sealed class LightingEngine : IDisposable
                     var bake = slot.Bake;
                     var theme = bake.Theme; // the theme this device's positions and masks were baked for
                     if (theme is not null && bake.Layers.Count > 0)
-                        RenderLayers(slot, bake, time, sensor, theme.Brightness * master * Volatile.Read(ref slot.Brightness));
+                        RenderLayers(slot, bake, time, sensor, locks, theme.Brightness * master * Volatile.Read(ref slot.Brightness));
                     else
                     {
                         var look = theme?.LookFor(slot.Device.Kind) ?? ThemeLook.Off;
-                        var frame = new EffectFrame(time, look.Colors, look.Speed, look.Brightness * master * Volatile.Read(ref slot.Brightness), sensor, look.Intensity, look.Direction);
+                        var frame = new EffectFrame(time, look.Colors, look.Speed, look.Brightness * master * Volatile.Read(ref slot.Brightness), sensor, look.Intensity, look.Direction, locks);
                         for (int z = 0; z < slot.Buffers.Length; z++)
                         {
                             var buf = slot.Buffers[z];
@@ -386,7 +402,7 @@ public sealed class LightingEngine : IDisposable
     /// Draws a layered theme into each zone: every layer into the scratch buffer at full brightness,
     /// blended onto the zone buffer through its mask, then the total brightness on top. No allocation.
     /// </summary>
-    static void RenderLayers(Slot slot, Baked bake, double time, double? sensor, double brightness)
+    static void RenderLayers(Slot slot, Baked bake, double time, double? sensor, LockKeys locks, double brightness)
     {
         var layers = bake.Layers;
         var masks = bake.Masks;
@@ -403,7 +419,7 @@ public sealed class LightingEngine : IDisposable
                 byte[]? weights = z < masks[l].Length ? masks[l][z] : LayerMasks.None;
                 if (ReferenceEquals(weights, LayerMasks.None) || layer.Opacity <= 0) continue;
                 var look = layer.Look;
-                look.Effect.Render(new EffectFrame(time, look.Colors, look.Speed, 1, sensor, look.Intensity, look.Direction), points, scratch);
+                look.Effect.Render(new EffectFrame(time, look.Colors, look.Speed, 1, sensor, look.Intensity, look.Direction, locks), points, scratch);
                 Compositor.Blend(buf, scratch, weights, layer.Opacity, layer.Blend);
             }
             if (brightness < 1)

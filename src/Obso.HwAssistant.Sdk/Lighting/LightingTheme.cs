@@ -149,7 +149,7 @@ public sealed record ThemeLook(ILightingEffect Effect, IReadOnlyList<Rgb> Colors
     public static readonly ThemeLook Off = new(new StaticEffect(), [Rgb.Black], 0, 0, 0);
 
     /// <summary>Effects that look the same frame to frame, so they can be refreshed slowly.</summary>
-    public bool IsStill => Effect is StaticEffect or SensorEffect;
+    public bool IsStill => Effect.IsStill;
 }
 
 public sealed class ThemeException(string message) : Exception(message);

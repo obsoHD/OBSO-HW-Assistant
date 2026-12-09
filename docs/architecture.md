@@ -165,7 +165,24 @@ moving canvas effects; `LightingCanvas.Along` / `Across` project a point onto it
 bottom of each device (v), or along a strip (t).
 
 `EffectParam` lists each effect's knobs (palette, speed unless still, intensity with its meaning,
-direction for canvas effects) for the gallery UI; it is metadata only, never read while rendering.
+direction for canvas effects that move one way) for the gallery UI; it is metadata only, never read
+while rendering. Three more default members describe an effect for the gallery and the engine:
+`Category` (`Ambient`, `Motion`, `Nature`, `Party`, `Sensor`, `Keyboard`), `Inputs` (flags: `Sensor`,
+`Keys`, `Audio`, `Screen`, `LockState`; none for most) and `IsStill` (looks the same until an input
+changes: the engine refreshes such a theme slowly and the gallery hides its speed knob).
+
+Twinkle, Rain, Lightning, Fireworks and Popcorn became canvas effects too, but draw strip and
+single-LED zones (`EffectKit.IsLinear`) with their old 1-D code, so strips keep their exact bytes
+(golden-tested); on keyboards, fans and grids they seed randomness by position (`EffectKit.Seed`), so
+two fans no longer twinkle in step, or work within the zone's canvas rectangle (`EffectKit.Bounds`).
+The 2-D set (`AmbientEffects.cs`, `CanvasMotionEffects.cs`, `SkyWaterEffects.cs`) follows the same
+rules: pure, hashed randomness, no allocation per frame.
+
+**Lock keys.** `EffectFrame.LockState` carries which of Caps, Num and Scroll Lock are on. The SDK
+never reads the keyboard: the app's Lighting module polls `GetKeyState` for those three toggles four
+times a second on the UI thread and calls `LightingEngine.SetLockState`, which wakes the engine on a
+change. `LockKeysEffect` lights the `caps`, `numlock` and `scrlk` keys accordingly and is meant as a
+`max`-blended layer.
 
 **Layers.** A theme may have `layers`: up to 8, drawn bottom to top. Each layer has its own effect,
 palette, speed, intensity and direction (anything left out comes from the theme), an opacity, a

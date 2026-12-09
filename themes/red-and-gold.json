@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "red-and-gold",
+  "name": "Red and Gold",
+  "author": "OBSO Digital",
+  "description": "Bold red and gold bands across the desk, with soft edges between them.",
+  "category": "ambient",
+  "palette": ["#C00000", "#FFC400", "#E00000"],
+  "effect": "zones",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.35
+}
