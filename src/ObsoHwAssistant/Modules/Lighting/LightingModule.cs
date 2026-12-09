@@ -328,12 +328,28 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         }
         if (UsableDriver(d.Entry) is null) { detail = d.Entry.Notes; return DeviceState.NoDriver; }
         var blocking = RgbConflicts.For(d.Entry, _conflicts);
-        if (blocking.Count > 0) { detail = $"{string.Join(" and ", blocking.Select(b => b.Name))} is using it. {blocking[0].Advice}"; return DeviceState.Blocked; }
+        if (blocking.Count > 0) { detail = BlockedText(blocking); return DeviceState.Blocked; }
         if (!IsEnabled(d)) { detail = "Driver ready. Switch it on to let OBSO HW Assistant control this device."; return DeviceState.Off; }
         if (_opening.ContainsKey(id)) { detail = "Connecting…"; return DeviceState.Off; }
         detail = d.Entry.Notes;
         return DeviceState.NoDriver;
     }
+
+    /// <summary>
+    /// "SignalRGB is controlling this device. To light it here: …" with each program's exact steps, for a
+    /// device row. The device is picked up by the next conflict check (~15 s) after the program closes.
+    /// </summary>
+    public static string BlockedText(IReadOnlyList<RgbApp> blocking)
+    {
+        var names = string.Join(" and ", blocking.Select(b => b.Name));
+        var steps = blocking.Count == 1 ? blocking[0].Advice : string.Join(" ", blocking.Select(b => $"{b.Name}: {b.Advice}"));
+        return $"{names} {(blocking.Count == 1 ? "is" : "are")} controlling this device, so OBSO HW Assistant leaves it alone. " +
+               $"To light it here: {steps} It's picked up within about 15 seconds.";
+    }
+
+    /// <summary>Detected devices with a usable driver that <paramref name="app"/> would fight over.</summary>
+    public IReadOnlyList<FoundDevice> DevicesHeldBy(RgbApp app) =>
+        Devices.Where(d => UsableDriver(d.Entry) is not null && app.Controls(d.Entry)).ToList();
 
     /// <summary>True if the device has a driver the app may use (so the page offers an on/off switch).</summary>
     public bool HasDriver(FoundDevice d) => UsableDriver(d.Entry) is not null;

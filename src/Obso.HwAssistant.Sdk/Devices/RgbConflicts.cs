@@ -7,7 +7,11 @@ namespace Obso.HwAssistant.Sdk.Devices;
 /// <param name="Name">What the user knows it as.</param>
 /// <param name="Processes">Process names (no .exe), matched case-insensitively.</param>
 /// <param name="Brands">Device vendors (as in the device database) it controls; empty = any device.</param>
-/// <param name="Advice">What to do about it.</param>
+/// <param name="Advice">
+/// Exactly what to do so the program lets go: which menu or service, in the user's words. Detection
+/// is by running process, so the advice must end with those processes gone (switching an effect off
+/// inside the program isn't enough).
+/// </param>
 public sealed record RgbApp(string Name, string[] Processes, string[] Brands, string Advice)
 {
     public bool Controls(DeviceEntry device) =>
@@ -23,19 +27,28 @@ public static class RgbConflicts
     public static IReadOnlyList<RgbApp> Known { get; } =
     [
         new("SignalRGB", ["SignalRgb", "SignalRgbService", "SignalRgbLauncher"], [],
-            "Quit SignalRGB from its tray icon and turn off \"Start with Windows\" in its settings."),
-        new("OpenRGB", ["OpenRGB"], [], "Close OpenRGB, or stop its SDK server."),
+            "Right-click the SignalRGB icon in the tray and choose Exit (closing its window only hides it). " +
+            "To keep it from coming back, turn off \"Start with Windows\" in SignalRGB's settings."),
+        new("OpenRGB", ["OpenRGB"], [],
+            "Close OpenRGB: right-click its tray icon and choose Quit, or close its window if it has no tray icon. " +
+            "If it starts with Windows, remove it in Task Manager → Startup apps."),
         new("Razer Synapse", ["RazerAppEngine", "Razer Synapse 3", "Razer Synapse Service", "RazerSynapse"], ["Razer"],
-            "Quit Razer Synapse, or turn off its lighting (Chroma) for the device."),
+            "Right-click the Razer Synapse icon in the tray and choose Exit. Turning Chroma effects off isn't enough: " +
+            "Razer devices stay with Synapse while it runs. To stop it starting with Windows, turn it off in Task Manager → Startup apps."),
         new("Corsair iCUE", ["iCUE", "Corsair.Service", "CorsairService"], ["Corsair"],
-            "Quit iCUE, or turn off its control of the device."),
+            "Right-click the iCUE icon in the tray and choose Quit. If it comes back, stop the \"Corsair Service\" " +
+            "in Services (Win+R, services.msc) and set it to Manual."),
         new("ASUS Armoury Crate / Aura", ["ArmouryCrate", "ArmouryCrate.Service", "ArmouryCrate.UserSessionHelper", "AuraService", "Aac3572MbHal_x86", "Aac3572MbHal_x64", "AacKingstonDramHal_x86", "AacKingstonDramHal_x64", "Aac3572DramHal_x86"], ["ASUS"],
-            "In Armoury Crate, turn Aura Sync lighting off, or uninstall its Aura component."),
+            "Closing the Armoury Crate window isn't enough: its lighting runs as a service. In Armoury Crate, turn off Aura Sync, " +
+            "then open Services (Win+R, services.msc), stop \"LightingService\" (and \"ARMOURY CRATE Service\" if it's listed) " +
+            "and set them to Manual. To remove it for good, uninstall the Aura component with ASUS's Armoury Crate Uninstall Tool."),
         new("ASRock Polychrome RGB", ["PolychromeRGB", "ASRPolychromeRGB", "AsrPolychrome"], ["ASRock"],
-            "Close ASRock Polychrome RGB and stop it starting with Windows."),
+            "Close ASRock Polychrome RGB from its tray icon, and turn it off in Task Manager → Startup apps so it doesn't start again."),
         new("Gigabyte RGB Fusion / Control Center", ["RGBFusion", "AorusEngine", "GigabyteUpdateService"], ["Gigabyte"],
-            "Close RGB Fusion / Gigabyte Control Center, or turn off its lighting control."),
-        new("Gainward EXPERTool", ["EXPERTool"], ["Gainward"], "Close EXPERTool."),
+            "Close RGB Fusion or Gigabyte Control Center from its tray icon. If Task Manager still shows RGBFusion, AorusEngine " +
+            "or GigabyteUpdateService, end them there and turn Gigabyte Control Center off in Task Manager → Startup apps."),
+        new("Gainward EXPERTool", ["EXPERTool"], ["Gainward"],
+            "Close EXPERTool from its tray icon, and turn it off in Task Manager → Startup apps so it doesn't start again."),
     ];
 
     /// <summary>Which known RGB programs are running, given the names of running processes.</summary>
