@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using Obso.HwAssistant.Sdk.Devices;
 using Obso.HwAssistant.Sdk.Lighting;
+using ObsoHwAssistant.Services;
 
 namespace ObsoHwAssistant.Modules.Lighting;
 
@@ -49,13 +50,17 @@ public static partial class DeviceScanner
     }
 
     static readonly Dictionary<string, KeyLayout?> _layouts = new(StringComparer.Ordinal);
+    static readonly Dictionary<string, ChosenLayout> _chosen = new(StringComparer.Ordinal);
+
+    /// <summary>Where layouts calibrated on this PC are kept: %APPDATA%\ObsoHwAssistant\layouts.</summary>
+    public static string UserLayoutsFolder => Path.Combine(AppSettings.Folder, KeyLayoutOverrides.FolderName);
 
     /// <summary>
     /// The built-in key-geometry file an entry names (devices/layouts/&lt;id&gt;.json in the repo), or
     /// null if it has none or the file is missing or invalid (the problem is added to
     /// <see cref="DatabaseProblems"/>; the device then gets a plain grid). UI thread.
     /// </summary>
-    public static KeyLayout? LayoutFor(DeviceEntry entry)
+    public static KeyLayout? BuiltInLayoutFor(DeviceEntry entry)
     {
         if (entry.Layout is not { } id) return null;
         if (_layouts.TryGetValue(id, out var cached)) return cached;
@@ -76,6 +81,34 @@ public static partial class DeviceScanner
         _layouts[id] = layout;
         return layout;
     }
+
+    /// <summary>
+    /// The key layout a keyboard is drawn and lit with: the one calibrated on this PC
+    /// (<see cref="UserLayoutsFolder"/>) when it is valid and fits the built-in one, else the built-in
+    /// one (see <see cref="KeyLayoutOverrides.Choose"/>). Read once and cached; UI thread.
+    /// </summary>
+    public static KeyLayout? LayoutFor(DeviceEntry entry) => ChosenLayoutFor(entry).Layout;
+
+    /// <summary>Which layout <see cref="LayoutFor"/> uses for an entry, and whether it is the calibrated one. UI thread.</summary>
+    public static ChosenLayout ChosenLayoutFor(DeviceEntry entry)
+    {
+        var shipped = BuiltInLayoutFor(entry);
+        if (shipped is null) return new ChosenLayout(null, false);
+        if (_chosen.TryGetValue(shipped.Id, out var cached)) return cached;
+        ChosenLayout chosen;
+        if (AppSettings.Root is not { Length: > 0 } root || !Path.IsPathFullyQualified(root)) chosen = new ChosenLayout(shipped, false);
+        else
+        {
+            try { chosen = KeyLayoutOverrides.Load(root, UserLayoutsFolder, shipped); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or KeyLayoutException) { chosen = new ChosenLayout(shipped, false, e.Message); }
+        }
+        if (chosen.Problem is { } problem) System.Diagnostics.Trace.TraceWarning("{0}: {1}", shipped.Id, problem);
+        _chosen[shipped.Id] = chosen;
+        return chosen;
+    }
+
+    /// <summary>Forgets the cached choice for a layout, after a calibrated file was saved or removed. UI thread.</summary>
+    public static void ForgetChosenLayout(string layoutId) => _chosen.Remove(layoutId);
 
     public static SystemInventory Inventory()
     {
