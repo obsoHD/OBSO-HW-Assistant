@@ -1,37 +1,47 @@
 <UserControl x:Class="ObsoHwAssistant.Modules.Fans.FansPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <ScrollViewer>
-        <StackPanel Margin="28,22,28,28">
+    <ScrollViewer Style="{StaticResource PageScroll}">
+        <StackPanel Style="{StaticResource PageBody}">
             <TextBlock Text="Fans" Style="{StaticResource H1}"/>
-            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
-                       Text="Fan curves for motherboard headers and fan hubs. Every fan stays on its BIOS or hub curve until you switch it to OBSO. If its sensor stops reporting or reaches 90 °C the fan runs at 100 %, and it goes back to BIOS or hub control when the app exits, the PC sleeps or you switch it off."/>
-            <Border x:Name="UncleanBanner" Background="#332b17" CornerRadius="8" Padding="12,10" Margin="0,14,0,0" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource PageIntro}"
+                       Text="Fan curves for motherboard headers and fan hubs. A fan follows its BIOS or hub curve until you switch it to OBSO. If its sensor stops reporting or reaches 90 °C it runs at 100 %, and it goes back to BIOS or hub control when the app exits, the PC sleeps or you switch it off."/>
+            <Border x:Name="UncleanBanner" Style="{StaticResource WarnBanner}" Visibility="Collapsed">
                 <DockPanel>
-                    <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="I understand" Click="DismissUnclean_Click" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="I understand" Click="DismissUnclean_Click" VerticalAlignment="Center" Margin="12,0,0,0"
+                            AutomationProperties.Name="I understand, allow fan control again"/>
                     <StackPanel>
-                        <TextBlock Text="The app was closed while it controlled fans." FontSize="14" FontWeight="SemiBold" Foreground="#FFC850"/>
-                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0"
-                                   Text="Motherboard fans may stay at a fixed speed until you restart the PC. Fan control stays off until you confirm; after that, switching a fan back to Auto may still leave it at that fixed speed until a restart."/>
+                        <TextBlock Text="The app was closed while it controlled fans" Style="{StaticResource BannerTitle}" Foreground="{StaticResource WarnText}"/>
+                        <TextBlock Style="{StaticResource Hint}" Foreground="{StaticResource Text2}" Margin="0,2,0,0"
+                                   Text="Motherboard fans may stay at a fixed speed until you restart the PC. Fan control stays off until you confirm; even then, a fan switched back to Auto may keep that fixed speed until a restart."/>
                     </StackPanel>
                 </DockPanel>
             </Border>
-            <Border x:Name="StalledBanner" Background="#451d1d" CornerRadius="8" Padding="12,10" Margin="0,14,0,0" Visibility="Collapsed">
+            <Border x:Name="StalledBanner" Style="{StaticResource ErrorBanner}" Visibility="Collapsed">
                 <StackPanel>
-                    <TextBlock Text="Fan control stalled" FontSize="14" FontWeight="SemiBold" Foreground="#FF6E6E"/>
-                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,2,0,0"
+                    <TextBlock Text="Fan control stalled" Style="{StaticResource BannerTitle}" Foreground="{StaticResource ErrorText}"/>
+                    <TextBlock Style="{StaticResource Hint}" Foreground="{StaticResource Text2}" Margin="0,2,0,0"
                                Text="No control step has finished for over 5 seconds, so fan speeds aren't following temperature. Restart the app; if it keeps happening, switch the fans back to Auto."/>
                 </StackPanel>
             </Border>
-            <Border x:Name="SessionEndBanner" Background="#332b17" CornerRadius="8" Padding="12,10" Margin="0,14,0,0" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Foreground="#FFC850"
-                           Text="Fan control stopped because Windows started signing out. Restart OBSO HW Assistant to control fans again."/>
+            <Border x:Name="SessionEndBanner" Style="{StaticResource WarnBanner}" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Text="Fan control stopped" Style="{StaticResource BannerTitle}" Foreground="{StaticResource WarnText}"/>
+                    <TextBlock Style="{StaticResource Hint}" Foreground="{StaticResource Text2}" Margin="0,2,0,0"
+                               Text="Windows started signing out, so the fans went back to BIOS or hub control. Restart OBSO HW Assistant to control them again."/>
+                </StackPanel>
             </Border>
-            <TextBlock x:Name="MarkerProblem" Style="{StaticResource Hint}" Foreground="#FF6E6E" Margin="0,10,0,0" Visibility="Collapsed"/>
-            <TextBlock x:Name="Status" Style="{StaticResource Hint}" Margin="0,10,0,0" Visibility="Collapsed"/>
-            <StackPanel x:Name="FanList" Margin="0,16,0,0"/>
-            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
-                       Text="Corsair iCUE LINK hub fans appear here once the hub is switched on in Lighting. Fans are listed by header; a header without a fan shows no speed."/>
+            <TextBlock x:Name="MarkerProblem" Style="{StaticResource ErrorHint}" Margin="0,0,0,12" Visibility="Collapsed"/>
+
+            <Border x:Name="Status" Style="{StaticResource EmptyState}" Background="{StaticResource Card}" Margin="0,0,0,10" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock x:Name="StatusTitle" Style="{StaticResource ItemTitle}" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="StatusText" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Border>
+            <StackPanel x:Name="FanList"/>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" MaxWidth="{StaticResource ReadableWidth}" HorizontalAlignment="Left"
+                       Text="Fans are listed by motherboard header; a header without a fan shows no speed. Corsair iCUE LINK hub fans appear once the hub is switched on in Lighting."/>
         </StackPanel>
     </ScrollViewer>
 </UserControl>
