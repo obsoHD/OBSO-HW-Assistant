@@ -297,6 +297,8 @@ public class EngineTests
         Assert.Equal(2, RgbConflicts.For(asus, running).Count);
     }
 
+    static readonly string[] Places = ["tray", "Services", "Task Manager"];
+
     [Fact]
     public void Every_known_rgb_program_says_exactly_where_to_close_it()
     {
@@ -305,7 +307,7 @@ public class EngineTests
             // Detection is by process, so the advice has to get the program closed or its service stopped,
             // and say where: the tray icon, Services or Task Manager.
             Assert.True(app.Advice.Length >= 60, $"{app.Name}: advice is too vague");
-            Assert.True(new[] { "tray", "Services", "Task Manager" }.Any(w => app.Advice.Contains(w, StringComparison.Ordinal)), $"{app.Name}: advice doesn't say where");
+            Assert.True(Places.Any(w => app.Advice.Contains(w, StringComparison.Ordinal)), $"{app.Name}: advice doesn't say where");
             Assert.EndsWith(".", app.Advice);
         }
     }
