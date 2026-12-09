@@ -210,8 +210,53 @@ hub, a GPU and a motherboard: 313 LEDs). Measured in Release on the development 
 Wave about 0.02 ms per frame; six stacked layers (aurora, ripple, comet, fire, plasma, static keys)
 about 0.3 ms, under 1 % of one core at 30 fps. USB writes stay the dominant cost.
 
-**Not done yet** (separate tasks): the effect gallery and stage UI, a layer editor, a surface editor
-for placements, and a key calibration pass to verify the BlackWidow's matrix cells.
+**Not done yet** (separate tasks): a layer editor, a surface editor for placements, and a key
+calibration pass to verify the BlackWidow's matrix cells.
+
+### Stage and effect gallery
+
+The top of the Lighting page (research notes: [research/effects.md](research/effects.md), section D):
+
+- **Stage.** A picture of the user's devices where the engine places them on the canvas: key caps
+  from the key-geometry file (with legends when there is room), fan rings, strips, a mouse shell.
+  Detected devices that OBSO doesn't light are dim dashed outlines with their state; with nothing
+  detected it shows an example keyboard and fan. `Controls/LightingStage` draws the silhouettes once
+  as vectors and the light from one `WriteableBitmap`, filled by `LedRaster` (SDK): each LED's pixels
+  and coverage are worked out when the layout or size changes, so a frame is a clear plus one pass,
+  without allocating, and is skipped when the colours didn't change (still themes cost nothing).
+- **Live colours** come from the engine itself: with `LightingEngine.MirrorFrames` on, each frame is
+  copied (under a per-device lock, no allocation) into a buffer that `CopyFrame` reads, so the stage
+  shows exactly what was sent, including brightness, dimming and lights-off. The page turns the
+  mirror on only while it is shown.
+- **Previews** (pointing at or focusing an effect card, or using the controls of an effect not yet
+  applied) are drawn by `StagePreview` (SDK): a `LightingEngine` with `Manual = true` (no thread)
+  painting virtual twins of the stage's devices, so layers, masks and canvas positions behave exactly
+  as on the hardware, and nothing is ever sent to a device. A "PREVIEW" pill says so. When no device
+  is lit, the stage simulates the active theme the same way ("SIMULATED").
+- **Timing.** One `CompositionTarget.Rendering` handler, subscribed only while the page is loaded,
+  visible and the window not minimised; the stage is redrawn at most 30 times a second, the one
+  animated card thumbnail 20. Measured in Release on the development PC (harness outside the repo):
+  a stage frame with 5 devices and 260 LEDs (preview render, raster and bitmap copy) takes about
+  0.2 ms; `LedRaster` alone at 900 × 260 pixels about 0.5 ms with every LED lit
+  (`EffectGalleryTests`). Even with WPF's own composition on top, that is well under 1 % of the CPU.
+  Allocation tests measure with `Allocations.Measure` (best of three runs): a collection started by
+  another test can make the per-thread counter jump by a few KB although nothing was allocated.
+- **Gallery.** `EffectGallery` (SDK) lists the effects with their own `Category` and `Inputs` and a
+  one-line summary; cards show input badges (sensor, keys, audio, screen, lock keys) and "2D" for
+  canvas effects. Cards show a
+  still thumbnail (a compact 60 % keyboard and a fan ring, `PreviewRigs.Thumbnail`, at the brightest
+  of a few moments) that animates only while pointed at or focused; group chips with counts,
+  Favourites (stored as `lighting.favouriteEffects`, repaired on load by `EffectFavourites.Repair`)
+  and a search box filter them.
+- **Controls** are built from `ILightingEffect.Params`: palette (swatches with a colour picker,
+  presets from the library's themes, shuffle), speed, intensity labelled with its meaning, a direction
+  dial for canvas effects, the sensor for the sensor effect. **Apply to** picks all devices, one lit
+  device, or a key group (`@wasd`, `@arrows`, `@frow`, `@numbers`, `@numpad`, `@underglow`; offered
+  when a lit keyboard has those keys). `ThemeComposer.Apply` (SDK) turns that into a theme: the effect
+  alone, or the current theme as the bottom layer(s) with the effect as a masked layer on top (a layer
+  with the same mask is replaced; a theme's parts become masked layers; at most 8 layers). The result
+  shows on the devices at once and is saved as the user theme `my-lighting` ("My lighting") 0.7 s
+  after the last change; "Save as theme" keeps a named copy.
 
 ### Taking over from other RGB software
 

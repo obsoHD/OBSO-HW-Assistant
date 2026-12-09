@@ -295,9 +295,10 @@ public class LayerTests(ITestOutputHelper output)
         using (engine)
         {
             for (int i = 0; i < 5; i++) engine.RenderFrame(i / 30.0); // warm up (JIT)
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 300; i++) engine.RenderFrame(1 + i / 30.0);
-            Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            Assert.Equal(0, Allocations.Measure(() =>
+            {
+                for (int i = 0; i < 300; i++) engine.RenderFrame(1 + i / 30.0);
+            }));
         }
     }
 

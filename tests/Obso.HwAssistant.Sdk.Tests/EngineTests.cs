@@ -150,9 +150,10 @@ public class EngineTests
         engine.GlobalBrightness = 0.6;
         engine.SetDeviceBrightness(engine.Devices[0], 0.5);
         engine.RenderFrame(0);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 1; i <= 300; i++) engine.RenderFrame(i / 30.0);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.Measure(() =>
+        {
+            for (int i = 1; i <= 300; i++) engine.RenderFrame(i / 30.0);
+        }));
     }
 
     [Fact]

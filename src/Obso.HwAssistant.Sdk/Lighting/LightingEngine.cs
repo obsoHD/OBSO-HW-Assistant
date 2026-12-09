@@ -36,6 +36,9 @@ public sealed class LightingEngine : IDisposable
         public readonly Rgb[][] Buffers = buffers;
         // Second buffer per zone for drawing a layer before it is blended in; allocated with the slot.
         public readonly Rgb[][] Scratch = [.. buffers.Select(b => new Rgb[b.Length])];
+        // Copy of the last frame sent, for the UI (MirrorFrames); read and written under ShownLock.
+        public readonly Rgb[][] Shown = [.. buffers.Select(b => new Rgb[b.Length])];
+        public readonly Lock ShownLock = new();
         public int Failures;
         public double Brightness = 1; // per device, 0..1; written from any thread with Volatile
         // Written under _gate only. Placement null = arranged automatically.
@@ -76,6 +79,7 @@ public sealed class LightingEngine : IDisposable
     Thread? _thread;
     bool _disposed;
     volatile bool _stop;
+    volatile bool _mirror;
 
     volatile LightingTheme? _theme;
     long _sensorBits = BitConverter.DoubleToInt64Bits(double.NaN); // NaN = no reading
@@ -88,6 +92,33 @@ public sealed class LightingEngine : IDisposable
 
     long _frames;
     double _lastMs, _maxMs;
+
+    /// <summary>
+    /// No engine thread: the host calls <see cref="RenderFrame"/> itself. For previews that paint
+    /// virtual devices on the UI thread (<see cref="StagePreview"/>).
+    /// </summary>
+    public bool Manual { get; init; }
+
+    /// <summary>
+    /// While true, every frame is also copied (under a short lock, without allocating) into a buffer
+    /// that <see cref="CopyFrame"/> reads, so the UI can show exactly what was sent. Off by default;
+    /// the Lighting page turns it on while it is on screen.
+    /// </summary>
+    public bool MirrorFrames { get => _mirror; set => _mirror = value; }
+
+    /// <summary>
+    /// Copies the colours last sent to one zone of a device into <paramref name="into"/> (as many as
+    /// fit). Needs <see cref="MirrorFrames"/>; returns false if the device isn't attached. Any thread,
+    /// no allocation.
+    /// </summary>
+    public bool CopyFrame(ILightingDevice device, int zone, Span<Rgb> into)
+    {
+        if (Find(device) is not { } slot || zone < 0 || zone >= slot.Shown.Length) return false;
+        var shown = slot.Shown[zone];
+        int n = Math.Min(shown.Length, into.Length);
+        lock (slot.ShownLock) shown.AsSpan(0, n).CopyTo(into);
+        return true;
+    }
 
     /// <summary>Frames per second for animated themes, 1..60.</summary>
     public int Fps { get => _fps; set => _fps = Math.Clamp(value, 1, 60); }
@@ -285,7 +316,7 @@ public sealed class LightingEngine : IDisposable
             Slot[] next = [.. _slots, new Slot(device, buffers, fitted) { Brightness = Math.Clamp(double.IsNaN(brightness) ? 1 : brightness, 0, 1) }];
             Rebake(next, _theme); // before publishing: a frame never sees a slot without its positions
             _slots = next;
-            if (_thread is null)
+            if (_thread is null && !Manual)
             {
                 _thread = new Thread(Loop) { IsBackground = true, Name = "OBSO lighting", Priority = ThreadPriority.BelowNormal };
                 _thread.Start();
@@ -379,6 +410,7 @@ public sealed class LightingEngine : IDisposable
                             slot.Device.SetZone(z, buf);
                         }
                     }
+                    if (_mirror) Mirror(slot);
                     slot.Device.Flush();
                     slot.Failures = 0;
                 }
@@ -429,6 +461,12 @@ public sealed class LightingEngine : IDisposable
         }
     }
 
+    static void Mirror(Slot slot)
+    {
+        lock (slot.ShownLock)
+            for (int z = 0; z < slot.Buffers.Length; z++) slot.Buffers[z].CopyTo(slot.Shown[z]);
+    }
+
     /// <summary>Matrix cells without an LED stay black, whatever the effect drew there.</summary>
     static void ClearAbsent(LedPoint[] points, Rgb[] buf)
     {
@@ -450,6 +488,7 @@ public sealed class LightingEngine : IDisposable
                         Array.Clear(slot.Buffers[z]);
                         slot.Device.SetZone(z, slot.Buffers[z]);
                     }
+                    Mirror(slot); // the UI shows dark too
                     slot.Device.Flush();
                 }
                 catch (Exception) { /* a device that can't go dark is reported by the next normal frame */ }
