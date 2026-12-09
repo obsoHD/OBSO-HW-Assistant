@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "nebula-drift",
+  "name": "Nebula Drift",
+  "author": "OBSO Community",
+  "description": "A swirling cloud of violet, pink and blue gas, with stars behind it.",
+  "category": "ambient",
+  "palette": ["#12062B", "#5B21B6", "#DB2777", "#38BDF8"],
+  "effect": "plasma",
+  "speed": 0.25,
+  "brightness": 0.95,
+  "intensity": 0.5,
+  "parts": {
+    "memory": { "palette": ["#F5F3FF", "#38BDF8"], "effect": "twinkle", "speed": 0.3 }
+  }
+}

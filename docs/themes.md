@@ -101,7 +101,28 @@ effects like fire start there.
 In the app: **Lighting → Import file…**, or paste an https link to a `.json` file and press
 **Download**. Installed themes are stored in `%APPDATA%\ObsoHwAssistant\themes`.
 
-## Sharing
+## Browsing the catalog
 
-The built-in themes are in [`themes/`](../themes). Every file there is checked by the test suite, so a
-theme proposed for inclusion has to pass the same validator the app uses.
+**Lighting → Get more themes…** lists community themes from this repository's
+[`catalog/`](../catalog). The app only contacts GitHub while that window is open, and nothing is
+fetched in the background. Press **Preview** to see a theme animate, **Install** to save it. Every file
+is checked against the SHA-256 in the catalog index before it is saved, then validated like any other
+theme.
+
+## Sharing a theme
+
+The built-in themes are in [`themes/`](../themes). Community themes live in
+[`catalog/themes/`](../catalog/themes) and are listed in [`catalog/index.json`](../catalog/index.json).
+To submit one:
+
+1. Write your theme as above. The file name must be `<id>.json`, the id must be new (not a built-in
+   id, not already in the catalog), and `author`, `description` and `category` should be filled in.
+2. Save it in `catalog/themes/`.
+3. Run `python tools/update-catalog.py` (Python 3, standard library only). It rewrites
+   `catalog/index.json` with each file's SHA-256 and size. Don't edit the index by hand.
+4. Open a pull request. The test suite checks that every catalog file passes the same validator the
+   app uses and that the index matches the files byte for byte; reviewers look at the theme itself.
+
+A theme only appears in the app once its pull request is merged into `main`, because that is where the
+app reads the catalog from. Please leave the line endings alone: the catalog is stored with LF endings
+so the hashes are the same on every machine.

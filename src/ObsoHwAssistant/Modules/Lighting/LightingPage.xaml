@@ -28,6 +28,7 @@
                 <StackPanel>
                     <DockPanel Margin="0,0,0,10">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Style="{StaticResource GhostButton}" Content="Get more themes…" Click="Catalog_Click" Margin="0,0,8,0" ToolTip="Browse community themes. Connects to GitHub only while that window is open."/>
                             <Button Style="{StaticResource GhostButton}" Content="Import file…" Click="Import_Click" Margin="0,0,8,0"/>
                             <Button Style="{StaticResource GhostButton}" Content="Open themes folder" Click="OpenFolder_Click"/>
                         </StackPanel>

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "ice-cave",
+  "name": "Ice Cave",
+  "author": "OBSO Community",
+  "description": "Cold blue light glinting off frozen walls, with a slow breath of white.",
+  "category": "ambient",
+  "palette": ["#06203A", "#38BDF8", "#BAE6FD", "#F0FBFF"],
+  "effect": "twinkle",
+  "speed": 0.3,
+  "brightness": 0.9,
+  "intensity": 0.5,
+  "parts": {
+    "keyboard": { "palette": ["#38BDF8", "#BAE6FD"], "effect": "breathing", "speed": 0.2 },
+    "gpu": { "palette": ["#7DD3FC"], "effect": "static" }
+  }
+}

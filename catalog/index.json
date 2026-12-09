@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "themes": [
+    {
+      "id": "aurora-borealis",
+      "name": "Aurora Borealis",
+      "author": "OBSO Community",
+      "description": "Slow green and magenta curtains over a dark sky. Keyboard glows steady teal, fans drift like ribbons.",
+      "category": "nature",
+      "effect": "aurora",
+      "file": "themes/aurora-borealis.json",
+      "sha256": "2a09db4cab5f5d80b190107a26d4a5014ff91f16a1577a19a22a5c075e77d68c",
+      "size": 547
+    },
+    {
+      "id": "cherry-blossom-rain",
+      "name": "Cherry Blossom Rain",
+      "author": "OBSO Community",
+      "description": "Soft pink petals falling through a pale evening haze.",
+      "category": "seasonal",
+      "effect": "rain",
+      "file": "themes/cherry-blossom-rain.json",
+      "sha256": "8b538512e966330172b7ca63e27aac96dd5eae67c2e50045e5f7570b5de69adf",
+      "size": 460
+    },
+    {
+      "id": "deep-ocean",
+      "name": "Deep Ocean",
+      "author": "OBSO Community",
+      "description": "Slow dark-blue swells with the occasional glint of light from far above.",
+      "category": "nature",
+      "effect": "ocean",
+      "file": "themes/deep-ocean.json",
+      "sha256": "d601ceabac76ed83bfcc50649da81b98ffc67009da5cc5f18d9d21c33dd73fa6",
+      "size": 532
+    },
+    {
+      "id": "ice-cave",
+      "name": "Ice Cave",
+      "author": "OBSO Community",
+      "description": "Cold blue light glinting off frozen walls, with a slow breath of white.",
+      "category": "ambient",
+      "effect": "twinkle",
+      "file": "themes/ice-cave.json",
+      "sha256": "30aaf3b90e7dec011b98b0e1e8d1ad3e630197f2a17cd8be4180b6c43b7d8f15",
+      "size": 514
+    },
+    {
+      "id": "magma-core",
+      "name": "Magma Core",
+      "author": "OBSO Community",
+      "description": "Molten rock under a cracked crust: deep red blobs with white-hot centres.",
+      "category": "ambient",
+      "effect": "lava",
+      "file": "themes/magma-core.json",
+      "sha256": "5e0f88cf0e7174b745134e2df8de3ee44f5dbe9781a33de894b18ca098eaf837",
+      "size": 492
+    },
+    {
+      "id": "matrix-rain",
+      "name": "Matrix Rain",
+      "author": "OBSO Community",
+      "description": "Green code streaming down a black screen. Fast and sharp.",
+      "category": "neon",
+      "effect": "rain",
+      "file": "themes/matrix-rain.json",
+      "sha256": "4bf5462316f8871eb529f027fa0870f05ec99971d2cf842da64f8f903d51ccce",
+      "size": 320
+    },
+    {
+      "id": "nebula-drift",
+      "name": "Nebula Drift",
+      "author": "OBSO Community",
+      "description": "A swirling cloud of violet, pink and blue gas, with stars behind it.",
+      "category": "ambient",
+      "effect": "plasma",
+      "file": "themes/nebula-drift.json",
+      "sha256": "dbc055cedbfff5f3e86af3b858f2364616b65b2b6708cdbc4a3c4cbd4cf077a0",
+      "size": 457
+    },
+    {
+      "id": "synthwave-sunset",
+      "name": "Synthwave Sunset",
+      "author": "OBSO Community",
+      "description": "A neon sun sinking behind a purple horizon. Fans sweep like a scanner, the keyboard holds the sunset.",
+      "category": "neon",
+      "effect": "sunrise",
+      "file": "themes/synthwave-sunset.json",
+      "sha256": "39b278b24b98edeed250f9739e0b3ee3971ff3039169e797414aa1a572f18188",
+      "size": 579
+    },
+    {
+      "id": "toxic-waste",
+      "name": "Toxic Waste",
+      "author": "OBSO Community",
+      "description": "Glowing green sludge that drifts, merges and splits. Do not touch.",
+      "category": "ambient",
+      "effect": "lava",
+      "file": "themes/toxic-waste.json",
+      "sha256": "33e676b3abe1904e313f1dd190a48607a5bf75778ccf4ce09ccf1f34ad6c344a",
+      "size": 433
+    }
+  ]
+}

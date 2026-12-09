@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "magma-core",
+  "name": "Magma Core",
+  "author": "OBSO Community",
+  "description": "Molten rock under a cracked crust: deep red blobs with white-hot centres.",
+  "category": "ambient",
+  "palette": ["#1A0200", "#D62500", "#FF7A00", "#FFD27A"],
+  "effect": "lava",
+  "speed": 0.3,
+  "brightness": 1,
+  "intensity": 0.6,
+  "parts": {
+    "fans": { "effect": "fire", "intensity": 0.7 },
+    "gpu": { "palette": ["#D62500"], "effect": "heartbeat", "speed": 0.2 }
+  }
+}
