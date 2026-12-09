@@ -42,6 +42,8 @@ public partial class LightingPage : UserControl
         {
             Module.DevicesChanged += OnDevicesChanged;
             _app.Changed += OnAppChanged;
+            Module.WatchGames = true; // so the running game can be shown and given a theme
+            BuildGames();
             BuildGallery();
             BuildDevices();
             LoadAuto();
@@ -51,6 +53,7 @@ public partial class LightingPage : UserControl
         {
             Module.DevicesChanged -= OnDevicesChanged;
             _app.Changed -= OnAppChanged;
+            Module.WatchGames = false;
             _frame.Stop();
         };
     }
@@ -231,6 +234,51 @@ public partial class LightingPage : UserControl
         catch (Exception ex) { ShowStatus($"Couldn't open the browser: {ex.Message}", error: true); }
     }
 
+    string? _shownGame;
+
+    void BuildGames()
+    {
+        _shownGame = _app.Game?.Exe;
+        var map = _app.Settings.Lighting.GameThemes;
+        var running = LightingModule.GameKey(_app.Game?.Exe);
+        GameNow.Text = _app.Game is not { } g ? "No game running right now. Start one to add it here, or type its exe name."
+            : running is null ? $"Playing {g.Name}."
+            : map.ContainsKey(running) ? $"Playing {g.Name} ({running}.exe): {Module.GameTheme?.Name ?? "its theme"} is on."
+            : $"Playing {g.Name} ({running}.exe). Add it to give it a theme.";
+        if (running is not null && !map.ContainsKey(running) && AddGameExe.Text.Length == 0) AddGameExe.Text = running + ".exe";
+
+        GameList.Children.Clear();
+        var themes = Module.Library.Themes.Select(t => t.Theme).ToList();
+        foreach (var (exe, themeId) in map.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            var key = exe;
+            var remove = new Button { Style = (Style)FindResource("DangerLink"), Content = "Remove", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            remove.Click += (_, _) => { Module.SetGameTheme(key, null); BuildGames(); };
+            var pick = new ComboBox { Width = 220, ItemsSource = themes, DisplayMemberPath = nameof(LightingTheme.Name), SelectedItem = themes.FirstOrDefault(t => t.Id == themeId), VerticalAlignment = VerticalAlignment.Center };
+            pick.SelectionChanged += (_, _) => { if (pick.SelectedItem is LightingTheme t) { Module.SetGameTheme(key, t.Id); BuildGamesSoon(); } };
+            DockPanel.SetDock(remove, Dock.Right);
+            DockPanel.SetDock(pick, Dock.Right);
+            var name = new TextBlock { Text = key + ".exe", FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            if (key == running) name.FontWeight = FontWeights.SemiBold;
+            GameList.Children.Add(new DockPanel { Margin = new Thickness(0, 6, 0, 0), Children = { remove, pick, name } });
+        }
+    }
+
+    /// <summary>Rebuilds after the current event (a ComboBox mustn't be removed from inside its own SelectionChanged).</summary>
+    void BuildGamesSoon() => Dispatcher.BeginInvoke(BuildGames, DispatcherPriority.Background);
+
+    void AddGame_Click(object sender, RoutedEventArgs e)
+    {
+        if (LightingModule.GameKey(AddGameExe.Text) is not { } key)
+        {
+            GameNow.Text = "Type the game's exe name, e.g. eldenring.exe.";
+            return;
+        }
+        if (!_app.Settings.Lighting.GameThemes.ContainsKey(key) && Module.ActiveTheme is { } t) Module.SetGameTheme(key, t.Id);
+        AddGameExe.Clear();
+        BuildGames();
+    }
+
     bool _loadingAuto;
 
     void LoadAuto()
@@ -290,6 +338,7 @@ public partial class LightingPage : UserControl
     {
         if (LightsOnToggle.IsChecked != Module.LightsOn) LightsOnToggle.IsChecked = Module.LightsOn;
         if (_shownActive != Module.ActiveTheme?.Id) BuildGallery();
+        if (_shownGame != _app.Game?.Exe) BuildGames();
         UpdateDimStatus();
     }
 

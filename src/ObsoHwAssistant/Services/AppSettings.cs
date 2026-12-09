@@ -110,6 +110,11 @@ public sealed class LightingSettings
     public List<string> RecentThemes { get; set; } = [];
     public const int MaxRecentThemes = 8;
     /// <summary>
+    /// Theme to use while a game runs, by the game's exe name (lower case, no ".exe", never a path),
+    /// e.g. "eldenring" → "obso-ember". The normal theme comes back when the game closes.
+    /// </summary>
+    public Dictionary<string, string> GameThemes { get; set; } = [];
+    /// <summary>
     /// Device database ids the user has switched on. A driver never touches a device until it is in
     /// this list: the user decides when OBSO takes over a device from its own software.
     /// </summary>
@@ -256,7 +261,7 @@ public sealed class AppSettings
                 s.Fans.Channels.RemoveAll(c => c is null || string.IsNullOrEmpty(c.Id));
                 foreach (var c in s.Fans.Channels) { c.Custom ??= []; c.Source ??= "cpu.temp"; c.Custom.RemoveAll(p => p is null); }
                 s.Hotkeys ??= new(); s.Hotkeys.FixNulls();
-                s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= []; s.Lighting.RecentThemes ??= [];
+                s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= []; s.Lighting.RecentThemes ??= []; s.Lighting.GameThemes ??= [];
                 // Upgrading from CPU Mode: keep the features those users already had, which are
                 // opt-in extras for everyone else
                 if (s.Modules.Count == 0 && File.Exists(LegacyFilePath))

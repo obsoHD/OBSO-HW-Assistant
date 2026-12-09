@@ -93,11 +93,23 @@ public sealed class LightingModule(AppController app) : AppModule(app)
 
     public LightingTheme? ActiveTheme => (Library.Find(App.Settings.Lighting.ActiveThemeId) ?? Library.Themes.FirstOrDefault())?.Theme;
 
+    // Per-game theme in use right now (UI thread), or null. See ApplyGameTheme.
+    string? _gameThemeId;
+    /// <summary>The theme the running game asked for, while it runs.</summary>
+    public LightingTheme? GameTheme => _gameThemeId is { } id ? Library.Find(id)?.Theme : null;
+    /// <summary>What the lights show: the game's theme while one with a theme runs, else the active theme.</summary>
+    public LightingTheme? EffectiveTheme => GameTheme ?? ActiveTheme;
+    /// <summary>Set while the Lighting page is open, so a game can be picked up and given a theme.</summary>
+    public bool WatchGames { get; set; }
+    /// <summary>Game detection is needed: a game has a theme, or the page wants to show the running game.</summary>
+    public bool WantsGames => WatchGames || App.Settings.Lighting.GameThemes.Count > 0;
+
     protected override void OnStart()
     {
         try { Library.Load(); } catch (Exception e) { Library.Problems.Add(e.Message); }
         _engine = new LightingEngine { Fps = Math.Clamp(App.Settings.Lighting.Fps, 10, 60) };
         _engine.DeviceFailed += OnDeviceFailed;
+        _gameThemeId = null;
         _engine.SetTheme(ActiveTheme);
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -486,7 +498,8 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     public override void OnTick()
     {
         ApplySchedule();
-        if (ActiveTheme is { } t) _engine?.SetSensor(SensorFor(t));
+        ApplyGameTheme();
+        if (EffectiveTheme is { } t) _engine?.SetSensor(SensorFor(t));
         var now = _conflicts;
         if (!now.SequenceEqual(_shownConflicts))
         {
@@ -506,7 +519,43 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         if (s.RecentThemes.Count > Services.LightingSettings.MaxRecentThemes)
             s.RecentThemes.RemoveRange(Services.LightingSettings.MaxRecentThemes, s.RecentThemes.Count - Services.LightingSettings.MaxRecentThemes);
         App.SettingsEdited();
-        _engine?.SetTheme(ActiveTheme);
+        _engine?.SetTheme(EffectiveTheme);
+    }
+
+    /// <summary>"eldenring.exe", "C:\Games\eldenring.exe" or "EldenRing" → "eldenring"; null if nothing is left.</summary>
+    public static string? GameKey(string? exe)
+    {
+        if (string.IsNullOrWhiteSpace(exe)) return null;
+        var name = exe.Trim().Replace('/', '\\');
+        name = name[(name.LastIndexOf('\\') + 1)..]; // a file name only: paths are never stored
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        name = name.Trim().ToLowerInvariant();
+        return name.Length is > 0 and <= 100 && name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) < 0 ? name : null;
+    }
+
+    /// <summary>Gives a game (by exe name) its own theme, or removes it with null. Applies at once if it is running.</summary>
+    public void SetGameTheme(string exe, string? themeId)
+    {
+        if (GameKey(exe) is not { } key) return;
+        var map = App.Settings.Lighting.GameThemes;
+        if (themeId is null) map.Remove(key); else map[key] = themeId;
+        App.SettingsEdited();
+        ApplyGameTheme();
+    }
+
+    /// <summary>
+    /// Switches to the running game's theme, or back to the active theme when it closes (UI thread,
+    /// every tick: game detection runs every 3 s anyway).
+    /// </summary>
+    void ApplyGameTheme()
+    {
+        string? id = null;
+        if (App.Game?.Exe is { } exe && GameKey(exe) is { } key
+            && App.Settings.Lighting.GameThemes.TryGetValue(key, out var themeId) && Library.Find(themeId) is not null)
+            id = themeId;
+        if (id == _gameThemeId) return;
+        _gameThemeId = id;
+        _engine?.SetTheme(EffectiveTheme);
     }
 
     /// <summary>Switches to the next (+1) or previous (-1) theme in the library, wrapping around.</summary>
