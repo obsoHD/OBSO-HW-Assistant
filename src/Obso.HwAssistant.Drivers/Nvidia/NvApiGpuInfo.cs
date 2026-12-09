@@ -27,6 +27,12 @@ public sealed class NvApiGpuInfo : INvGpuInfoSource
     public NvApiGpuList Read()
     {
         if (!Environment.Is64BitProcess || !OperatingSystem.IsWindows()) return new([], "NVAPI needs a 64-bit Windows process");
+        lock (NvApiNative.Gate)
+            return ReadLocked();
+    }
+
+    static NvApiGpuList ReadLocked()
+    {
         try
         {
             IntPtr init = NvApiNative.QueryInterface(NvApiNative.IdInitialize);

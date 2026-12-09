@@ -192,6 +192,76 @@ public class CorsairTests
         Assert.False(TryParseChildren(payload.AsSpan(0, payload.Length - 9), list));
     }
 
+    /// <summary>
+    /// Golden test with literal indices, not our constants: a 513-byte reply shaped the way SignalRGB
+    /// reads it (report id 0 at index 0, status at 4, data type at 5–6, payload from 7). Index 3
+    /// carries the command echo we check (our guess; no source checks one).
+    /// </summary>
+    [Fact]
+    public void Parses_a_signalrgb_shaped_513_byte_reply()
+    {
+        var children = Children(null, (TypeQxFan, 0), (TypeLxFan, 0));
+        var fake = new FakeHid(513, 513)
+        {
+            ReplyOncePerWrite = true,
+            OnRead = last =>
+            {
+                var r = new byte[513];
+                r[0] = 0x00;          // report id
+                r[3] = last![3];      // command echo
+                r[4] = 0x00;          // status: ok
+                if (last[3] == 0x08 && last[4] == 0x02) // read endpoint on the auxiliary handle
+                {
+                    r[5] = 0x21;      // data type, low byte
+                    r[6] = 0x00;      // data type, high byte
+                    children.CopyTo(r, 7);
+                }
+                return r;
+            },
+        };
+        using var dev = new LinkHubDriver(new SimHost(fake)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        Assert.NotNull(dev);
+        Assert.Equal(["QX fan 1", "LX fan 1"], dev.Zones.Select(z => z.Name));
+
+        // A non-zero status at index 4 is a refusal.
+        var refused = new byte[513];
+        refused[3] = 0x12;
+        refused[4] = 0x05;
+        Assert.False(IsOk(refused, 0x12));
+        refused[4] = 0x00;
+        Assert.True(IsOk(refused, 0x12));
+    }
+
+    /// <summary>
+    /// Follow-up reads of a long endpoint: payload from index 4, as SignalRGB reads it (it drops the
+    /// first 4 bytes of a second read). Unconfirmed until #23; pinned so a change is deliberate.
+    /// </summary>
+    [Fact]
+    public void Follow_up_read_payload_starts_at_index_4()
+    {
+        Assert.Equal(4, ReplyContinuationPayloadOffset);
+        var full = Children((TypeQxFan, 0), (TypeQxFan, 0), (TypeQxFan, 0), (TypeQxFan, 0), (TypeLxFan, 0));
+        int reads = 0;
+        var fake = new FakeHid(64, 64)
+        {
+            ReplyOncePerWrite = true,
+            OnRead = last =>
+            {
+                var r = new byte[64];
+                r[3] = last![3];
+                if (last[3] == 0x08 && last[4] == 0x02)
+                {
+                    if (reads++ == 0) full.AsSpan(0, 64 - 7).CopyTo(r.AsSpan(7));
+                    else full.AsSpan(64 - 7).CopyTo(r.AsSpan(4)); // byte 4 is also where the status is checked
+                }
+                return r;
+            },
+        };
+        using var dev = new LinkHubDriver(new SimHost(fake)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        Assert.NotNull(dev);
+        Assert.Equal(FiveFans, dev.Zones.Select(z => z.Name));
+    }
+
     [Fact]
     public void Child_list_spanning_two_reads_is_joined()
     {

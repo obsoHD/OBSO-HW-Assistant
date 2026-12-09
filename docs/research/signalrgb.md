@@ -156,8 +156,9 @@ Every constant the driver uses (`BragiProtocol.cs`, `LinkHubDevice.cs`, `LinkHub
   guess fails safely: the hub doesn't open. The entry stays planned for the cooling risk.
 - **Child list header.** [O] has the records straight after the count; we expect a count and a
   reserved byte. [S] scans the reply for records instead of parsing it.
-- **Second read of a long child list.** We take its payload from byte 5 (after the status byte); [S] drops the first 4 bytes
-  of the second read too.
+- **Second read of a long child list.** We take its payload from byte 4, as [S] does (it
+  drops the first 4 bytes of the second read). That is where a first read has its status byte, so
+  it stays unconfirmed until #23.
 - **Reading status byte.** We treat a non-zero first byte of a reading as "no reading"; [S] ignores it.
 - **3-pin adapter LEDs (0x20).** We read a count and 16-bit LED counts; [S] scans for
   "sections, 0, LED count" groups instead.

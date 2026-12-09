@@ -4,7 +4,7 @@ Output of `tools/HwProbe` on our own PC, December 2026, run without elevation wh
 Armoury Crate were running. The same text is the "Driver details" section of the in-app hardware
 report (Lighting → copy hardware report).
 
-**Nothing was written to any device.** The probe only enumerates: HID facts are what Windows already
+**Nothing was opened for reading or writing, nothing was sent to any device.** The probe only enumerates: HID facts are what Windows already
 holds for each collection (HidP_GetCaps lengths and the descriptor HidSharp rebuilds from the same
 cached data); no HID stream is opened and no report is read, written or requested. NVAPI is only
 asked for NvAPI_Initialize, NvAPI_EnumPhysicalGPUs and NvAPI_GPU_GetPCIIdentifiers; the I²C
@@ -17,7 +17,7 @@ devices that don't number their reports (report id 0).
 ## Output
 
 ```text
-**Driver details** (read-only probe: nothing was sent to any device)
+**Driver details** (read-only probe: nothing opened for reading or writing, nothing sent to any device)
 - ASUS Aura LED Controller (AULA3) (asus-aura-usb-aula3, protocol asus-aura-usb, USB 0B05:1939)
   - MI_02: usage FF72:00A1; report bytes in 65, out 65, feature 0; report ids in EC, out EC, feature -
   - driver needs: input and output reports of 65 bytes (64 + report id)
@@ -73,7 +73,7 @@ devices that don't number their reports (report id 0).
 | BlackWidow V4: anything else on the control path? | MI_04 is a HID **LampArray** (usage page 0x59: Windows Dynamic Lighting) with numbered feature reports 1–6. | Not used by us. If Windows' Dynamic Lighting is on it may also drive the keyboard; worth checking in #23. |
 | ASUS AULA3: interface 2, 65-byte reports starting with 0xEC? | **Yes.** MI_02, vendor usage page FF72 (usage 00A1), 65-byte input and output reports, report id 0xEC both ways. | None: the driver picks MI_02. |
 | Corsair LINK hub: interface 0, usage page FF42, 512 + report id? | **Yes.** MI_00 is FF42:0001 with 513-byte input and output reports and unnumbered reports (id 0). MI_01 (FF42:0002) is a second, input-only collection with 33-byte reports. | Driver picks MI_00. |
-| Corsair: do our buffers include the report id? | **Yes.** Windows (and so HidSharp) exchanges 513-byte buffers with the report id 0 at index 0. SignalRGB reads 513 bytes with the id at index 0; OpenRGB reads 512 bytes after hidapi strips report id 0. Both then put the status at 4, the data type at 5–6 and the payload from 7 in our numbering. | `BragiProtocol` reply offsets moved one byte later (command echo 3, status 4, data type 5, payload 7, continuation payload 5). The echo and continuation positions remain guesses. **The hub stays planned** (fan safety untested). |
+| Corsair: do our buffers include the report id? | **Yes.** Windows (and so HidSharp) exchanges 513-byte buffers with the report id 0 at index 0. SignalRGB reads 513 bytes with the id at index 0; OpenRGB reads 512 bytes after hidapi strips report id 0. Both then put the status at 4, the data type at 5–6 and the payload from 7 in our numbering. | `BragiProtocol` reply offsets moved one byte later (command echo 3, status 4, data type 5, payload 7). The follow-up read payload stays at 4, as SignalRGB reads it. The echo and follow-up positions remain unconfirmed. **The hub stays planned** (fan safety untested). |
 | NVAPI id packing for the RTX 5080 | **Confirmed:** deviceId 0x2C0210DE = (device << 16) \| vendor, subSystemId 0xF32310B0 = (subsystem device << 16) \| subsystem vendor, revision 0xA1. One physical GPU. | None: `NvApiI2cHost` builds the same values; its matching (now `NvApiI2cHost.Select`, shared with the probe) selects GPU 0. |
 
 ## Still needs a real (write) test in #23
@@ -81,8 +81,9 @@ devices that don't number their reports (report id 0).
 - Razer: that the devices answer the transaction-id search on MI_03, the BlackWidow's rolling id,
   the Basilisk's device mode switch, and handing back to hardware effects on exit.
 - ASUS: firmware and config queries, direct mode, colour order of the ARGB header.
-- Corsair: everything after enumeration: command echo position, continuation payload offset, the
-  lighting flag, replies after stream packets, the child list header, and above all what the fans
+- Corsair: everything after enumeration: the command echo position (we check byte 3), **the
+  follow-up read payload offset (we take it from byte 4, as SignalRGB does, although a first read has
+  its status there)**, the lighting flag, replies after stream packets, the child list header, and above all what the fans
   and pump do in software mode.
 - RTX 5080: that address 0x49 is the lighting controller on this card and the PNY register set
   lights it. The probe only shows the bus would be opened on the right GPU.
