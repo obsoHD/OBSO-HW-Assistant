@@ -104,6 +104,53 @@ device another program is using is not opened; the UI says which program to clos
 closing devices talks to hardware, so it runs on one background worker, one job at a time; the
 results are handed back to the UI thread, and stopping the module waits up to 3 s for jobs in flight.
 
+### Taking over from other RGB software
+
+Detecting a conflict is only half of it: the user can also let OBSO **take over** a device from the
+other program, and **hand it back** later. Opt-in, precise and fully reversible:
+
+- **Precise.** Each `RgbApp` in `RgbConflicts.Known` lists only its *lighting components*:
+  `Processes` (what counts for detection), `Services` (Windows service names a takeover stops) and
+  `Close` (user-mode processes a takeover closes; `*` wildcards for helpers like ASUS's
+  `Aac…Hal_x86`). A suite's other parts don't count: `ArmouryCrate.Service` running alone is not a
+  conflict, `LightingService` or an Aura HAL helper is. Names not yet seen on a real PC are listed in
+  `Unverified`; a name that isn't installed is simply skipped.
+- **Planned, then confirmed.** `TakeoverPlan.Build` (SDK, pure) turns the allow-lists, the current
+  service states and the process list into exact actions: stop a service and set it to Manual if it
+  starts with Windows (never Disabled), close a process (asked to close, killed after a few seconds).
+  The Lighting page shows `Describe()` plus the app's `Untouched` text in a confirmation dialog.
+- **Recorded first.** `TakeoverRecord.For` captures the original start types (from an earlier
+  takeover of the same app if there is one, so a second takeover never records our own Manual) and the
+  closed programs' exe paths (from `Process.MainModule`). `RgbTakeover` saves it to
+  `lighting.takeovers` in settings *before* `TakeoverRunner.Execute` changes anything, so a crash
+  halfway can still be handed back.
+- **Handed back.** `TakeoverRunner.HandBack` restores every service's start type first, then starts
+  the ones that were running, then offers to start the closed program again (through Explorer, not
+  elevated). Triggers: the Hand back button (Lighting page, Settings), turning the Lighting feature
+  off (setting `lighting.handBackWhenOff`, default on), and uninstalling: the installer runs
+  `ObsoHwAssistant.exe --hand-back-all` (headless) before removing the startup task.
+- **Kept off.** While Lighting runs and a takeover is active, the existing ~15 s conflict poll also
+  runs `TakeoverRunner.KeepOff`: a taken-over service that is running again (Armoury Crate restarts
+  `LightingService`) is stopped, a closed program that came back is closed, at most once per 30 s per
+  item (`KeepOffGuard`), with a tray notice. No extra timer. Setting `lighting.keepOthersOff`.
+- **Safe to read back.** The app is elevated and `settings.json` is user-writable, so
+  `Takeovers.Repair` drops anything on load that isn't in the allow-lists (unknown apps, other
+  services, start types other than Automatic / Automatic (Delayed) / Manual, unsafe exe paths), and
+  the runner checks the allow-list again right before each action.
+- **Service control.** Status, stop and start use `System.ServiceProcess.ServiceController`. The start
+  type is changed with `ChangeServiceConfig` / `ChangeServiceConfig2` (P/Invoke, the API services.msc
+  uses): `ServiceController` can't change it, `sc.exe` would mean building and parsing command lines,
+  and writing the registry `Start` value directly bypasses the SCM until a reboot. Tests never touch
+  real services: the SDK talks to `IServiceControl` / `IProcessControl`, and tests use fakes.
+
+**Windows Dynamic Lighting** drives devices with a HID LampArray endpoint (usage page 0x59, e.g. the
+BlackWidow V4's `MI_04`). Windows keeps "Use Dynamic Lighting on my devices" in
+`HKCU\Software\Microsoft\Lighting`, DWORD `AmbientLightingEnabled` (not a documented API; seen on our
+rig and in public guides), plus a value of the same name per device under `Lighting\Devices\<device
+path>`. `DynamicLighting.Controls` counts it as a conflict only for a device whose VID/PID has a
+Devices key that isn't switched off on its own while the global switch is on. "Turn off for OBSO"
+writes 0 and records the old value as a `TakeoverRecord` named "Windows Dynamic Lighting".
+
 ### Drivers
 
 Drivers are compiled into the app and listed in `DriverRegistry.All`; nothing is loaded at runtime.
@@ -127,8 +174,8 @@ public interface ILightingDevice : IDisposable
 ```
 
 To add hardware: add a `CatalogEntry` to `DeviceCatalog`, write the driver against these interfaces,
-and add it to `DriverRegistry.All`. If the device's vendor software is common, add its process names
-to `RgbConflicts.Known`. A driver must identify the device before writing to it, never
+and add it to `DriverRegistry.All`. If the device's vendor software is common, add its lighting
+components (processes, services, what to close) to `RgbConflicts.Known`. A driver must identify the device before writing to it, never
 probe unknown addresses, and return the device to its own mode on `Dispose`.
 
 ## Sensors
