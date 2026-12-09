@@ -359,7 +359,9 @@ public class FanControllerTests
         c.Set("h0", mb, 0, FanPresets.Silent, () => new TemperatureReading(40, time.Now));
         c.Tick();
         c.Pause();
+        Assert.False(c.PauseApplied); // carried out by the control thread, not the caller
         time.Advance(1); c.Tick();
+        Assert.True(c.PauseApplied);
         Assert.Equal([0], mb.Released);
         Assert.Empty(mb.Duty);
         time.Advance(1); c.Tick();

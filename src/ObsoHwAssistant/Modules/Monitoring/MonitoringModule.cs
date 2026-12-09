@@ -15,7 +15,6 @@ public sealed class MonitoringModule(AppController app) : AppModule(app)
 
     readonly object _gate = new();
     SensorHub? _hub;
-    bool _opened;
     Sample? _pending;
     MonitorsPage? _page;
 
@@ -26,22 +25,34 @@ public sealed class MonitoringModule(AppController app) : AppModule(app)
 
     protected override void OnStart()
     {
-        lock (_gate) { _hub = new SensorHub(App.Settings.Monitoring.IncludeDrives); _opened = false; }
+        // The hub is shared with fan control (one LibreHardwareMonitor instance per process)
+        var hub = App.Sensors.Acquire();
+        hub.IncludeDrives = App.Settings.Monitoring.IncludeDrives;
+        lock (_gate) _hub = hub;
     }
 
     protected override void OnStop()
     {
-        lock (_gate) { _hub?.Dispose(); _hub = null; _pending = null; }
+        SensorHub? hub;
+        lock (_gate) { hub = _hub; _hub = null; _pending = null; }
+        if (hub is not null)
+        {
+            hub.IncludeDrives = false; // only the dashboard wants drives
+            App.Sensors.Release();
+        }
         Last = null;
         History.Clear();
     }
 
-    /// <summary>Re-creates the sensor hub, e.g. after the drives option changed.</summary>
+    /// <summary>Applies the drives option to the open sensors.</summary>
     public void Reopen()
     {
         if (!IsRunning) return;
-        OnStop();
-        OnStart();
+        SensorHub? hub;
+        lock (_gate) hub = _hub;
+        var drives = App.Settings.Monitoring.IncludeDrives;
+        // Adding the drives enumerates disks: keep it off the UI thread
+        if (hub is not null) _ = Task.Run(() => hub.IncludeDrives = drives);
     }
 
     public override void CollectInBackground()
@@ -49,7 +60,7 @@ public sealed class MonitoringModule(AppController app) : AppModule(app)
         lock (_gate)
         {
             if (_hub is null) return;
-            if (!_opened) { _hub.Open(); _opened = true; } // loading the driver is slow: keep it off the UI thread
+            _hub.EnsureOpen(); // loading the driver is slow: keep it off the UI thread
             _pending = _hub.Read();
             SensorError = _hub.Error;
             Catalog = _hub.Catalog;

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using LibreHardwareMonitor.Hardware;
 
 namespace ObsoHwAssistant.Modules.Monitoring;
@@ -20,9 +21,25 @@ public sealed record Sample(
 /// <summary>A sensor the user can pin to the dashboard.</summary>
 public sealed record SensorInfo(string Id, string Hardware, string Name, string Kind, string Unit);
 
+/// <summary>A motherboard fan header LibreHardwareMonitor can drive (a Control sensor), with its paired fan speed.</summary>
+/// <param name="Id">The Control sensor's identifier, e.g. "/lpc/nct6798d/0/control/1".</param>
+/// <param name="Name">Header name from LibreHardwareMonitor, e.g. "Fan #2" or "CPU Fan".</param>
+/// <param name="Chip">The Super I/O chip, e.g. "Nuvoton NCT6798D".</param>
+/// <param name="Rpm">Paired fan speed, if the chip reports one.</param>
+/// <param name="Duty">Current duty, percent, if reported.</param>
+/// <param name="Software">True while the header is under software (our) control.</param>
+public sealed record HeaderReading(string Id, string Name, string Chip, double? Rpm, double? Duty, bool Software);
+
+/// <summary>A temperature that can drive a fan curve.</summary>
+public sealed record TempReading(string Id, string Name, double Celsius);
+
+/// <summary>What fan control needs, read in one go (1 Hz).</summary>
+public sealed record FanSensors(DateTime TakenUtc, double? CpuTemp, double? GpuTemp, IReadOnlyList<TempReading> BoardTemps, IReadOnlyList<HeaderReading> Headers);
+
 /// <summary>
-/// Reads sensors through LibreHardwareMonitorLib (needs admin and the PawnIO driver).
-/// Not thread-safe: call Read() from one thread at a time.
+/// Reads sensors through LibreHardwareMonitorLib (needs admin and the PawnIO driver). One instance is
+/// shared by every module that needs sensors (LibreHardwareMonitor's driver access is process-wide,
+/// so two open instances would close each other's driver); all calls are serialised by a lock.
 /// </summary>
 public sealed class SensorHub : IDisposable
 {
@@ -38,7 +55,9 @@ public sealed class SensorHub : IDisposable
     ];
 
     readonly Computer _pc;
-    bool _open;
+    readonly object _lock = new();
+    readonly Dictionary<string, IControl> _controls = new(StringComparer.Ordinal);
+    bool _open, _tried;
     public string? Error { get; private set; }
     /// <summary>Every sensor seen in the last read, shortcuts first.</summary>
     public IReadOnlyList<SensorInfo> Catalog { get; private set; } = Shortcuts;
@@ -52,13 +71,31 @@ public sealed class SensorHub : IDisposable
         };
     }
 
-    public void Open()
+    /// <summary>Drive temperatures and health; can be changed while open.</summary>
+    public bool IncludeDrives
     {
-        try { _pc.Open(); _open = true; Error = null; }
-        catch (Exception e) { Error = e.Message; }
+        get { lock (_lock) return _pc.IsStorageEnabled; }
+        set { lock (_lock) _pc.IsStorageEnabled = value; }
+    }
+
+    /// <summary>Opens the sensors once (slow: loads the driver). Later calls do nothing. Worker thread only.</summary>
+    public void EnsureOpen()
+    {
+        lock (_lock)
+        {
+            if (_tried) return;
+            _tried = true;
+            try { _pc.Open(); _open = true; Error = null; }
+            catch (Exception e) { Error = e.Message; }
+        }
     }
 
     public Sample? Read()
+    {
+        lock (_lock) return ReadLocked();
+    }
+
+    Sample? ReadLocked()
     {
         if (!_open) return null;
         double? cpuT = null, cpuW = null, cpuL = null, gpuT = null, gpuL = null;
@@ -157,9 +194,93 @@ public sealed class SensorHub : IDisposable
         return null;
     }
 
+    /// <summary>
+    /// Updates only what fan control needs (CPU, GPU, motherboard) and lists the fan headers that can
+    /// be driven. Null if the sensors aren't open.
+    /// </summary>
+    public FanSensors? ReadFans()
+    {
+        lock (_lock)
+        {
+            if (!_open) return null;
+            double? cpuT = null, gpuT = null;
+            var board = new List<TempReading>();
+            var headers = new List<HeaderReading>();
+            _controls.Clear();
+            foreach (var hw in _pc.Hardware)
+            {
+                switch (hw.HardwareType)
+                {
+                    case HardwareType.Cpu:
+                        hw.Update();
+                        cpuT = Find(hw, SensorType.Temperature, "Core (Tctl/Tdie)", "CPU Package", "Core Average") ?? cpuT;
+                        break;
+                    case HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel:
+                        if (gpuT is null || hw.HardwareType != HardwareType.GpuIntel)
+                        {
+                            hw.Update();
+                            gpuT = Find(hw, SensorType.Temperature, "GPU Core", "GPU Hot Spot") ?? gpuT;
+                        }
+                        break;
+                    case HardwareType.Motherboard:
+                        hw.Update();
+                        foreach (var sub in hw.SubHardware)
+                        {
+                            sub.Update();
+                            foreach (var s in sub.Sensors)
+                            {
+                                if (s.SensorType == SensorType.Temperature && s.Value is { } v && float.IsFinite(v) && v is > 0 and < 150)
+                                    board.Add(new TempReading(s.Identifier.ToString(), s.Name, v));
+                                if (s.SensorType == SensorType.Control && s.Control is { } c)
+                                {
+                                    var id = s.Identifier.ToString();
+                                    _controls[id] = c;
+                                    // Fan and Control sensors of one Super I/O share the channel index
+                                    var fan = sub.Sensors.FirstOrDefault(f => f.SensorType == SensorType.Fan && f.Index == s.Index);
+                                    double? rpm = fan?.Value is { } r && float.IsFinite(r) ? r : null;
+                                    double? duty = s.Value is { } d && float.IsFinite(d) ? d : null;
+                                    headers.Add(new HeaderReading(id, s.Name, sub.Name, rpm, duty, c.ControlMode == ControlMode.Software));
+                                }
+                            }
+                        }
+                        break;
+                }
+            }
+            return new FanSensors(DateTime.UtcNow, cpuT, gpuT, board, headers);
+        }
+    }
+
+    /// <summary>Sets a header (from <see cref="ReadFans"/>) to a fixed duty. Throws if the header is gone.</summary>
+    public void SetHeaderDuty(string id, int percent)
+    {
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(!_open, this);
+            if (!_controls.TryGetValue(id, out var c)) throw new IOException($"Fan header {id} is no longer reported.");
+            float min = Math.Max(c.MinSoftwareValue, Obso.HwAssistant.Sdk.Devices.IFanController.MinimumDutyPercent);
+            float max = Math.Min(c.MaxSoftwareValue, 100);
+            if (max < min) { min = Obso.HwAssistant.Sdk.Devices.IFanController.MinimumDutyPercent; max = 100; } // no useful range reported: percent is the LHM convention
+            c.SetSoftware(Math.Clamp(percent, min, max));
+        }
+    }
+
+    /// <summary>Hands a header back to the BIOS (the mode it was in before we first set it).</summary>
+    public void RestoreHeader(string id)
+    {
+        lock (_lock)
+        {
+            if (_open && _controls.TryGetValue(id, out var c)) c.SetDefault();
+        }
+    }
+
+    /// <summary>Closing also makes LibreHardwareMonitor return every header it changed to its default mode.</summary>
     public void Dispose()
     {
-        if (_open) _pc.Close();
-        _open = false;
+        lock (_lock)
+        {
+            if (_open) _pc.Close();
+            _open = false;
+            _controls.Clear();
+        }
     }
 }
