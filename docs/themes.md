@@ -35,10 +35,33 @@ a theme you download can't run anything on your PC.
 | `intensity` | no | `0` to `1`, the effect's own extra knob (see the table below). Default `0.5`. |
 | `category` | no | Gallery group: `signature`, `nature`, `ambient`, `party`, `neon`, `seasonal` or `sensor`. |
 | `sensor` | for `sensor` | `cpu.temp`, `cpu.load`, `cpu.power`, `gpu.temp`, `gpu.load` or `fan.max`. |
+| `parts` | no | Different looks for different devices; see below. |
 | `sensorMin` / `sensorMax` | for `sensor` | Reading shown as the first / last palette colour. Defaults `35` / `85`. |
 
 Files over 64 KB are rejected. Unknown fields are ignored, so a theme written for a newer version still
 loads in an older one.
+
+## Parts: not every device has to match
+
+A theme can give each kind of device its own look. Each part may set `palette`, `effect`, `speed`,
+`brightness` and `intensity`; anything it leaves out comes from the theme. Devices without a part use
+the theme itself.
+
+Parts: `keyboard`, `mouse`, `headset`, `fans`, `motherboard`, `gpu`, `memory`, `strips`.
+
+```json
+{
+  "schema": 1, "id": "red-star", "name": "Red Star",
+  "palette": ["#B00000", "#E00000", "#FFC400", "#E00000"], "effect": "wave", "speed": 0.3,
+  "parts": {
+    "keyboard": { "palette": ["#D00000"], "effect": "static" },
+    "fans": { "palette": ["#FFC400", "#FFD54F", "#B00000"], "effect": "comet", "intensity": 0.4 },
+    "gpu": { "palette": ["#D00000"], "effect": "heartbeat", "speed": 0.25 }
+  }
+}
+```
+
+A part using the `sensor` effect uses the theme's `sensor`, `sensorMin` and `sensorMax`.
 
 ## Effects
 
