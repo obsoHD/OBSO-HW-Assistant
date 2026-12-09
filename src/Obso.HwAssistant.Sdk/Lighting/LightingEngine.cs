@@ -47,16 +47,24 @@ public sealed class LightingEngine : IDisposable
     }
 
     /// <summary>Everything a frame needs about one device's LEDs, precomputed. Immutable.</summary>
-    sealed class Baked(LedPoint[][] points, Placement placement, LightingTheme? theme, byte[]?[][]? masks)
+    /// <remarks>
+    /// A frame draws the device with the theme and layers held here, never with a newer
+    /// <c>_theme</c>, so masks always match the layers they were built for: a theme change can't
+    /// flash a masked layer over the whole device, and re-validating a live theme can't make the
+    /// layer and mask lists disagree.
+    /// </remarks>
+    sealed class Baked(LedPoint[][] points, Placement placement, LightingTheme? theme, IReadOnlyList<LayerLook> layers, byte[]?[][] masks)
     {
-        public static readonly Baked Empty = new([], default, null, null);
+        public static readonly Baked Empty = new([], default, null, [], []);
         public readonly LedPoint[][] Points = points;
         public readonly bool[] HasAbsent = [.. points.Select(z => z.Any(p => !p.Present))];
         public readonly Placement Placement = placement;
-        /// <summary>The theme <see cref="Masks"/> were built for.</summary>
+        /// <summary>The theme this device is drawn with.</summary>
         public readonly LightingTheme? Theme = theme;
-        /// <summary>[layer][zone]: null = all LEDs, <see cref="LayerMasks.None"/> = skip, else weights.</summary>
-        public readonly byte[]?[][]? Masks = masks;
+        /// <summary>The theme's resolved layers when this was baked; empty for a single-effect theme.</summary>
+        public readonly IReadOnlyList<LayerLook> Layers = layers;
+        /// <summary>[layer][zone], one per entry of <see cref="Layers"/>: null = all LEDs, <see cref="LayerMasks.None"/> = skip, else weights.</summary>
+        public readonly byte[]?[][] Masks = masks;
     }
 
     readonly object _gate = new();
@@ -134,8 +142,10 @@ public sealed class LightingEngine : IDisposable
     {
         lock (_gate)
         {
+            // Bake first, then publish: the bake carries the theme, so a frame running now draws
+            // either the old theme with its masks or the new one with its masks, never a mix.
+            Rebake(_slots, theme);
             _theme = theme;
-            Rebake(_slots); // layer masks depend on the theme
         }
         _wake.Set();
     }
@@ -150,7 +160,7 @@ public sealed class LightingEngine : IDisposable
         {
             if (Find(device) is not { } slot) return false;
             slot.Fixed = placement;
-            Rebake(_slots);
+            Rebake(_slots, _theme);
         }
         _wake.Set();
         return true;
@@ -167,7 +177,7 @@ public sealed class LightingEngine : IDisposable
         {
             if (Find(device) is not { } slot) return false;
             slot.Geometry = fitted;
-            Rebake(_slots);
+            Rebake(_slots, _theme);
         }
         _wake.Set();
         return true;
@@ -192,11 +202,12 @@ public sealed class LightingEngine : IDisposable
 
     /// <summary>
     /// Recomputes canvas positions and layer masks for <paramref name="slots"/> (the list about to be,
-    /// or already, published). Caller holds _gate. Allocates; runs only when something changed.
+    /// or already, published) to draw <paramref name="theme"/>. Caller holds _gate. Allocates; runs
+    /// only when something changed.
     /// </summary>
-    void Rebake(Slot[] slots)
+    static void Rebake(Slot[] slots, LightingTheme? theme)
     {
-        var theme = _theme;
+        IReadOnlyList<LayerLook> layers = theme?.ResolvedLayers ?? [];
         var autoItems = new List<CanvasItem>();
         foreach (var s in slots)
             if (s.Fixed is null) autoItems.Add(new CanvasItem(s.Device.Kind, s.Geometry.Width, s.Geometry.Height));
@@ -206,18 +217,14 @@ public sealed class LightingEngine : IDisposable
         {
             var placement = s.Fixed ?? auto[next++];
             var points = LightingCanvas.Bake(s.Geometry, placement);
-            byte[]?[][]? masks = null;
-            if (theme is { ResolvedLayers.Count: > 0 } t)
+            var masks = new byte[]?[layers.Count][];
+            for (int l = 0; l < masks.Length; l++)
             {
-                masks = new byte[]?[t.ResolvedLayers.Count][];
-                for (int l = 0; l < masks.Length; l++)
-                {
-                    masks[l] = new byte[]?[points.Length];
-                    for (int z = 0; z < points.Length; z++)
-                        masks[l][z] = LayerMasks.For(t.ResolvedLayers[l].Mask, s.Device.Kind, s.Geometry.Id, points[z]);
-                }
+                masks[l] = new byte[]?[points.Length];
+                for (int z = 0; z < points.Length; z++)
+                    masks[l][z] = LayerMasks.For(layers[l].Mask, s.Device.Kind, s.Geometry.Id, points[z]);
             }
-            s.Bake = new Baked(points, placement, theme, masks);
+            s.Bake = new Baked(points, placement, theme, layers, masks);
         }
     }
 
@@ -261,7 +268,7 @@ public sealed class LightingEngine : IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_slots.Any(s => ReferenceEquals(s.Device, device))) return;
             Slot[] next = [.. _slots, new Slot(device, buffers, fitted) { Brightness = Math.Clamp(double.IsNaN(brightness) ? 1 : brightness, 0, 1) }];
-            Rebake(next); // before publishing: a frame never sees a slot without its positions
+            Rebake(next, _theme); // before publishing: a frame never sees a slot without its positions
             _slots = next;
             if (_thread is null)
             {
@@ -296,7 +303,7 @@ public sealed class LightingEngine : IDisposable
             var next = _slots.Where(s => !ReferenceEquals(s.Device, device)).ToArray();
             if (next.Length == _slots.Length) return false;
             _slots = next;
-            Rebake(next); // the others may move into the free space
+            Rebake(next, _theme); // the others may move into the free space
             return true;
         }
     }
@@ -328,7 +335,6 @@ public sealed class LightingEngine : IDisposable
     /// </summary>
     public void RenderFrame(double time)
     {
-        var theme = _theme;
         double sensorRaw = BitConverter.Int64BitsToDouble(Interlocked.Read(ref _sensorBits));
         double? sensor = double.IsNaN(sensorRaw) ? null : sensorRaw;
         double master = Volatile.Read(ref _master) * Volatile.Read(ref _global);
@@ -342,8 +348,9 @@ public sealed class LightingEngine : IDisposable
                 try
                 {
                     var bake = slot.Bake;
-                    if (theme is { ResolvedLayers.Count: > 0 })
-                        RenderLayers(slot, bake, theme, time, sensor, theme.Brightness * master * Volatile.Read(ref slot.Brightness));
+                    var theme = bake.Theme; // the theme this device's positions and masks were baked for
+                    if (theme is not null && bake.Layers.Count > 0)
+                        RenderLayers(slot, bake, time, sensor, theme.Brightness * master * Volatile.Read(ref slot.Brightness));
                     else
                     {
                         var look = theme?.LookFor(slot.Device.Kind) ?? ThemeLook.Off;
@@ -379,21 +386,21 @@ public sealed class LightingEngine : IDisposable
     /// Draws a layered theme into each zone: every layer into the scratch buffer at full brightness,
     /// blended onto the zone buffer through its mask, then the total brightness on top. No allocation.
     /// </summary>
-    static void RenderLayers(Slot slot, Baked bake, LightingTheme theme, double time, double? sensor, double brightness)
+    static void RenderLayers(Slot slot, Baked bake, double time, double? sensor, double brightness)
     {
-        var layers = theme.ResolvedLayers;
-        // Masks built for an older theme (SetTheme racing this frame) are ignored for one frame: all LEDs.
-        var masks = ReferenceEquals(bake.Theme, theme) ? bake.Masks : null;
+        var layers = bake.Layers;
+        var masks = bake.Masks;
+        int count = Math.Min(layers.Count, masks.Length); // equal by construction; never index past either
         for (int z = 0; z < slot.Buffers.Length; z++)
         {
             var buf = slot.Buffers[z];
             var scratch = slot.Scratch[z];
             var points = bake.Points[z];
             Array.Clear(buf);
-            for (int l = 0; l < layers.Count; l++)
+            for (int l = 0; l < count; l++)
             {
                 var layer = layers[l];
-                byte[]? weights = masks?[l][z];
+                byte[]? weights = z < masks[l].Length ? masks[l][z] : LayerMasks.None;
                 if (ReferenceEquals(weights, LayerMasks.None) || layer.Opacity <= 0) continue;
                 var look = layer.Look;
                 look.Effect.Render(new EffectFrame(time, look.Colors, look.Speed, 1, sensor, look.Intensity, look.Direction), points, scratch);
