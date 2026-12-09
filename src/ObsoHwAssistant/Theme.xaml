@@ -148,7 +148,6 @@
     </Style>
     <Style x:Key="PageBody" TargetType="StackPanel">
         <Setter Property="Margin" Value="{StaticResource PagePadding}"/>
-        <Setter Property="MaxWidth" Value="1180"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
     </Style>
 

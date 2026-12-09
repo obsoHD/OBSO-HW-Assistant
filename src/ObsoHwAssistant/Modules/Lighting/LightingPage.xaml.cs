@@ -419,6 +419,12 @@ public partial class LightingPage : UserControl
         foreach (var d in Module.Devices)
         {
             var state = Module.StateOf(d, out var detail);
+            if (state == DeviceState.Blocked && Module.Conflicts.Count > 0)
+            {
+                // The banner above already has the steps: one short line per row instead of repeating them
+                var holders = Module.Conflicts.Where(c => Module.DevicesHeldBy(c).Contains(d)).Select(c => c.Name).ToList();
+                if (holders.Count > 0) detail = $"{string.Join(" and ", holders)} {(holders.Count == 1 ? "controls" : "control")} this device. How to free it is in the note above.";
+            }
             var (label, bg, fg, tip) = state switch
             {
                 DeviceState.Lit => ("LIT", "OkBg", "OkText", "Lit by OBSO HW Assistant with the active theme."),
