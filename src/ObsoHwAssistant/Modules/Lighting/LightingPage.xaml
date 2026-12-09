@@ -63,10 +63,21 @@
             <!-- When the lights go off or dim -->
             <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
                 <StackPanel x:Name="AutoPanel">
-                    <TextBlock Text="Lights off" Style="{StaticResource H2}"/>
+                    <TextBlock Text="Lights off and dimming" Style="{StaticResource H2}"/>
                     <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="The lights always go off while the PC sleeps and come back when it wakes."/>
                     <CheckBox x:Name="OffScreen" Style="{StaticResource Toggle}" Margin="0,10,0,0" Content="Turn off when the screen turns off" Click="Auto_Click"/>
                     <CheckBox x:Name="OffLocked" Style="{StaticResource Toggle}" Margin="0,10,0,0" Content="Turn off while Windows is locked" Click="Auto_Click"/>
+                    <CheckBox x:Name="DimOn" Style="{StaticResource Toggle}" Margin="0,10,0,0" Content="Dim on a schedule" Click="Dim_Changed"/>
+                    <StackPanel x:Name="DimRow" Orientation="Horizontal" Margin="52,8,0,0">
+                        <TextBlock Text="From" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
+                        <TextBox x:Name="DimFrom" Width="64" Margin="8,0" TextChanged="Dim_Changed" ToolTip="24-hour time, e.g. 23:00"/>
+                        <TextBlock Text="until" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
+                        <TextBox x:Name="DimUntil" Width="64" Margin="8,0" TextChanged="Dim_Changed" ToolTip="24-hour time, e.g. 07:00"/>
+                        <TextBlock Text="brightness" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="8,0,8,0"/>
+                        <Slider x:Name="DimPercent" Width="140" Minimum="0" Maximum="100" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center" ValueChanged="Dim_Changed"/>
+                        <TextBlock x:Name="DimPercentText" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="8,0,0,0" Width="40"/>
+                    </StackPanel>
+                    <TextBlock x:Name="DimStatus" Style="{StaticResource Hint}" Margin="52,6,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
         </StackPanel>

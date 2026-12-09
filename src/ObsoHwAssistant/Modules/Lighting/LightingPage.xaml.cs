@@ -233,7 +233,39 @@ public partial class LightingPage : UserControl
         var s = _app.Settings.Lighting;
         OffScreen.IsChecked = s.OffWhenScreenOff;
         OffLocked.IsChecked = s.OffWhenLocked;
+        DimOn.IsChecked = s.DimEnabled;
+        DimFrom.Text = s.DimFrom;
+        DimUntil.Text = s.DimUntil;
+        DimPercent.Value = Math.Clamp(s.DimPercent, 0, 100);
         _loadingAuto = false;
+        UpdateDimStatus();
+    }
+
+    void Dim_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingAuto || DimPercentText is null) return; // the slider fires while the page is still loading
+        var s = _app.Settings.Lighting;
+        s.DimEnabled = DimOn.IsChecked == true;
+        // Keep the last valid times: a half-typed "2" must not switch the schedule off
+        if (Obso.HwAssistant.Sdk.Lighting.DimSchedule.TryParseTime(DimFrom.Text, out var from)) s.DimFrom = from.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        if (Obso.HwAssistant.Sdk.Lighting.DimSchedule.TryParseTime(DimUntil.Text, out var until)) s.DimUntil = until.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        s.DimPercent = (int)Math.Round(DimPercent.Value);
+        Module.ScheduleChanged();
+        UpdateDimStatus();
+    }
+
+    void UpdateDimStatus()
+    {
+        var s = _app.Settings.Lighting;
+        DimRow.IsEnabled = s.DimEnabled;
+        DimPercentText.Text = $"{(int)Math.Round(DimPercent.Value)} %";
+        bool badFrom = !Obso.HwAssistant.Sdk.Lighting.DimSchedule.TryParseTime(DimFrom.Text, out _);
+        bool badUntil = !Obso.HwAssistant.Sdk.Lighting.DimSchedule.TryParseTime(DimUntil.Text, out _);
+        DimStatus.Text = !s.DimEnabled ? "For example: from 23:00 until 07:00 at 30 %."
+            : badFrom || badUntil ? "Use 24-hour times like 23:00 and 07:00."
+            : s.DimFrom == s.DimUntil ? "Start and end are the same time, so nothing is dimmed."
+            : Module.IsDimmed ? $"Dimmed now, until {s.DimUntil}."
+            : $"Dims daily from {s.DimFrom} until {s.DimUntil}.";
     }
 
     void Auto_Click(object sender, RoutedEventArgs e)

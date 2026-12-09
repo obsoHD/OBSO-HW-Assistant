@@ -95,6 +95,13 @@ public sealed class LightingSettings
     public bool OffWhenLocked { get; set; } = true;
     /// <summary>Turn the lights off while Windows has the screen turned off (power settings or Win+L timeout).</summary>
     public bool OffWhenScreenOff { get; set; } = true;
+    /// <summary>Dim to <see cref="DimPercent"/> between <see cref="DimFrom"/> and <see cref="DimUntil"/> every day. Off by default.</summary>
+    public bool DimEnabled { get; set; }
+    /// <summary>24 h "HH:mm"; the window may run over midnight.</summary>
+    public string DimFrom { get; set; } = "23:00";
+    public string DimUntil { get; set; } = "07:00";
+    /// <summary>Brightness while dimmed, 0..100 %.</summary>
+    public int DimPercent { get; set; } = 30;
     /// <summary>
     /// Device database ids the user has switched on. A driver never touches a device until it is in
     /// this list: the user decides when OBSO takes over a device from its own software.
