@@ -4,7 +4,7 @@
   "vendor": "Gigabyte",
   "product": "GeForce AORUS RTX 3060 Ti Master",
   "kind": "gpu",
-  "support": "planned",
+  "support": "preview",
   "protocol": "gpu-i2c-gigabyte-master",
   "match": {
     "pci": [

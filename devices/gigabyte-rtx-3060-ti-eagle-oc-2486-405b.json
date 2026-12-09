@@ -4,7 +4,7 @@
   "vendor": "Gigabyte",
   "product": "GeForce RTX 3060 Ti Eagle OC",
   "kind": "gpu",
-  "support": "planned",
+  "support": "preview",
   "protocol": "gpu-i2c-gigabyte-vision",
   "match": {
     "pci": [
