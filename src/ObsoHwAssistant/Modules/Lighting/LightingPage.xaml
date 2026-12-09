@@ -59,6 +59,16 @@
                     <StackPanel x:Name="DeviceList"/>
                 </StackPanel>
             </Border>
+
+            <!-- When the lights go off or dim -->
+            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+                <StackPanel x:Name="AutoPanel">
+                    <TextBlock Text="Lights off" Style="{StaticResource H2}"/>
+                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="The lights always go off while the PC sleeps and come back when it wakes."/>
+                    <CheckBox x:Name="OffScreen" Style="{StaticResource Toggle}" Margin="0,10,0,0" Content="Turn off when the screen turns off" Click="Auto_Click"/>
+                    <CheckBox x:Name="OffLocked" Style="{StaticResource Toggle}" Margin="0,10,0,0" Content="Turn off while Windows is locked" Click="Auto_Click"/>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>
