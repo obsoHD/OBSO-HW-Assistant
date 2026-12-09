@@ -13,7 +13,7 @@ PolyForm Noncommercial license of this project does not apply to them.
 | DiscordRichPresence | 1.6.1.70 | MIT | <https://github.com/Lachee/discord-rpc-csharp> |
 | Newtonsoft.Json | 13.0.1 | MIT | <https://github.com/JamesNK/Newtonsoft.Json> |
 | Mono.Posix.NETStandard | 1.0.0 | MIT | <https://github.com/mono/mono> |
-| System.Management, System.IO.Ports, .NET runtime | 10.x | MIT | <https://github.com/dotnet/runtime> |
+| System.Management, System.IO.Ports, System.ServiceProcess.ServiceController, .NET runtime | 10.x | MIT | <https://github.com/dotnet/runtime> |
 
 The MPL-2.0 components are used unmodified; their source code is available at the links above.
 

@@ -45,6 +45,8 @@
   <ItemGroup>
     <PackageReference Include="DiscordRichPresence" Version="1.6.1.70" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <!-- Stopping and starting other RGB software's lighting services on takeover and hand-back -->
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.2" />
     <!-- System.Management (device scan) comes with LibreHardwareMonitorLib -->
   </ItemGroup>
 

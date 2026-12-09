@@ -19,6 +19,16 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // Uninstall: give other RGB software back everything OBSO took over, then exit. No window, no tray.
+        if (e.Args.Contains("--hand-back-all", StringComparer.OrdinalIgnoreCase))
+        {
+            int code;
+            try { code = Services.RgbTakeover.HandBackAllHeadless(); }
+            catch (Exception ex) { System.Diagnostics.Trace.TraceError("Hand back failed: {0}", ex); code = 1; }
+            Shutdown(code);
+            return;
+        }
+
         // Single instance: a second launch just asks the running one to show its window
         _mutex = new Mutex(true, MutexName, out bool first);
         if (!first)
