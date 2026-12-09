@@ -28,8 +28,9 @@ public sealed record FanChannelStatus(string Id, double? Celsius, int? Duty, dou
 /// keep-alive resend).
 /// <para>
 /// Every write to a device happens on the control thread or, for <see cref="RestoreAll"/>, on the
-/// caller's thread, never on a UI thread unless the caller is one. <see cref="Remove"/>,
-/// <see cref="Pause"/> and <see cref="Resume"/> only queue work for the control thread.
+/// caller's thread. <see cref="Remove"/>, <see cref="Pause"/> and <see cref="Resume"/> only queue work
+/// for the control thread. After <see cref="RestoreAll"/> nothing is written again, even by a tick
+/// that was stuck in a write while it ran.
 /// </para>
 /// <para>
 /// A device that throws <see cref="NotSupportedException"/> from <c>SetDuty</c> marks that channel
@@ -38,16 +39,17 @@ public sealed record FanChannelStatus(string Id, double? Celsius, int? Duty, dou
 /// </summary>
 public sealed class FanController : IDisposable
 {
-    sealed class Entry(string id, IFanController device, int fan, FanCurveFollower follower, Func<TemperatureReading?> read)
+    sealed class Entry(string id, IFanController device, int fan, FanCurveFollower follower, double floor, Func<TemperatureReading?> read)
     {
         public string Id { get; } = id;
         public IFanController Device { get; } = device;
         public int Fan { get; } = fan;
-        public FanCurveFollower Follower { get; } = follower;
+        public FanCurveFollower Follower { get; set; } = follower;
+        public double Floor { get; set; } = floor;
         public Func<TemperatureReading?> Read { get; set; } = read;
         public int? LastSent;
         public DateTime LastSentUtc;
-        /// <summary>We've written to this fan since it was last handed back.</summary>
+        /// <summary>We've written to this fan (or started to) since it was last handed back.</summary>
         public bool Touched;
         public bool Unsupported;
         public string? Error;
@@ -60,10 +62,14 @@ public sealed class FanController : IDisposable
     readonly FanTuning _tuning;
     readonly TimeProvider _time;
     readonly AutoResetEvent _wake = new(false);
+    readonly ManualResetEventSlim _pausedSignal = new(false);
     volatile IReadOnlyList<FanChannelStatus> _status = [];
+    sealed class RunFlag { public volatile bool Stop; }
     Thread? _thread;
-    volatile bool _stopping;
+    RunFlag? _run;
+    volatile bool _disposed;
     volatile bool _released;
+    long _lastTickTicks;
     bool _paused;
     bool _pauseRequested;
 
@@ -77,6 +83,8 @@ public sealed class FanController : IDisposable
     public TimeSpan Interval { get; init; } = TimeSpan.FromSeconds(1);
     /// <summary>Even if the duty doesn't change, it's sent again this often (keep-alive, e.g. after the BIOS took a header back).</summary>
     public TimeSpan ResendEvery { get; init; } = TimeSpan.FromSeconds(30);
+    /// <summary>How long <see cref="RestoreAll"/> waits for a tick in progress before restoring anyway.</summary>
+    public TimeSpan RestoreLockWait { get; init; } = TimeSpan.FromSeconds(2);
 
     /// <summary>Runs on the control thread before each tick, outside the lock: refresh sensor readings here.</summary>
     public Action? BeforeTick { get; set; }
@@ -88,17 +96,37 @@ public sealed class FanController : IDisposable
     public bool IsPaused { get { lock (_gate) return _paused || _pauseRequested; } }
     /// <summary>True once a <see cref="Pause"/> has been carried out (every fan handed back).</summary>
     public bool PauseApplied { get { lock (_gate) return _paused; } }
+    /// <summary>True after <see cref="RestoreAll"/>: nothing is written any more.</summary>
+    public bool Released => _released;
+    /// <summary>When the last tick finished (UTC), or null before the first. For a stall watchdog.</summary>
+    public DateTime? LastTickUtc => Interlocked.Read(ref _lastTickTicks) is var t and > 0 ? new DateTime(t, DateTimeKind.Utc) : null;
+    /// <summary>The control thread is running.</summary>
+    public bool IsRunning { get { lock (_gate) return _thread is not null; } }
 
     /// <summary>
-    /// Takes a fan under curve control, or updates its curve and source if it's already controlled
-    /// (follower state is kept, so the change is step-limited like any other).
+    /// No fan is controlled, none waits to be handed back and none is still in a state we set: nothing
+    /// needs the control thread, and nothing would need restoring after a crash.
     /// </summary>
-    public void Set(string id, IFanController device, int fan, FanCurve curve, Func<TemperatureReading?> readTemperature)
+    public bool IsIdle { get { lock (_gate) return _entries.Count == 0 && _toRelease.Count == 0; } }
+
+    /// <summary>
+    /// Takes a fan under curve control, or updates its curve, source and floor if it's already controlled
+    /// (follower state is kept unless the floor changes, so the change is step-limited like any other).
+    /// </summary>
+    /// <param name="id">The caller's id for the fan.</param>
+    /// <param name="device">The device that drives it.</param>
+    /// <param name="fan">Index into the device's fans.</param>
+    /// <param name="curve">The curve to follow (raised to the floor).</param>
+    /// <param name="readTemperature">Latest reading of the source, with its time; null if none.</param>
+    /// <param name="minimumDuty">Duty floor for this fan: <see cref="FanCurve.MinimumDuty"/>, or <see cref="FanCurve.PumpMinimumDuty"/> for a pump.</param>
+    public void Set(string id, IFanController device, int fan, FanCurve curve, Func<TemperatureReading?> readTemperature, double minimumDuty = FanCurve.MinimumDuty)
     {
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(device);
         ArgumentNullException.ThrowIfNull(curve);
         ArgumentNullException.ThrowIfNull(readTemperature);
+        minimumDuty = Math.Clamp(minimumDuty, FanCurve.MinimumDuty, 100);
+        curve = curve.WithFloor(minimumDuty);
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_released, this);
@@ -109,15 +137,23 @@ public sealed class FanController : IDisposable
                 _toRelease.Add(e);
                 e = null;
             }
-            if (e is null) _entries.Add(new Entry(id, device, fan, new FanCurveFollower(curve, _tuning), readTemperature));
+            if (e is null) _entries.Add(new Entry(id, device, fan, Follower(curve, minimumDuty), minimumDuty, readTemperature));
             else
             {
+                if (e.Floor != minimumDuty)
+                {
+                    e.Follower = Follower(curve, minimumDuty);
+                    e.Floor = minimumDuty;
+                    e.LastSent = null;
+                }
                 e.Follower.Curve = curve;
                 e.Read = readTemperature;
             }
             PublishStatus();
         }
     }
+
+    FanCurveFollower Follower(FanCurve curve, double floor) => new(curve, _tuning with { MinimumDuty = Math.Max(_tuning.MinimumDuty, floor) });
 
     /// <summary>Hands one fan back to BIOS/hub control (done on the control thread). False if it wasn't controlled.</summary>
     public bool Remove(string id)
@@ -144,6 +180,13 @@ public sealed class FanController : IDisposable
         Wake();
     }
 
+    /// <summary>Waits (without holding anything) until a <see cref="Pause"/> has been carried out by the control thread.</summary>
+    public bool WaitPaused(TimeSpan timeout)
+    {
+        try { return _pausedSignal.Wait(timeout); }
+        catch (ObjectDisposedException) { return true; } // disposed: everything was handed back
+    }
+
     /// <summary>After <see cref="Pause"/>: fans re-arm on their next good reading.</summary>
     public void Resume()
     {
@@ -151,29 +194,52 @@ public sealed class FanController : IDisposable
         {
             _pauseRequested = false;
             _paused = false;
+            _pausedSignal.Reset();
             foreach (var e in _entries) { e.Follower.Reset(); e.LastSent = null; }
         }
         Wake();
     }
 
-    /// <summary>Starts the 1 Hz control thread.</summary>
+    /// <summary>Starts the 1 Hz control thread (again, after <see cref="StopThread"/>).</summary>
     public void Start()
     {
         lock (_gate)
         {
-            ObjectDisposedException.ThrowIf(_released, this);
+            ObjectDisposedException.ThrowIf(_released || _disposed, this);
             if (_thread is not null) return;
-            _thread = new Thread(Run) { IsBackground = true, Name = "fan-control", Priority = ThreadPriority.AboveNormal };
-            _thread.Start();
+            var flag = new RunFlag();
+            var t = new Thread(() => Run(flag)) { IsBackground = true, Name = "fan-control", Priority = ThreadPriority.AboveNormal };
+            _thread = t;
+            _run = flag;
+            t.Start();
         }
     }
 
-    void Run()
+    /// <summary>
+    /// Stops the control thread to save resources while nothing is controlled. Doesn't wait for it.
+    /// Fans still queued to be handed back are handed back by its last tick.
+    /// </summary>
+    public void StopThread()
     {
-        while (!_stopping)
+        lock (_gate)
+        {
+            if (_thread is null) return;
+            _run!.Stop = true;
+            _thread = null;
+            _run = null;
+        }
+        Wake();
+    }
+
+    void Run(RunFlag flag)
+    {
+        while (true)
         {
             Tick();
+            if (flag.Stop || _disposed) return;
             _wake.WaitOne(Interval);
+            if (_disposed) return;
+            if (flag.Stop) { Tick(); return; } // one last tick hands back anything queued
         }
     }
 
@@ -195,14 +261,20 @@ public sealed class FanController : IDisposable
                 Restore(_entries);
                 foreach (var e in _entries) { e.Follower.Reset(); e.LastSent = null; }
                 _paused = true;
+                _pausedSignal.Set();
             }
             if (!_paused)
             {
                 var now = _time.GetUtcNow().UtcDateTime;
-                foreach (var e in _entries) Step(e, now);
+                foreach (var e in _entries)
+                {
+                    if (_released) break; // RestoreAll ran while an earlier write was stuck
+                    Step(e, now);
+                }
             }
             PublishStatus();
         }
+        Interlocked.Exchange(ref _lastTickTicks, DateTime.UtcNow.Ticks);
         try { Ticked?.Invoke(); }
 #pragma warning disable CA1031 // a listener must not stop fan control
         catch (Exception) { }
@@ -223,8 +295,9 @@ public sealed class FanController : IDisposable
         if (duty is null) return; // not armed yet: leave the fan alone
 
         int d = (int)Math.Round(duty.Value, MidpointRounding.AwayFromZero);
+        d = Math.Clamp(d, (int)Math.Ceiling(e.Floor), 100); // the floor holds whatever the follower says
         bool due = e.LastSent != d || now - e.LastSentUtc >= ResendEvery;
-        if (!due) return;
+        if (!due || _released) return;
         try
         {
             e.Touched = true;
@@ -247,6 +320,8 @@ public sealed class FanController : IDisposable
             e.Error = ex.Message;
         }
 #pragma warning restore CA1031
+        // RestoreAll may have run while this write was stuck: hand the fan back again, after the write.
+        if (_released && !e.Unsupported) { e.Touched = true; Restore([e]); }
     }
 
     void ReleaseQueued()
@@ -294,8 +369,9 @@ public sealed class FanController : IDisposable
 
     /// <summary>
     /// Emergency and exit path: hands every fan back to BIOS/hub control and stops writing for good.
-    /// Safe to call from any thread, more than once, and while a tick is stuck (it waits up to 2 s for
-    /// the lock, then restores anyway; the drivers serialise their own access).
+    /// Safe to call from any thread, more than once, and while a tick is stuck (it waits
+    /// <see cref="RestoreLockWait"/> for the lock, then restores anyway; the drivers serialise their own
+    /// access, and the stuck tick writes nothing more once it gets going again).
     /// </summary>
     public void RestoreAll()
     {
@@ -303,13 +379,13 @@ public sealed class FanController : IDisposable
         bool locked = false;
         try
         {
-            Monitor.TryEnter(_gate, TimeSpan.FromSeconds(2), ref locked);
+            Monitor.TryEnter(_gate, RestoreLockWait, ref locked);
             Entry[] all;
             try { all = [.. _entries, .. _toRelease]; }
 #pragma warning disable CA1031 // without the lock the list may be changing: fall back to what we can see
             catch (Exception) { all = [.. _entries]; }
 #pragma warning restore CA1031
-            _toRelease.Clear();
+            if (locked) _toRelease.Clear();
             Restore(all);
         }
         finally { if (locked) Monitor.Exit(_gate); }
@@ -317,13 +393,14 @@ public sealed class FanController : IDisposable
 
     public void Dispose()
     {
-        if (_stopping) return;
-        _stopping = true;
+        if (_disposed) return;
+        _disposed = true;
+        Thread? t;
+        lock (_gate) { t = _thread; _thread = null; if (_run is not null) _run.Stop = true; _run = null; }
         Wake();
-        var t = _thread;
         if (t is not null && t != Thread.CurrentThread) t.Join(TimeSpan.FromSeconds(3));
         RestoreAll();
-        if (t is null || !t.IsAlive) _wake.Dispose();
+        _pausedSignal.Set(); // anyone waiting for a pause: everything is handed back now
     }
 
     void Wake()

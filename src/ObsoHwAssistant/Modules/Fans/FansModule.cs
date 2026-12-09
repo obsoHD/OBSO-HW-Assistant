@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.IO;
+using System.Runtime.CompilerServices;
 using System.Windows;
+using LibreHardwareMonitor.Hardware;
 using Microsoft.Win32;
 using Obso.HwAssistant.Sdk.Devices;
 using Obso.HwAssistant.Sdk.Fans;
@@ -22,9 +25,12 @@ public sealed record FanSource(string Id, string Name, double? Celsius);
 /// <summary>
 /// Fan control with curves: motherboard headers (LibreHardwareMonitor Control sensors) and fans on
 /// open hubs that implement <see cref="IFanController"/>. Nothing is driven until the user switches a
-/// fan to "OBSO controls"; on exit, sleep, crash or switch-off the fan goes back to BIOS/hub control.
+/// fan to "OBSO controls"; on exit, sleep, session end, crash or switch-off the fan goes back to
+/// BIOS/hub control.
 /// <para>
 /// All writes happen on the <see cref="FanController"/>'s own thread (1 Hz), never on the UI thread.
+/// The thread only runs while a fan is controlled or the Fans page is open; otherwise the module is
+/// idle (no sensor reads at all).
 /// </para>
 /// </summary>
 public sealed class FansModule(AppController app) : AppModule(app)
@@ -34,16 +40,51 @@ public sealed class FansModule(AppController app) : AppModule(app)
     public override string Name => "Fans";
     public override string Description => "Fan curves for motherboard and hub fans, following CPU, GPU or liquid temperature, with safe fallbacks.";
 
-    /// <summary>Header channel adapter: one LibreHardwareMonitor Control sensor as an <see cref="IFanController"/>.</summary>
-    sealed class HeaderFan(SensorHub hub, string controlId, string name) : IFanController, IFanChannelRelease
+    /// <summary>The page shows "stalled" when the last control tick is older than this.</summary>
+    public static readonly TimeSpan StallAfter = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// One motherboard header as an <see cref="IFanController"/>. Keeps the LibreHardwareMonitor
+    /// control object it was made with, so a restore never silently does nothing. Refuses writes once
+    /// closed (after an emergency restore or stop).
+    /// </summary>
+    sealed class HeaderFan(SensorHub hub, IControl control, string name) : IFanController, IFanChannelRelease
     {
-        public string ControlId { get; } = controlId;
+        volatile bool _closed;
+        double _minimum = FanCurve.MinimumDuty;
+        public IControl Control { get; } = control;
         public IReadOnlyList<FanChannel> Fans { get; } = [new(name, 0)];
+        /// <summary>Floor for this header: 20 %, or 70 % for a pump.</summary>
+        public double Minimum { get => Volatile.Read(ref _minimum); set => Volatile.Write(ref _minimum, value); }
+        public void Close() => _closed = true;
         public bool TryReadRpm(Span<int> rpm) => false; // read through ReadFans with everything else
         public int TryReadTemperatures(Span<double> celsius) => 0;
-        public void SetDuty(int fan, int percent) => hub.SetHeaderDuty(ControlId, Math.Clamp(percent, IFanController.MinimumDutyPercent, 100));
-        public void RestoreAuto() => hub.RestoreHeader(ControlId);
-        public void RestoreAuto(int fan) => hub.RestoreHeader(ControlId);
+        public void SetDuty(int fan, int percent)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            hub.SetControl(Control, percent, Minimum);
+        }
+        public void RestoreAuto() => hub.RestoreControl(Control);
+        public void RestoreAuto(int fan) => hub.RestoreControl(Control);
+    }
+
+    /// <summary>A hub's fans, with the same write guard and per-fan floor as <see cref="HeaderFan"/>. The hub driver serialises access.</summary>
+    sealed class GuardedHub(IFanController inner) : IFanController
+    {
+        volatile bool _closed;
+        readonly double[] _minimum = Enumerable.Repeat(FanCurve.MinimumDuty, inner.Fans.Count).ToArray();
+        public IReadOnlyList<FanChannel> Fans => inner.Fans;
+        public void SetMinimum(int fan, double value) { if ((uint)fan < (uint)_minimum.Length) Volatile.Write(ref _minimum[fan], value); }
+        public void Close() => _closed = true;
+        public bool TryReadRpm(Span<int> rpm) => inner.TryReadRpm(rpm);
+        public int TryReadTemperatures(Span<double> celsius) => inner.TryReadTemperatures(celsius);
+        public void SetDuty(int fan, int percent)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            double min = (uint)fan < (uint)_minimum.Length ? Volatile.Read(ref _minimum[fan]) : FanCurve.MinimumDuty;
+            inner.SetDuty(fan, Math.Clamp(percent, (int)Math.Ceiling(min), 100));
+        }
+        public void RestoreAuto() => inner.RestoreAuto();
     }
 
     sealed record HubReading(FanHub Hub, int[] Rpm, double[] Temps, DateTime TakenUtc);
@@ -52,12 +93,17 @@ public sealed class FansModule(AppController app) : AppModule(app)
     SensorHub? _hub;
     FansPage? _page;
     readonly Dictionary<string, HeaderFan> _headerFans = new(StringComparer.Ordinal);
+    readonly ConditionalWeakTable<IFanController, GuardedHub> _guardedHubs = [];
+    readonly object _markerGate = new();
+    bool _markerSet;
     volatile FanSensors? _latest;
     volatile IReadOnlyList<HubReading> _hubReadings = [];
     volatile IReadOnlyList<FanInfo> _fans = [];
     volatile IReadOnlyList<FanSource> _sources = [];
     string _fanKey = "";
     int _restoring;
+    bool _pageVisible;
+    DateTime _startedUtc;
 
     /// <summary>Fans found in the latest reading, headers first.</summary>
     public IReadOnlyList<FanInfo> Fans => _fans;
@@ -65,8 +111,29 @@ public sealed class FansModule(AppController app) : AppModule(app)
     public IReadOnlyList<FanSource> Sources => _sources;
     public string? SensorError => _hub?.Error;
     public bool Paused => _controller?.IsPaused ?? false;
+    /// <summary>Couldn't record that fans are under control, so none are taken. Shown on the page.</summary>
+    public string? MarkerError { get; private set; }
 
-    /// <summary>Raised on the UI thread after each control tick (1 Hz).</summary>
+    /// <summary>
+    /// The app was closed last time while it controlled fans (killed, power loss, hung): fan control
+    /// stays off until the user dismisses the warning. See docs/fans.md.
+    /// </summary>
+    public bool UncleanExit { get; private set; }
+
+    /// <summary>The control thread is running but hasn't finished a tick for <see cref="StallAfter"/>.</summary>
+    public bool Stalled
+    {
+        get
+        {
+            var c = _controller;
+            if (c is null || !c.IsRunning) return false;
+            var last = c.LastTickUtc ?? _startedUtc;
+            if (last < _startedUtc) last = _startedUtc;
+            return DateTime.UtcNow - last > StallAfter;
+        }
+    }
+
+    /// <summary>Raised on the UI thread after each control tick (1 Hz while active).</summary>
     public event Action? Updated;
 
     public FanChannelStatus? StatusOf(string id) => _controller?.Status.FirstOrDefault(s => s.Id == id);
@@ -74,27 +141,32 @@ public sealed class FansModule(AppController app) : AppModule(app)
     protected override void OnStart()
     {
         _restoring = 0;
+        UncleanExit = FanControlMarker.Exists;
+        if (UncleanExit) _markerSet = true; // it's there: only the user's dismissal removes it
         _hub = App.Sensors.Acquire();
         _controller = new FanController();
         _controller.BeforeTick = Sample;
         _controller.Ticked += OnTicked;
         App.Lighting.FanHubsChanged += Sync;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
-        _controller.Start();
+        SystemEvents.SessionEnding += OnSessionEnding;
+        UpdateActivity();
     }
 
     protected override void OnStop()
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.SessionEnding -= OnSessionEnding;
         App.Lighting.FanHubsChanged -= Sync;
         var c = _controller;
         _controller = null;
         if (c is not null)
         {
             c.Ticked -= OnTicked;
-            // Stops the thread and hands every fan back, off the UI thread (a stuck USB write must not freeze the app)
-            if (!Task.Run(c.Dispose).Wait(TimeSpan.FromSeconds(5)))
-                Trace.TraceWarning("Fan control didn't stop in time; closing the sensors restores the headers.");
+            CloseAdapters();
+            // Stops the thread and hands every fan back, off the UI thread (a stuck write must not freeze the app)
+            if (Task.Run(c.Dispose).Wait(TimeSpan.FromSeconds(5))) ClearMarkerIfIdle(c, released: true);
+            else Trace.TraceWarning("Fan control didn't stop in time; closing the sensors restores the headers.");
         }
         _headerFans.Clear();
         _hub = null;
@@ -107,18 +179,57 @@ public sealed class FansModule(AppController app) : AppModule(app)
     }
 
     /// <summary>
-    /// Crash and exit backstop: hands every fan back to BIOS/hub control and stops writing. Any thread,
-    /// any number of times; waits at most a few seconds.
+    /// Crash, exit and session-end backstop: hands every fan back to BIOS/hub control and stops writing
+    /// for the rest of this run. Any thread, any number of times; returns within a few seconds and does
+    /// the writes on a worker thread.
     /// </summary>
     public void EmergencyRestore()
     {
         if (Interlocked.Exchange(ref _restoring, 1) == 1) return;
         var c = _controller;
         if (c is null) return;
-        try { Task.Run(c.RestoreAll).Wait(TimeSpan.FromSeconds(4)); }
+        try
+        {
+            CloseAdapters();
+            if (Task.Run(c.RestoreAll).Wait(TimeSpan.FromSeconds(4))) ClearMarkerIfIdle(c, released: true);
+        }
 #pragma warning disable CA1031 // crash path: nothing may throw from here
         catch (Exception) { }
 #pragma warning restore CA1031
+    }
+
+    /// <summary>After this, no adapter writes again, even from a tick that's stuck in a driver call.</summary>
+    void CloseAdapters()
+    {
+        foreach (var h in _headerFans.Values.ToList()) h.Close();
+        foreach (var (_, g) in _guardedHubs) g.Close();
+    }
+
+    void OnSessionEnding(object? sender, SessionEndingEventArgs e) => EmergencyRestore();
+
+    // ---- Activity --------------------------------------------------------------------------------
+
+    /// <summary>The Fans page tells the module when it's on screen (sampling runs while it is).</summary>
+    public void SetPageVisible(bool visible)
+    {
+        _pageVisible = visible;
+        UpdateActivity();
+    }
+
+    /// <summary>
+    /// Runs the control thread only while something needs it: the page is open, a fan is (or should be)
+    /// under control, or a fan still has to be handed back. UI thread.
+    /// </summary>
+    void UpdateActivity()
+    {
+        var c = _controller;
+        if (c is null || c.Released) return;
+        bool wantsControl = !UncleanExit && App.Settings.Fans.Channels.Any(s => s.Controlled);
+        if (_pageVisible || wantsControl || !c.IsIdle)
+        {
+            if (!c.IsRunning) { _startedUtc = DateTime.UtcNow; c.Start(); }
+        }
+        else c.StopThread();
     }
 
     // ---- Control thread ------------------------------------------------------------------------
@@ -143,7 +254,7 @@ public sealed class FansModule(AppController app) : AppModule(app)
                 readings.Add(new HubReading(h, rpm, n < 0 ? [] : temps[..Math.Min(n, temps.Length)], DateTime.UtcNow));
             }
             catch (ObjectDisposedException) { /* closed by Lighting just now */ }
-            catch (System.IO.IOException) { readings.Add(new HubReading(h, rpm, [], DateTime.UtcNow)); }
+            catch (IOException) { readings.Add(new HubReading(h, rpm, [], DateTime.UtcNow)); }
         }
         _hubReadings = readings;
         Catalog();
@@ -201,6 +312,7 @@ public sealed class FansModule(AppController app) : AppModule(app)
 
     void OnTicked()
     {
+        if (_controller is { } c) ClearMarkerIfIdle(c, released: false);
         // New fans showed up (first read, hub opened): apply the saved choices to them
         var key = string.Join("|", _fans.Select(f => f.Id));
         bool changed = key != _fanKey;
@@ -209,8 +321,21 @@ public sealed class FansModule(AppController app) : AppModule(app)
         {
             if (!IsRunning) return;
             if (changed) Sync();
+            UpdateActivity();
             Updated?.Invoke();
         });
+    }
+
+    /// <summary>Deletes the marker once every fan has been handed back (control thread or after stop).</summary>
+    void ClearMarkerIfIdle(FanController c, bool released)
+    {
+        lock (_markerGate)
+        {
+            if (!_markerSet || UncleanExit) return;
+            if (!released && !c.IsIdle) return;
+            try { FanControlMarker.Clear(); _markerSet = false; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* try again next tick */ }
+        }
     }
 
     // ---- UI thread -----------------------------------------------------------------------------
@@ -219,31 +344,58 @@ public sealed class FansModule(AppController app) : AppModule(app)
     void Sync()
     {
         var c = _controller;
-        if (c is null || _hub is null) return;
+        if (c is null || _hub is null || c.Released) return;
         var present = _fans.ToDictionary(f => f.Id, StringComparer.Ordinal);
         var hubs = App.Lighting.FanHubs;
-        var wanted = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var s in App.Settings.Fans.Channels)
+        var wanted = new List<(FanChannelSettings S, IFanController Device, int Fan, bool Pump)>();
+        if (!UncleanExit)
         {
-            if (!s.Controlled || !present.ContainsKey(s.Id)) continue;
-            if (Target(s.Id, hubs) is not var (device, fan)) continue;
-            wanted.Add(s.Id);
-            var source = s.Source;
-            c.Set(s.Id, device, fan, s.Curve(), () => Read(source));
+            foreach (var s in App.Settings.Fans.Channels)
+            {
+                if (!s.Controlled || !present.TryGetValue(s.Id, out var info)) continue;
+                if (Target(s.Id, hubs) is not var (device, fan)) continue;
+                wanted.Add((s, device, fan, IsPump(s.Id, info.Name)));
+            }
         }
-        foreach (var id in c.Ids)
-            if (!wanted.Contains(id)) c.Remove(id);
+
+        lock (_markerGate)
+        {
+            if (wanted.Count > 0 && !_markerSet)
+            {
+                // Recorded before the first write, so a run that ends without handing back is noticed next time
+                try { FanControlMarker.Set(); _markerSet = true; MarkerError = null; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    MarkerError = $"Fan control is off: couldn't write {e.Message}";
+                    wanted.Clear();
+                }
+            }
+            var keep = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (s, device, fan, pump) in wanted)
+            {
+                double floor = pump ? FanCurve.PumpMinimumDuty : FanCurve.MinimumDuty;
+                if (device is HeaderFan h) h.Minimum = floor;
+                if (device is GuardedHub g) g.SetMinimum(fan, floor);
+                var source = s.Source;
+                c.Set(s.Id, device, fan, s.Curve(pump), () => Read(source), floor);
+                keep.Add(s.Id);
+            }
+            foreach (var id in c.Ids)
+                if (!keep.Contains(id)) c.Remove(id);
+        }
+        UpdateActivity();
     }
 
     (IFanController Device, int Fan)? Target(string id, IReadOnlyList<FanHub> hubs)
     {
         if (id.StartsWith("mb:", StringComparison.Ordinal))
         {
-            var control = id[3..];
-            if (!_headerFans.TryGetValue(control, out var h))
+            var controlId = id[3..];
+            if (!_headerFans.TryGetValue(controlId, out var h))
             {
-                var name = _fans.FirstOrDefault(f => f.Id == id)?.Name ?? control;
-                _headerFans[control] = h = new HeaderFan(_hub!, control, name);
+                if (_hub!.FindControl(controlId) is not { } control) return null; // not seen yet: don't control it
+                var name = _fans.FirstOrDefault(f => f.Id == id)?.Name ?? controlId;
+                _headerFans[controlId] = h = new HeaderFan(_hub, control, name);
             }
             return (h, 0);
         }
@@ -253,9 +405,17 @@ public sealed class FansModule(AppController app) : AppModule(app)
             if (!int.TryParse(id.AsSpan(cut + 1), out int fan)) return null;
             var device = id[4..cut];
             var hub = hubs.FirstOrDefault(h => h.DeviceId == device);
-            return hub is not null && fan < hub.Fans.Fans.Count ? (hub.Fans, fan) : null;
+            if (hub is null || fan >= hub.Fans.Fans.Count) return null;
+            return (_guardedHubs.GetValue(hub.Fans, f => new GuardedHub(f)), fan);
         }
         return null;
+    }
+
+    /// <summary>"This is a pump": the user's choice, else guessed from the name ("Pump", "AIO", "W_PUMP+").</summary>
+    public bool IsPump(string id, string? name = null)
+    {
+        var s = App.Settings.Fans.Channels.FirstOrDefault(c => c.Id == id);
+        return s?.IsPump ?? FanPresets.LooksLikePump(name ?? _fans.FirstOrDefault(f => f.Id == id)?.Name);
     }
 
     /// <summary>Saved choices for a fan (created on first use).</summary>
@@ -267,10 +427,33 @@ public sealed class FansModule(AppController app) : AppModule(app)
         return s;
     }
 
+    /// <summary>The curve a fan runs (or would run): its preset or custom points, at the pump floor if it's a pump.</summary>
+    public FanCurve CurveFor(string id) => SettingsFor(id).Curve(IsPump(id));
+
     /// <summary>Switches "OBSO controls" on or off for one fan. Off hands it back to BIOS/hub control.</summary>
     public void SetControlled(string id, bool on)
     {
+        if (on && UncleanExit) return; // the warning must be dismissed first
         SettingsFor(id).Controlled = on;
+        Changed();
+    }
+
+    public void SetPump(string id, bool pump)
+    {
+        SettingsFor(id).IsPump = pump;
+        Changed();
+    }
+
+    /// <summary>The user read the unclean-exit warning: fan control may be used again.</summary>
+    public void DismissUncleanExit()
+    {
+        lock (_markerGate)
+        {
+            try { FanControlMarker.Clear(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { MarkerError = $"Couldn't remove the marker file: {e.Message}"; return; }
+            _markerSet = false;
+            UncleanExit = false;
+        }
         Changed();
     }
 
@@ -284,7 +467,7 @@ public sealed class FansModule(AppController app) : AppModule(app)
     {
         var s = SettingsFor(id);
         if (preset == FanPreset.Custom && s.Custom.Count < FanCurve.MinPoints)
-            s.Custom = s.Curve().Points.Select(p => new FanPointSetting { Celsius = p.Celsius, Duty = p.Duty }).ToList();
+            s.Custom = CurveFor(id).Points.Select(p => new FanPointSetting { Celsius = p.Celsius, Duty = p.Duty }).ToList();
         s.Preset = preset;
         Changed();
     }
@@ -316,10 +499,11 @@ public sealed class FansModule(AppController app) : AppModule(app)
         if (e.Mode == Microsoft.Win32.PowerModes.Suspend)
         {
             // Hand the fans back before the machine sleeps; the BIOS owns them across sleep and wake.
-            // This is SystemEvents' own thread, so waiting here doesn't block the UI.
+            // Pause wakes the control thread, which does the writes. SystemEvents may raise this on the
+            // UI thread: never block that one. On another thread, wait (on an event the control thread
+            // signals) so the release is done before Windows carries on suspending.
             c.Pause();
-            var until = DateTime.UtcNow.AddSeconds(3);
-            while (DateTime.UtcNow < until && !c.PauseApplied) Thread.Sleep(20);
+            if (Application.Current?.Dispatcher.CheckAccess() == false) c.WaitPaused(TimeSpan.FromSeconds(3));
         }
         else if (e.Mode == Microsoft.Win32.PowerModes.Resume) c.Resume();
     }

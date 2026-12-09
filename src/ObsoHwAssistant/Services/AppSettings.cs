@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Obso.HwAssistant.Sdk.Fans;
+using Obso.HwAssistant.Sdk.Lighting;
 
 namespace ObsoHwAssistant.Services;
 
@@ -128,18 +129,69 @@ public sealed class FanChannelSettings
     /// <summary>Points for <see cref="FanPreset.Custom"/>.</summary>
     public List<FanPointSetting> Custom { get; set; } = [];
 
-    /// <summary>The curve to run: the preset, or the custom points if they make a valid curve (else Balanced).</summary>
-    public FanCurve Curve()
+    /// <summary>"This is a pump": null = guessed from the header name. A pump never runs below 70 %.</summary>
+    public bool? IsPump { get; set; }
+
+    /// <summary>
+    /// The curve to run: the preset (its pump version for a pump), or the custom points if they make a
+    /// valid curve (else Balanced). A pump's curve never goes below <see cref="FanCurve.PumpMinimumDuty"/>.
+    /// </summary>
+    public FanCurve Curve(bool pump)
     {
-        if (Preset != FanPreset.Custom) return FanPresets.For(Preset);
-        try { return new FanCurve(Custom.Select(p => new FanCurvePoint(p.Celsius, p.Duty))); }
-        catch (FanCurveException) { return FanPresets.Balanced; }
+        if (Preset != FanPreset.Custom) return FanPresets.For(Preset, pump);
+        double floor = pump ? FanCurve.PumpMinimumDuty : FanCurve.MinimumDuty;
+        try { return new FanCurve(Custom.Select(p => new FanCurvePoint(p.Celsius, p.Duty)), floor); }
+        catch (FanCurveException) { return FanPresets.For(FanPreset.Balanced, pump); }
     }
 }
 
 public sealed class FanSettings
 {
     public List<FanChannelSettings> Channels { get; set; } = [];
+}
+
+/// <summary>
+/// A small file that exists while the app has fans under its control. If it's still there at start,
+/// the app didn't get to hand them back (killed, power loss, crash on a stuck thread), and
+/// LibreHardwareMonitor's idea of each header's "default" mode may now be our last manual setting.
+/// </summary>
+public static class FanControlMarker
+{
+    static string FilePath => Path.Combine(AppSettings.Folder, "fan-control.active");
+
+    public static bool Exists
+    {
+        get
+        {
+            try { return File.Exists(FilePath); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; } // can't tell: assume the worst
+        }
+    }
+
+    /// <summary>
+    /// Writes the marker (no-op if it's there) the same way themes are saved: never through a link in
+    /// the settings folder or above it up to AppData, into a fresh temp file that is then moved into place.
+    /// Throws <see cref="IOException"/> if it can't.
+    /// </summary>
+    public static void Set()
+    {
+        if (File.Exists(FilePath) && !IsLink(FilePath)) return;
+        if (File.Exists(FilePath)) File.Delete(FilePath); // a link in its place: deletes the link itself, never its target
+        try
+        {
+            ThemeStore.Write(AppSettings.Folder, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                Path.GetFileName(FilePath), "OBSO HW Assistant had fans under its control. Deleted when they are handed back.\n");
+        }
+        catch (ThemeException e) { throw new IOException($"the fan-control marker ({e.Message})", e); }
+    }
+
+    /// <summary>Deletes the marker (and a link in its place, never a link's target).</summary>
+    public static void Clear()
+    {
+        if (File.Exists(FilePath)) File.Delete(FilePath);
+    }
+
+    static bool IsLink(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
 }
 
 public sealed class AppSettings
