@@ -70,6 +70,59 @@ public class EngineTests
         Assert.Equal(LightingEngine.MaxFailures, good.Flushes);
     }
 
+    const string StaticRed = """{ "schema": 1, "id": "red", "name": "Red", "palette": ["#FF0000"], "effect": "static" }""";
+
+    [Fact]
+    public void Global_brightness_dims_every_device()
+    {
+        using var engine = new LightingEngine();
+        engine.Pause(false);
+        var kb = new FakeDevice(DeviceKind.Keyboard, 4);
+        var fans = new FakeDevice(DeviceKind.FanHub, 6);
+        engine.Attach(kb);
+        engine.Attach(fans);
+        engine.SetTheme(ThemeFile.Parse(StaticRed));
+
+        engine.GlobalBrightness = 0.25;
+        engine.RenderFrame(0);
+        var dimmed = new Rgb(255, 0, 0).Scale(0.25);
+        Assert.All(kb.Sent[0], c => Assert.Equal(dimmed, c));
+        Assert.All(fans.Sent[0], c => Assert.Equal(dimmed, c));
+
+        engine.GlobalBrightness = 7; // clamped
+        Assert.Equal(1, engine.GlobalBrightness);
+        engine.RenderFrame(1);
+        Assert.All(kb.Sent[0], c => Assert.Equal(new Rgb(255, 0, 0), c));
+
+        engine.GlobalBrightness = 0;
+        engine.RenderFrame(2);
+        Assert.All(fans.Sent[0], c => Assert.Equal(default, c));
+    }
+
+    [Fact]
+    public void Device_brightness_only_dims_that_device_and_stacks_with_global()
+    {
+        using var engine = new LightingEngine();
+        engine.Pause(false);
+        var kb = new FakeDevice(DeviceKind.Keyboard, 4);
+        var mouse = new FakeDevice(DeviceKind.Mouse, 2);
+        engine.Attach(kb);
+        engine.Attach(mouse);
+        engine.SetTheme(ThemeFile.Parse(StaticRed));
+
+        Assert.True(engine.SetDeviceBrightness(kb, 0.5));
+        engine.RenderFrame(0);
+        Assert.All(kb.Sent[0], c => Assert.Equal(new Rgb(255, 0, 0).Scale(0.5), c));
+        Assert.All(mouse.Sent[0], c => Assert.Equal(new Rgb(255, 0, 0), c));
+
+        engine.GlobalBrightness = 0.5;
+        engine.RenderFrame(1);
+        Assert.All(kb.Sent[0], c => Assert.Equal(new Rgb(255, 0, 0).Scale(0.25), c));
+        Assert.All(mouse.Sent[0], c => Assert.Equal(new Rgb(255, 0, 0).Scale(0.5), c));
+
+        Assert.False(engine.SetDeviceBrightness(new FakeDevice(DeviceKind.Mouse, 1), 0.3)); // not attached
+    }
+
     public static IEnumerable<object[]> AllEffects() => Effects.All.Select(e => new object[] { e.Id });
 
     [Theory]
@@ -82,6 +135,8 @@ public class EngineTests
         engine.Attach(new FakeDevice(DeviceKind.FanHub, 34, 34, 34, 34, 34, 34));
         engine.SetTheme(ThemeFile.Parse($$"""{ "schema": 1, "id": "ff", "name": "F", "palette": ["#140300", "#FF8A1E"], "effect": "{{effect}}", "sensor": "cpu.temp", "parts": { "fans": { "effect": "comet" } } }"""));
         engine.SetSensor(0.4);
+        engine.GlobalBrightness = 0.6;
+        engine.SetDeviceBrightness(engine.Devices[0], 0.5);
         engine.RenderFrame(0);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 1; i <= 300; i++) engine.RenderFrame(i / 30.0);
