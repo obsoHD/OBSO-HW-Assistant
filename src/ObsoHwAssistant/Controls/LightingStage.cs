@@ -198,6 +198,15 @@ public sealed class LightingStage : FrameworkElement
     /// <summary>Draws one device's silhouette and adds a light sprite for each of its LEDs (in zone order).</summary>
     void DrawItem(StageItem it, Fit fit, DrawingContext bg, DrawingContext fg, List<LedSprite> sprites, double ls, double dip)
     {
+        // Colours are laid out by point counts: a geometry that doesn't match them isn't drawn, but its
+        // LEDs still get (empty) sprites so every later LED keeps its place.
+        bool fits = it.Geometry.Zones.Count == it.Points.Length;
+        for (int z = 0; fits && z < it.Points.Length; z++) fits = it.Geometry.Zones[z].Count == it.Points[z].Length;
+        if (!fits)
+        {
+            foreach (var zone in it.Points) sprites.AddRange(Enumerable.Repeat(default(LedSprite), zone.Length));
+            return;
+        }
         double s = MmToCanvas(it.Placement) * fit.K; // DIPs per millimetre
         var (cx, cy) = Corner(it);
         if (!it.Lit) bg.PushOpacity(0.55);
