@@ -86,8 +86,10 @@ public partial class SettingsPage : UserControl
             };
             box.GotKeyboardFocus += (_, _) => _app.Hotkeys.Suspend();
             box.LostKeyboardFocus += (_, _) => { _app.Hotkeys.Apply(); RefreshHotkeys(); };
-            DockPanel.SetDock(box, Dock.Right);
-            HotkeyList.Children.Add(new DockPanel { Margin = new Thickness(0, 10, 0, 0), Children = { box, toggle } });
+            // Toggle first, then its shortcut box: the Tab order matches reading order
+            DockPanel.SetDock(toggle, Dock.Left);
+            box.HorizontalAlignment = HorizontalAlignment.Right;
+            HotkeyList.Children.Add(new DockPanel { Margin = new Thickness(0, 10, 0, 0), Children = { toggle, box } });
             HotkeyList.Children.Add(status);
         }
         RefreshHotkeys();
