@@ -376,10 +376,19 @@ public partial class LightingPage : UserControl
         if (Module.Conflicts.Count > 0)
         {
             var banner = new StackPanel();
-            banner.Children.Add(new TextBlock { Text = "Other RGB software is running", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(255, 200, 80)) });
-            banner.Children.Add(new TextBlock { Text = "Two programs writing to the same device make it flicker, so devices they use are left alone until they're closed:", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
-            foreach (var c in Module.Conflicts)
-                banner.Children.Add(new TextBlock { Text = $"• {c.Name}: {c.Advice}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+            var conflicts = Module.Conflicts;
+            var title = conflicts.Count == 1 ? $"{conflicts[0].Name} is running and controls RGB devices" : $"{conflicts.Count} other RGB programs are running";
+            banner.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(255, 200, 80)), TextWrapping = TextWrapping.Wrap });
+            banner.Children.Add(new TextBlock { Text = "Two programs writing to the same device make it flicker, so OBSO HW Assistant leaves a device alone while another program controls it. To light it here instead:", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
+            foreach (var c in conflicts)
+            {
+                var held = Module.DevicesHeldBy(c);
+                var which = held.Count == 0 ? "none of the devices OBSO can light here"
+                    : string.Join(", ", held.Select(d => $"{d.Entry.Vendor} {d.Entry.Product}").Distinct());
+                banner.Children.Add(new TextBlock { Text = $"{c.Name} (controls {which})", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
+                banner.Children.Add(new TextBlock { Text = c.Advice, Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+            }
+            banner.Children.Add(new TextBlock { Text = "Once it's closed, its devices are picked up within about 15 seconds, or click Rescan.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
             DeviceList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(0x33, 0x2b, 0x17)), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 14), Child = banner });
         }
         foreach (var d in Module.Devices)
