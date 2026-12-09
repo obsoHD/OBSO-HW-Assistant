@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Windows;
 using Microsoft.Win32;
+using Obso.HwAssistant.Drivers.Diagnostics;
+using Obso.HwAssistant.Drivers.Nvidia;
+using Obso.HwAssistant.Drivers.Transport;
 using Obso.HwAssistant.Sdk.Devices;
 using Obso.HwAssistant.Sdk.Lighting;
 using ObsoHwAssistant.Core;
@@ -609,8 +612,13 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
         var inv = Inventory ?? new SystemInventory([], null, null);
         var version = typeof(LightingModule).Assembly.GetName().Version?.ToString(3) ?? "?";
-        return HardwareReport.Build(inv, Devices.Select(d => (d.Entry, d.Device)), _conflicts,
-            $"{Environment.OSVersion.Version}", version);
+        var matched = Devices.Select(d => (d.Entry, d.Device)).ToList();
+        var report = HardwareReport.Build(inv, matched, _conflicts, $"{Environment.OSVersion.Version}", version);
+        // Read-only: lists HID endpoints and NVAPI's GPU ids; nothing is opened or sent to any device.
+        string details;
+        try { details = HardwareProbe.Run(matched, new HidSharpHost(), new NvApiGpuInfo()); }
+        catch (Exception ex) { details = $"**Driver details:** probe failed ({ex.GetType().Name})"; }
+        return report + Environment.NewLine + details;
     }
 
     public override FrameworkElement CreatePage() => _page ??= new LightingPage(App);
