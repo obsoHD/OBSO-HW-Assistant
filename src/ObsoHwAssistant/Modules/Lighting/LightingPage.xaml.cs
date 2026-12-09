@@ -80,7 +80,8 @@ public partial class LightingPage : UserControl
             var meta = new DockPanel();
             if (!entry.BuiltIn)
             {
-                var del = new Button { Style = (Style)FindResource("DangerLink"), Content = "Delete", VerticalAlignment = VerticalAlignment.Center };
+                var del = new Button { Style = (Style)FindResource("DangerLink"), Content = "Delete", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+                System.Windows.Automation.AutomationProperties.SetName(del, $"Delete theme {t.Name}");
                 del.Click += (_, e) => { e.Handled = true; DeleteTheme(t); };
                 DockPanel.SetDock(del, Dock.Right);
                 meta.Children.Add(del);
@@ -90,13 +91,15 @@ public partial class LightingPage : UserControl
             {
                 Style = (Style)FindResource("ThemeCard"), GroupName = "theme", Width = 214, Margin = new Thickness(0, 0, 10, 10),
                 IsChecked = t.Id == activeId, ToolTip = t.Description.Length > 0 ? t.Description : null,
-                Content = new StackPanel { Children = { strip, new TextBlock { Text = t.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis }, meta } },
+                Content = new StackPanel { Children = { strip, new TextBlock { Text = t.Name, Style = (Style)FindResource("ItemTitle") }, meta } },
             };
+            System.Windows.Automation.AutomationProperties.SetName(card, t.Name);
+            System.Windows.Automation.AutomationProperties.SetHelpText(card, t.Description);
             card.Checked += (_, _) => { _shownActive = t.Id; Module.SetActive(t.Id); UpdateActive(); };
             Gallery.Children.Add(card);
         }
         foreach (var p in Module.Library.Problems)
-            Gallery.Children.Add(new TextBlock { Text = $"Skipped {p}", Style = (Style)FindResource("Hint"), Foreground = new SolidColorBrush(Color.FromRgb(255, 200, 80)), TextWrapping = TextWrapping.Wrap, Width = 660 });
+            Gallery.Children.Add(new TextBlock { Text = $"Skipped {p}", Style = (Style)FindResource("WarnHint"), Width = 600, Margin = new Thickness(0, 0, 0, 6) });
         UpdateActive();
     }
 
@@ -136,7 +139,7 @@ public partial class LightingPage : UserControl
         var t = Module.ActiveTheme;
         _shownActive = t?.Id;
         ActiveName.Text = t?.Name ?? "No theme";
-        ActiveDescription.Text = t?.Description ?? "";
+        ActiveDescription.Text = t is null ? "Pick a theme below." : t.Description;
         ActiveEffect.Text = t == null ? "" : $"{Effects.Find(t.Effect)?.Name} · speed {t.Speed:0.##} · intensity {t.Intensity:0.##} · brightness {t.Brightness:P0}";
         var needsSensor = t?.Sensor != null;
         SensorNote.Visibility = needsSensor ? Visibility.Visible : Visibility.Collapsed;
@@ -197,7 +200,7 @@ public partial class LightingPage : UserControl
     void ShowStatus(string text, bool error)
     {
         ThemeStatus.Text = text;
-        ThemeStatus.Foreground = error ? new SolidColorBrush(Color.FromRgb(240, 128, 128)) : (Brush)FindResource("Text2");
+        ThemeStatus.Foreground = (Brush)FindResource(error ? "DangerText" : "Text2");
         ThemeStatus.Visibility = Visibility.Visible;
     }
 
@@ -256,12 +259,14 @@ public partial class LightingPage : UserControl
         {
             var key = exe;
             var remove = new Button { Style = (Style)FindResource("DangerLink"), Content = "Remove", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(remove, $"Remove {key}.exe");
             remove.Click += (_, _) => { Module.SetGameTheme(key, null); BuildGames(); };
             var pick = new ComboBox { Width = 220, ItemsSource = themes, DisplayMemberPath = nameof(LightingTheme.Name), SelectedItem = themes.FirstOrDefault(t => t.Id == themeId), VerticalAlignment = VerticalAlignment.Center };
+            System.Windows.Automation.AutomationProperties.SetName(pick, $"Theme for {key}.exe");
             pick.SelectionChanged += (_, _) => { if (pick.SelectedItem is LightingTheme t) { Module.SetGameTheme(key, t.Id); BuildGamesSoon(); } };
             DockPanel.SetDock(remove, Dock.Right);
             DockPanel.SetDock(pick, Dock.Right);
-            var name = new TextBlock { Text = key + ".exe", FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var name = new TextBlock { Text = key + ".exe", FontSize = (double)FindResource("FontItem"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = key + ".exe" };
             if (key == running) name.FontWeight = FontWeights.SemiBold;
             GameList.Children.Add(new DockPanel { Margin = new Thickness(0, 6, 0, 0), Children = { remove, pick, name } });
         }
@@ -274,7 +279,8 @@ public partial class LightingPage : UserControl
     {
         if (LightingModule.GameKey(AddGameExe.Text) is not { } key)
         {
-            GameNow.Text = "Type the game's exe name, e.g. eldenring.exe.";
+            GameNow.Text = "Type the game's exe name first, e.g. eldenring.exe.";
+            AddGameExe.Focus();
             return;
         }
         if (!_app.Settings.Lighting.GameThemes.ContainsKey(key) && Module.ActiveTheme is { } t) Module.SetGameTheme(key, t.Id);
@@ -316,7 +322,7 @@ public partial class LightingPage : UserControl
     {
         var s = _app.Settings.Lighting;
         DimRow.IsEnabled = s.DimEnabled;
-        DimPercentText.Text = $"{(int)Math.Round(DimPercent.Value)} %";
+        DimPercentText.Text = $"{(int)Math.Round(DimPercent.Value)} % brightness";
         bool badFrom = !Obso.HwAssistant.Sdk.Lighting.DimSchedule.TryParseTime(DimFrom.Text, out _);
         bool badUntil = !Obso.HwAssistant.Sdk.Lighting.DimSchedule.TryParseTime(DimUntil.Text, out _);
         DimStatus.Text = !s.DimEnabled ? "For example: from 23:00 until 07:00 at 30 %."
@@ -354,8 +360,9 @@ public partial class LightingPage : UserControl
         {
             Minimum = 0, Maximum = 100, Value = now, Width = 110, VerticalAlignment = VerticalAlignment.Center,
             SmallChange = 5, LargeChange = 10, TickFrequency = 5, IsSnapToTickEnabled = true,
-            ToolTip = $"Brightness of {d.Entry.Vendor} {d.Entry.Product}",
+            ToolTip = "Brightness of this device, on top of the theme's own",
         };
+        System.Windows.Automation.AutomationProperties.SetName(slider, $"Brightness of {d.Entry.Vendor} {d.Entry.Product}");
         slider.ValueChanged += (_, e) =>
         {
             int p = (int)Math.Round(e.NewValue);
@@ -369,47 +376,61 @@ public partial class LightingPage : UserControl
 
     void OnDevicesChanged() => Dispatcher.BeginInvoke(BuildDevices);
 
+    Border EmptyState(string title, string text) => new()
+    {
+        Style = (Style)FindResource("EmptyState"), Margin = new Thickness(0, 0, 0, 10),
+        Child = new StackPanel
+        {
+            Children =
+            {
+                new TextBlock { Text = title, Style = (Style)FindResource("ItemTitle") },
+                new TextBlock { Text = text, Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 2, 0, 0) },
+            },
+        },
+    };
+
     void BuildDevices()
     {
         DeviceList.Children.Clear();
         if (Module.ScanError is { } err)
-            DeviceList.Children.Add(new TextBlock { Text = $"Couldn't list devices: {err}", Style = (Style)FindResource("Hint") });
+            DeviceList.Children.Add(EmptyState("Couldn't list devices", $"{err}. Click Rescan to try again."));
         else if (Module.Devices.Count == 0)
-            DeviceList.Children.Add(new TextBlock { Text = "No supported lighting devices found. Supported hardware is listed in the README.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+            DeviceList.Children.Add(EmptyState("No lighting devices found", !Environment.IsPrivilegedProcess
+                ? "Motherboard, memory and graphics card lighting can only be found while OBSO HW Assistant runs as administrator. Restart it and accept the Windows prompt."
+                : "Only devices OBSO HW Assistant knows are listed (see the README). Copy a hardware report and request yours below; it lists device ids only."));
         if (Module.Conflicts.Count > 0)
         {
             var banner = new StackPanel();
             var conflicts = Module.Conflicts;
             var title = conflicts.Count == 1 ? $"{conflicts[0].Name} is running and controls RGB devices" : $"{conflicts.Count} other RGB programs are running";
-            banner.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(255, 200, 80)), TextWrapping = TextWrapping.Wrap });
-            banner.Children.Add(new TextBlock { Text = "Two programs writing to the same device make it flicker, so OBSO HW Assistant leaves a device alone while another program controls it. To light it here instead:", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
+            banner.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("BannerTitle"), Foreground = (Brush)FindResource("WarnText") });
+            banner.Children.Add(new TextBlock { Text = "Two programs writing to the same device make it flicker, so OBSO HW Assistant leaves a device alone while another program controls it. To light it here instead:", Style = (Style)FindResource("Hint"), Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 2, 0, 6) });
             foreach (var c in conflicts)
             {
                 var held = Module.DevicesHeldBy(c);
                 var which = held.Count == 0 ? "none of the devices OBSO can light here"
                     : string.Join(", ", held.Select(d => $"{d.Entry.Vendor} {d.Entry.Product}").Distinct());
                 banner.Children.Add(new TextBlock { Text = $"{c.Name} (controls {which})", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
-                banner.Children.Add(new TextBlock { Text = c.Advice, Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+                banner.Children.Add(new TextBlock { Text = c.Advice, Style = (Style)FindResource("Hint"), Foreground = (Brush)FindResource("Text2") });
             }
-            banner.Children.Add(new TextBlock { Text = "Once it's closed, its devices are picked up within about 15 seconds, or click Rescan.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
-            DeviceList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(0x33, 0x2b, 0x17)), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 14), Child = banner });
+            banner.Children.Add(new TextBlock { Text = "Once it's closed, its devices are picked up within about 15 seconds, or click Rescan.", Style = (Style)FindResource("Hint"), Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 8, 0, 0) });
+            DeviceList.Children.Add(new Border { Style = (Style)FindResource("WarnBanner"), Margin = new Thickness(0, 0, 0, 14), Child = banner });
         }
         foreach (var d in Module.Devices)
         {
             var state = Module.StateOf(d, out var detail);
-            var (label, bg, fg) = state switch
+            var (label, bg, fg, tip) = state switch
             {
-                DeviceState.Lit => ("LIT", Color.FromRgb(0x1d, 0x3b, 0x2c), Color.FromRgb(64, 214, 140)),
-                DeviceState.Blocked => ("IN USE ELSEWHERE", Color.FromRgb(0x40, 0x33, 0x14), Color.FromRgb(255, 200, 80)),
-                DeviceState.Failed => ("ERROR", Color.FromRgb(0x45, 0x1d, 0x1d), Color.FromRgb(255, 110, 110)),
-                DeviceState.Off => ("OFF", Color.FromRgb(0x2c, 0x2c, 0x2a), Color.FromRgb(0xc3, 0xc2, 0xb7)),
-                _ => ("DRIVER PLANNED", Color.FromRgb(0x2d, 0x24, 0x45), Color.FromRgb(0xb5, 0x8c, 0xff)),
+                DeviceState.Lit => ("LIT", "OkBg", "OkText", "Lit by OBSO HW Assistant with the active theme."),
+                DeviceState.Blocked => ("IN USE ELSEWHERE", "WarnChipBg", "WarnText", "Another RGB program controls this device. See above for how to free it."),
+                DeviceState.Failed => ("ERROR", "ErrorBg", "ErrorText", "OBSO HW Assistant couldn't light this device. Details are next to its name."),
+                DeviceState.Off => ("OFF", "NeutralBg", "NeutralText", "Not lit by OBSO HW Assistant. Switch it on to light it here."),
+                _ => ("DRIVER PLANNED", "InfoBg", "InfoText", "Recognised, but OBSO HW Assistant can't light it yet: its driver is planned."),
             };
             var chip = new Border
             {
-                CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(bg),
-                Child = new TextBlock { FontSize = 11, FontWeight = FontWeights.Bold, Text = label, Foreground = new SolidColorBrush(fg) },
+                Style = (Style)FindResource("StatusChip"), Background = (Brush)FindResource(bg), ToolTip = tip,
+                Child = new TextBlock { Style = (Style)FindResource("ChipText"), Text = label, Foreground = (Brush)FindResource(fg) },
             };
             DockPanel.SetDock(chip, Dock.Right);
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
@@ -420,8 +441,9 @@ public partial class LightingPage : UserControl
                 var toggle = new CheckBox
                 {
                     Style = (Style)FindResource("Toggle"), IsChecked = Module.IsEnabled(d), VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 12, 0), ToolTip = "Let OBSO HW Assistant control this device",
+                    Margin = new Thickness(0, 0, 12, 0), ToolTip = "On: OBSO HW Assistant lights this device. Off: it's left alone.",
                 };
+                System.Windows.Automation.AutomationProperties.SetName(toggle, $"Light {d.Entry.Vendor} {d.Entry.Product} with OBSO HW Assistant");
                 toggle.Click += (_, _) => Module.SetEnabled(device, toggle.IsChecked == true);
                 DockPanel.SetDock(toggle, Dock.Right);
                 row.Children.Add(toggle);
@@ -431,7 +453,7 @@ public partial class LightingPage : UserControl
             {
                 Children =
                 {
-                    new TextBlock { Text = $"{d.Entry.Vendor} {d.Entry.Product}", FontSize = 14, FontWeight = FontWeights.SemiBold },
+                    new TextBlock { Text = $"{d.Entry.Vendor} {d.Entry.Product}", Style = (Style)FindResource("ItemTitle"), ToolTip = $"{d.Entry.Vendor} {d.Entry.Product}" },
                     new TextBlock { Text = $"{d.Entry.Kind} · {Where(d)} · {detail}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
                 },
             });
