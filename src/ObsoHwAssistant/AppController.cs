@@ -44,6 +44,14 @@ public sealed class AppController : IDisposable
     public event Action<string>? Notice;
     public event Action<GameInfo>? GameStarted;
     public event Action<GameInfo>? GameEnded;
+    /// <summary>A newer release than this build was found (opt-in update check). Raised once per version.</summary>
+    public event Action<Version>? UpdateFound;
+
+    /// <summary>A newer release, if the (opt-in) update check found one.</summary>
+    public Version? UpdateAvailable { get; private set; }
+    /// <summary>Why the last update check failed, or null.</summary>
+    public string? UpdateCheckError { get; private set; }
+    public bool CheckingForUpdates { get; private set; }
 
     readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     readonly DispatcherTimer _timer;
@@ -69,6 +77,8 @@ public sealed class AppController : IDisposable
             if (IsEnabled(m)) Start(m);
         Hotkeys.Apply();
         ModulesChanged?.Invoke(); // the window and tray may already exist: let them pick up the modules
+        if (UpdateCheck.ParseTag(Settings.Updates.LatestVersion) is { } known && UpdateCheck.IsNewer(known, UpdateCheck.Current))
+            UpdateAvailable = known; // found by an earlier run
         await Task.Run(Games.RefreshRoots);
         await TickAsync();
         _timer.Start();
@@ -127,6 +137,46 @@ public sealed class AppController : IDisposable
             Changed?.Invoke();
         }
         finally { _busy = false; }
+        _ = CheckForUpdatesAsync(); // returns at once unless it's on and a day has passed
+    }
+
+    /// <summary>
+    /// Asks GitHub for the latest release, if the user turned the check on and the last one was over a
+    /// day ago (or <paramref name="now"/> is set: "Check now"). Never throws; never downloads anything.
+    /// </summary>
+    public async Task CheckForUpdatesAsync(bool now = false)
+    {
+        var u = Settings.Updates;
+        if (!u.CheckForUpdates || CheckingForUpdates) return;
+        var since = DateTime.UtcNow - (u.LastCheckUtc ?? DateTime.MinValue);
+        if (!now && since >= TimeSpan.Zero && since < UpdateCheck.Interval) return;
+        CheckingForUpdates = true;
+        u.LastCheckUtc = DateTime.UtcNow; // counts even if it fails: at most one try a day
+        Changed?.Invoke();
+        try
+        {
+            var latest = await UpdateCheck.FetchLatestAsync();
+            UpdateCheckError = null;
+            if (latest is null) return;
+            var text = latest.ToString(3);
+            u.LatestVersion = text;
+            UpdateAvailable = UpdateCheck.IsNewer(latest, UpdateCheck.Current) ? latest : null;
+            if (UpdateAvailable is not null && u.NotifiedVersion != text)
+            {
+                u.NotifiedVersion = text;
+                UpdateFound?.Invoke(latest);
+            }
+        }
+        catch (Exception e) // network, HTTP, JSON: the check is best effort and must never take the app down
+        {
+            UpdateCheckError = e is TaskCanceledException ? "Couldn't reach GitHub (timed out)." : $"Couldn't check: {e.Message}";
+        }
+        finally
+        {
+            CheckingForUpdates = false;
+            SaveSoon();
+            Changed?.Invoke();
+        }
     }
 
     void UpdateGame(GameInfo? game)

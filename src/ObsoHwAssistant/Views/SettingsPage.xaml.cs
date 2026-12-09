@@ -29,6 +29,7 @@ public partial class SettingsPage : UserControl
         SetExtra.Text = string.Join(", ", _app.Settings.ExtraGames);
         SetIgnore.Text = string.Join(", ", _app.Settings.IgnoreGames);
         SetDrives.IsChecked = _app.Settings.Monitoring.IncludeDrives;
+        SetUpdates.IsChecked = _app.Settings.Updates.CheckForUpdates;
         _loading = false;
         BuildFeatures();
         BuildHotkeys();
@@ -117,9 +118,41 @@ public partial class SettingsPage : UserControl
         return b;
     }
 
+    void RefreshUpdates()
+    {
+        var u = _app.Settings.Updates;
+        CheckNowButton.Visibility = u.CheckForUpdates && !_app.CheckingForUpdates ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStatus.Text = !u.CheckForUpdates ? $"You have version {UpdateCheck.Current.ToString(3)}."
+            : _app.CheckingForUpdates ? "Checking…"
+            : _app.UpdateCheckError is { } err ? err
+            : _app.UpdateAvailable is not null ? ""
+            : u.LastCheckUtc is { } last ? $"Version {UpdateCheck.Current.ToString(3)} is the latest (checked {last.ToLocalTime():g})."
+            : "Not checked yet.";
+        UpdateBanner.Visibility = _app.UpdateAvailable is not null ? Visibility.Visible : Visibility.Collapsed;
+        if (_app.UpdateAvailable is { } v) UpdateBannerText.Text = $"Version {v.ToString(3)} is available (you have {UpdateCheck.Current.ToString(3)}).";
+    }
+
+    void Updates_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _app.Settings.Updates.CheckForUpdates = SetUpdates.IsChecked == true;
+        _app.SettingsEdited();
+        if (_app.Settings.Updates.CheckForUpdates) _ = _app.CheckForUpdatesAsync();
+        RefreshUpdates();
+    }
+
+    void CheckNow_Click(object sender, RoutedEventArgs e) => _ = _app.CheckForUpdatesAsync(now: true);
+
+    void ReleasePage_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo(UpdateCheck.ReleasePageUrl) { UseShellExecute = true }); }
+        catch (Exception ex) { UpdateStatus.Text = $"Couldn't open the browser ({ex.Message}). The page is {UpdateCheck.ReleasePageUrl}"; }
+    }
+
     void RefreshInfo()
     {
         RefreshHotkeys();
+        RefreshUpdates();
         // Used by the extras and by game themes in Lighting
         GamesCard.Visibility = _app.Cpu.IsRunning || _app.Discord.IsRunning || _app.Lighting.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         SetRoots.Text = $"Watching {_app.Games.Roots.Count} game folders:\n" + string.Join("\n", _app.Games.Roots);

@@ -13,7 +13,7 @@ public sealed class TrayIcon : IDisposable
     readonly AppController _app;
     readonly NotifyIcon _icon = new();
     readonly ContextMenuStrip _menu = new();
-    readonly ToolStripMenuItem _cpu, _gpu, _fans, _auto, _discord, _lighting;
+    readonly ToolStripMenuItem _cpu, _gpu, _fans, _auto, _discord, _lighting, _update;
     readonly ToolStripSeparator _sensorSep, _modeSep;
     readonly ToolStripMenuItem[] _modeItems = new ToolStripMenuItem[3];
     readonly System.Windows.Forms.Timer _clickTimer = new() { Interval = SystemInformation.DoubleClickTime };
@@ -31,6 +31,8 @@ public sealed class TrayIcon : IDisposable
         _menu.ShowImageMargin = true;
         var open = new ToolStripMenuItem("Open OBSO HW Assistant", null, (_, _) => _openWindow()) { Font = new Font(_menu.Font, System.Drawing.FontStyle.Bold) };
         _menu.Items.Add(open);
+        _update = new ToolStripMenuItem("Update available", null, (_, _) => OpenReleasePage()) { Visible = false, ToolTipText = "Opens the release page in your browser" };
+        _menu.Items.Add(_update);
         _menu.Items.Add(new ToolStripSeparator());
         _cpu = Info(); _gpu = Info(); _fans = Info();
         _sensorSep = new ToolStripSeparator();
@@ -71,12 +73,28 @@ public sealed class TrayIcon : IDisposable
 
         _app.Changed += Refresh;
         _app.ModulesChanged += Refresh;
-        _app.Notice += msg => _icon.ShowBalloonTip(1500, "OBSO HW Assistant", msg, ToolTipIcon.None);
+        _app.Notice += msg => { _balloonIsUpdate = false; _icon.ShowBalloonTip(1500, "OBSO HW Assistant", msg, ToolTipIcon.None); };
+        _app.UpdateFound += v =>
+        {
+            _balloonIsUpdate = true;
+            _icon.ShowBalloonTip(5000, "OBSO HW Assistant", $"Version {v.ToString(3)} is available. Click to open the release page.", ToolTipIcon.Info);
+        };
+        _icon.BalloonTipClicked += (_, _) => { if (_balloonIsUpdate) OpenReleasePage(); };
+        _icon.BalloonTipClosed += (_, _) => _balloonIsUpdate = false;
         Refresh();
         _icon.Visible = true;
     }
 
     static ToolStripMenuItem Info() => new("–") { Enabled = false };
+
+    bool _balloonIsUpdate;
+
+    /// <summary>Opens the fixed GitHub release page. Nothing is downloaded or run by the app.</summary>
+    static void OpenReleasePage()
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(UpdateCheck.ReleasePageUrl) { UseShellExecute = true }); }
+        catch { /* no browser: the Settings page shows the address */ }
+    }
 
     void BuildLightingMenu()
     {
@@ -130,6 +148,8 @@ public sealed class TrayIcon : IDisposable
         _auto.Visible = cpuOn;
         _discord.Visible = _app.Discord.IsRunning;
         _lighting.Visible = _app.Lighting.IsRunning;
+        _update.Visible = _app.UpdateAvailable is not null;
+        if (_app.UpdateAvailable is { } upd) _update.Text = $"Update available: {upd.ToString(3)}…";
 
         for (int i = 0; i < 3; i++) _modeItems[i].Checked = i == (int?)mode;
         _auto.Checked = _app.Settings.AutoGamePower;

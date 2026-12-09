@@ -10,6 +10,18 @@
                     <TextBlock Text="General" Style="{StaticResource H2}"/>
                     <CheckBox x:Name="SetStartup" Style="{StaticResource Toggle}" Content="Start with Windows (in the tray)" Click="Startup_Click"/>
                     <TextBlock Style="{StaticResource Hint}" Margin="52,4,0,0" TextWrapping="Wrap" Text="Runs at sign-in through a Windows startup task, so there's no admin prompt every time."/>
+                    <CheckBox x:Name="SetUpdates" Style="{StaticResource Toggle}" Margin="0,12,0,0" Content="Check for updates once a day" Click="Updates_Click"/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="52,4,0,0" TextWrapping="Wrap" Text="Asks GitHub (api.github.com) for the latest release's version number, sending nothing but the app's version. Nothing is downloaded or installed: you decide whether to get it from the release page."/>
+                    <StackPanel Orientation="Horizontal" Margin="52,6,0,0">
+                        <TextBlock x:Name="UpdateStatus" Style="{StaticResource Hint}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="480"/>
+                        <Button x:Name="CheckNowButton" Style="{StaticResource LinkButton}" Content="Check now" Click="CheckNow_Click" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="#1d3b2c" CornerRadius="8" Padding="12,10" Margin="0,12,0,0">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Open release page" Click="ReleasePage_Click" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="UpdateBannerText" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </DockPanel>
+                    </Border>
                 </StackPanel>
             </Border>
 
