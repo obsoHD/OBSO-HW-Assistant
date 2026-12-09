@@ -90,6 +90,7 @@ public class HardwareProbeTests
         var lines = text.Split(Environment.NewLine);
         Assert.Equal(2, lines.Count(l => l == "  - driver tries, in order: MI_02" || l == "  - driver tries, in order: MI_00"));
         Assert.Equal(2, lines.Count(l => l.StartsWith("  - driver would pick: MI_0", StringComparison.Ordinal)));
+        AssertPrivate(text);
     }
 
     [Fact]

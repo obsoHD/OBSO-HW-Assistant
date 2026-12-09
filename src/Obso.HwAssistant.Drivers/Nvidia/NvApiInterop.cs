@@ -59,6 +59,12 @@ internal static class NvApiNative
     public const int Ok = 0;
     public const int MaxPhysicalGpus = 64; // NVAPI_MAX_PHYSICAL_GPUS
 
+    /// <summary>
+    /// Every NVAPI call in the process goes through this lock (the diagnostics query, the I²C host's
+    /// lookup and every bus transfer). NVAPI's thread safety isn't documented, so calls never overlap.
+    /// </summary>
+    public static readonly Lock Gate = new();
+
     public const uint IdInitialize = 0x0150E828;
     public const uint IdEnumPhysicalGpus = 0xE5AC921F;
     public const uint IdGetPciIdentifiers = 0x2DDFB66E;

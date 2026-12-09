@@ -110,7 +110,7 @@ public static class BragiProtocol
     // 512 bytes with the id stripped (hidapi drops report id 0) and finds the data type at 4 and the
     // payload from 6, i.e. the same positions. So status, data type and payload are at 4, 5 and 7.
     // TODO verify on hardware (#23): the command echo position (no source checks an echo; 3 mirrors
-    // the request's command byte) and the continuation payload offset. A wrong guess fails safely
+    // the request's command byte) and the continuation payload offset (4, as SignalRGB reads it). A wrong guess fails safely
     // (the hub doesn't open); the entry stays "planned" until a live test.
     public const int ReplyCommandOffset = 3;
     public const int ReplyStatusOffset = 4;
@@ -119,11 +119,11 @@ public static class BragiProtocol
     public const int ReplyDataTypeOffset = 5;
     public const int ReplyPayloadOffset = 7;
     /// <summary>
-    /// Further reads of a long endpoint: we take the payload straight after the status byte.
-    /// SignalRGB drops only the first 4 bytes of a second read (payload from 4), which would overlap
-    /// the status byte; unconfirmed until #23.
+    /// Further reads of a long endpoint: payload from byte 4, as SignalRGB (the only source) reads it:
+    /// it drops the first 4 bytes of a second read. TODO verify on hardware (#23): that position
+    /// overlaps where a first read has its status byte.
     /// </summary>
-    public const int ReplyContinuationPayloadOffset = 5;
+    public const int ReplyContinuationPayloadOffset = 4;
 
     // ---- Child list (endpoint 0x36) payload ------------------------------------------------
     // Per channel an 8-byte record [?, ?, type, model, ?, ?, ?, idLength] followed by idLength bytes of
