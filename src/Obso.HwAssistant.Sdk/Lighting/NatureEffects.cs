@@ -8,6 +8,7 @@ namespace Obso.HwAssistant.Sdk.Lighting;
 public sealed class FireEffect : ILightingEffect
 {
     public string Id => "fire";
+    public EffectCategory Category => EffectCategory.Nature;
     public string Name => "Fire";
     public string Description => "Flickering flames rising from the bottom of each device. Palette runs from embers to the hottest colour.";
     public string IntensityMeaning => "Flame height";
@@ -52,6 +53,7 @@ public sealed class FireEffect : ILightingEffect
 public sealed class CandleEffect : ILightingEffect
 {
     public string Id => "candle";
+    public EffectCategory Category => EffectCategory.Ambient;
     public string Name => "Candle";
     public string Description => "Warm, irregular flicker like a candle or a fireplace glow.";
     public string IntensityMeaning => "Flicker strength";
@@ -78,6 +80,7 @@ public sealed class CandleEffect : ILightingEffect
 public sealed class LightningEffect : ILightingEffect
 {
     public string Id => "lightning";
+    public EffectCategory Category => EffectCategory.Nature;
     public string Name => "Lightning";
     public string Description => "Dark storm clouds with sudden multi-flash strikes. First colour is the sky, last colour the bolt.";
     public string IntensityMeaning => "How often it strikes";
@@ -119,14 +122,64 @@ public sealed class LightningEffect : ILightingEffect
             }
         }
     }
+
+    public EffectSpace Space => EffectSpace.Canvas;
+    public IReadOnlyList<EffectParam> Params => EffectParams.For(this, direction: false);
+
+    /// <summary>
+    /// Strips storm exactly as before. Elsewhere the clouds drift in 2-D and each strike is a jagged
+    /// bolt running down the canvas at its own spot, lighting the sky around it.
+    /// </summary>
+    public void Render(in EffectFrame frame, ReadOnlySpan<LedPoint> points, Span<Rgb> leds)
+    {
+        if (points.Length != leds.Length || IsLinear(points)) { Render(frame, leds); return; }
+        var f = frame;
+        double slot = 2.6 / Rate(f.Speed);
+        double chance = 0.15 + 0.8 * f.Intensity;
+        var sky = f.Palette[0];
+        var bolt = f.Palette[^1];
+        int n = leds.Length;
+        for (int i = 0; i < n; i++)
+        {
+            double cloud = 0.3 + 0.5 * Noise(points[i].X * 6 + f.Time * 0.2, points[i].Y * 4 + f.Time * 0.05);
+            leds[i] = sky.Scale(cloud * f.Brightness);
+        }
+        long now = (long)Math.Floor(f.Time / slot);
+        for (long s = now - 1; s <= now; s++)
+        {
+            int si = (int)s;
+            if (Rand(si, 1) >= chance) continue;
+            double start = s * slot + Rand(si, 2) * slot * 0.6;
+            int flashes = 1 + (int)(Rand(si, 3) * 3.5);
+            double center = 0.1 + 0.8 * Rand(si, 4), width = 0.25 + 0.75 * Rand(si, 5);
+            double light = 0;
+            for (int k = 0; k < flashes; k++)
+            {
+                double tk = start + k * (0.07 + 0.08 * Rand(si, 10 + k));
+                double age = f.Time - tk;
+                if (age >= 0) light = Math.Max(light, (k == 0 ? 1 : 0.75) * (0.7 * Math.Exp(-age / 0.12) + 0.3 * Math.Exp(-age / 0.6)));
+            }
+            if (light < 0.01) continue;
+            for (int i = 0; i < n; i++)
+            {
+                double x = points[i].X;
+                double reach = Smooth(width, width * 0.6, Math.Abs(x - center) * 2);
+                double jag = center + 0.05 * (Noise(points[i].Y * 10, si) * 2 - 1); // the bolt zig-zags as it falls
+                double core = Glow(x - jag, 0.03);
+                double level = Math.Min(1, 0.8 * (0.25 + 0.75 * reach) + core);
+                leds[i] = Max(leds[i], bolt.Scale(light * level * f.Brightness));
+            }
+        }
+    }
 }
 
 /// <summary>Raindrops falling from the end of the strip to the start, each with a fading trail.</summary>
 public sealed class RainEffect : ILightingEffect
 {
     public string Id => "rain";
+    public EffectCategory Category => EffectCategory.Nature;
     public string Name => "Rain";
-    public string Description => "Drops fall along the strip with fading trails. First colour is the background, the rest are drops.";
+    public string Description => "Drops fall down the key columns (or along a strip) with fading trails and splash at the bottom. First colour is the background, the rest are drops.";
     public string IntensityMeaning => "Rain density";
     public void Render(in EffectFrame frame, Span<Rgb> leds)
     {
@@ -154,12 +207,69 @@ public sealed class RainEffect : ILightingEffect
             }
         }
     }
+
+    public EffectSpace Space => EffectSpace.Canvas;
+    public IReadOnlyList<EffectParam> Params => EffectParams.For(this, direction: false);
+
+    /// <summary>Key columns, one per 19.05 mm of canvas at real size.</summary>
+    const double ColumnsPerUnit = LightingCanvas.MmPerUnit / LedLayout.KeyPitchMm;
+    const double Tail = 0.35;      // trail length, in zone heights
+    const int StreamsPerColumn = 2;
+
+    /// <summary>
+    /// Strips rain exactly as before. On keyboards, fans and grids drops fall down each column of
+    /// keys from the top of the device and splash at the bottom row.
+    /// </summary>
+    public void Render(in EffectFrame frame, ReadOnlySpan<LedPoint> points, Span<Rgb> leds)
+    {
+        if (points.Length != leds.Length || IsLinear(points)) { Render(frame, leds); return; }
+        var f = frame;
+        var background = f.Palette.Count > 1 ? f.Palette[0].Scale(0.08 * f.Brightness) : Rgb.Black;
+        double rate = Rate(f.Speed), density = 0.15 + 0.55 * f.Intensity;
+        for (int i = 0; i < leds.Length; i++)
+        {
+            int col = Floor(points[i].X * ColumnsPerUnit);
+            double y = points[i].V; // 0 top .. 1 bottom
+            var c = background;
+            for (int dc = -1; dc <= 1; dc++)
+                for (int k = 0; k < StreamsPerColumn; k++)
+                    c = Max(c, Drop(f, col + dc, k, y, dc != 0, rate, density));
+            leds[i] = c;
+        }
+    }
+
+    /// <summary>One stream's light at height y of its column, or of a neighbouring column (splash only).</summary>
+    static Rgb Drop(in EffectFrame f, int col, int k, double y, bool neighbour, double rate, double density)
+    {
+        double period = (1.2 + Rand(col, k, 1)) / rate;
+        double u = f.Time / period + Rand(col, k, 2);
+        int cycle = Floor(u);
+        double phase = u - cycle;
+        if (Rand(col, cycle, 3 + 16 * k) >= density) return Rgb.Black;
+        int colors = f.Palette.Count;
+        var color = colors > 1 ? f.Palette[1 + (int)(Hash(col, k, cycle) % (uint)(colors - 1))] : f.Palette[0];
+        double light = 0;
+        if (phase < 0.7 && !neighbour)
+        {
+            double head = -Tail * 0.5 + (1 + Tail * 0.5) * (phase / 0.7);
+            double d = head - y; // the trail is above the head
+            if (d >= 0 && d <= Tail) light = Math.Exp(-d / (Tail * 0.35));
+        }
+        else if (phase >= 0.7 && phase < 0.85)
+        {
+            double age = (phase - 0.7) / 0.15;
+            double low = Smooth(0.7, 1, y); // the bottom row
+            light = (1 - age) * low * (neighbour ? 0.6 * Smooth(0, 0.4, age) : 0.8);
+        }
+        return light > 0 ? color.Scale(light * f.Brightness) : Rgb.Black;
+    }
 }
 
 /// <summary>Gentle overlapping waves with bright crests, inspired by sea surface light.</summary>
 public sealed class OceanEffect : ILightingEffect
 {
     public string Id => "ocean";
+    public EffectCategory Category => EffectCategory.Nature;
     public string Name => "Ocean";
     public string Description => "Layered waves rolling along the strip, with light catching the crests. Palette runs from deep water to foam.";
     public string IntensityMeaning => "Wave height";
@@ -186,6 +296,7 @@ public sealed class OceanEffect : ILightingEffect
 public sealed class AuroraEffect : ILightingEffect
 {
     public string Id => "aurora";
+    public EffectCategory Category => EffectCategory.Ambient;
     public string Name => "Aurora";
     public string Description => "Soft curtains of colour drifting and folding, like the northern lights.";
     public string IntensityMeaning => "Curtain contrast";
@@ -224,6 +335,7 @@ public sealed class AuroraEffect : ILightingEffect
 public sealed class TwinkleEffect : ILightingEffect
 {
     public string Id => "twinkle";
+    public EffectCategory Category => EffectCategory.Ambient;
     public string Name => "Twinkle";
     public string Description => "Stars fade in and out at random, each in a palette colour.";
     public string IntensityMeaning => "How many stars";
@@ -232,16 +344,34 @@ public sealed class TwinkleEffect : ILightingEffect
         var f = frame;
         double rate = Rate(f.Speed);
         double density = 0.1 + 0.8 * f.Intensity;
-        for (int i = 0; i < leds.Length; i++)
-        {
-            double period = (1.6 + 2.4 * Rand(i, 1)) / rate;
-            double u = f.Time / period + Rand(i, 2);
-            int cycle = (int)Math.Floor(u);
-            double phase = u - cycle;
-            if (Rand(i, cycle, 3) >= density) { leds[i] = Rgb.Black; continue; }
-            double level = Math.Pow(Math.Sin(Math.PI * phase), 2);
-            leds[i] = Pick(f.Palette, Hash(i, cycle)).Scale(level * f.Brightness);
-        }
+        for (int i = 0; i < leds.Length; i++) leds[i] = Star(f, i, rate, density);
+    }
+
+    public EffectSpace Space => EffectSpace.Canvas;
+    public IReadOnlyList<EffectParam> Params => EffectParams.For(this, direction: false);
+
+    /// <summary>
+    /// Strips twinkle exactly as before. Elsewhere each star is seeded by where its LED is, so two
+    /// fans or a fan and the keyboard no longer twinkle in step.
+    /// </summary>
+    public void Render(in EffectFrame frame, ReadOnlySpan<LedPoint> points, Span<Rgb> leds)
+    {
+        if (points.Length != leds.Length || IsLinear(points)) { Render(frame, leds); return; }
+        var f = frame;
+        double rate = Rate(f.Speed);
+        double density = 0.1 + 0.8 * f.Intensity;
+        for (int i = 0; i < leds.Length; i++) leds[i] = Star(f, Seed(points[i]), rate, density);
+    }
+
+    static Rgb Star(in EffectFrame f, int seed, double rate, double density)
+    {
+        double period = (1.6 + 2.4 * Rand(seed, 1)) / rate;
+        double u = f.Time / period + Rand(seed, 2);
+        int cycle = (int)Math.Floor(u);
+        double phase = u - cycle;
+        if (Rand(seed, cycle, 3) >= density) return Rgb.Black;
+        double level = Math.Pow(Math.Sin(Math.PI * phase), 2);
+        return Pick(f.Palette, Hash(seed, cycle)).Scale(level * f.Brightness);
     }
 }
 
@@ -249,6 +379,7 @@ public sealed class TwinkleEffect : ILightingEffect
 public sealed class SunriseEffect : ILightingEffect
 {
     public string Id => "sunrise";
+    public EffectCategory Category => EffectCategory.Ambient;
     public string Name => "Sunrise";
     public string Description => "Slowly moves from night to day and back, light rising from the start of the strip. Palette: night → dawn → day.";
     public string IntensityMeaning => "Glow spread";
@@ -273,6 +404,7 @@ public sealed class SunriseEffect : ILightingEffect
 public sealed class LavaEffect : ILightingEffect
 {
     public string Id => "lava";
+    public EffectCategory Category => EffectCategory.Ambient;
     public string Name => "Lava lamp";
     public string Description => "Blobs drift, merge and split. First colour is the liquid, the rest are the blobs.";
     public string IntensityMeaning => "Number of blobs";

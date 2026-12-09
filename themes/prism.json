@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "prism",
+  "name": "Prism",
+  "author": "OBSO Digital",
+  "description": "A full rainbow spinning out of every fan and across the keyboard in spiral arms.",
+  "category": "party",
+  "palette": ["#FFFFFF"],
+  "effect": "rainbow-spiral",
+  "speed": 0.5,
+  "brightness": 1,
+  "intensity": 0.35
+}

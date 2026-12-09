@@ -67,7 +67,7 @@ public class EffectRulesTests
     [MemberData(nameof(AllEffects))]
     public void Animated_effects_move(string id)
     {
-        if (id is "static" or "sensor") return;
+        if (Get(id).IsStill) return; // static, sensor, gradient, zones, lock keys
         var e = Get(id);
         var first = new Rgb[40];
         var later = new Rgb[40];
@@ -87,7 +87,8 @@ public class EffectRulesTests
         var themes = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "themes"), "*.json")
             .Select(f => ThemeFile.Parse(File.ReadAllBytes(f))).ToList();
         Assert.All(themes, t => Assert.NotNull(t.Category));
-        var unused = Effects.All.Select(e => e.Id).Except(themes.Select(t => t.Effect)).ToList();
+        // Keyboard effects (lock keys) are overlays: they belong in a layer, not a theme of their own.
+        var unused = Effects.All.Where(e => e.Category != EffectCategory.Keyboard).Select(e => e.Id).Except(themes.Select(t => t.Effect)).ToList();
         Assert.Empty(unused);
     }
 

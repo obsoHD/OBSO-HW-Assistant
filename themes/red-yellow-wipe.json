@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "red-yellow-wipe",
+  "name": "Red and Yellow Wipe",
+  "author": "OBSO Digital",
+  "description": "Red and yellow take turns sweeping across the desk, each painting over the other.",
+  "category": "party",
+  "palette": ["#E00000", "#FFC400"],
+  "effect": "wipe",
+  "speed": 0.45,
+  "brightness": 1,
+  "intensity": 0.3
+}

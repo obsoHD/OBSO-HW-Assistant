@@ -35,6 +35,11 @@ public class CanvasEffectTests
         { "fire", "2AE62100F0F3513A25552AC8E2CCA6D5AE080B1B2DE7E2F8EF770FD19429B0B0" },
         { "comet", "C75CF6031047E53204A30AFF66518C4D8DF95D4D7CB64CC2F89BDDA8A9652763" },
         { "scanner", "4745FCEC0439716F94278760C365EFD4E287E44BC9C5BC1A64F1765843AF5D5F" },
+        { "twinkle", "86C6FE5669DEAF03E09AD3C1668681AFCC1AC1BCAC7172BA8949C7C6F90A24EC" },
+        { "rain", "2F805DD5DC2B198092AD14CEA158F2EDE0C3053007A9B55800CCD163A210E3DA" },
+        { "lightning", "5EC96B1E23579CDFA2B498BE7521CBF32A993E56F66C077197447F8C9E8B56E2" },
+        { "fireworks", "6451A516183C7F694EBB9BF714F01505C57104B535A1BF941736EA7E732A1888" },
+        { "popcorn", "C09558CCDBD025B1A5A44C8859DD3E4666DF402CD5A249373C9F4E0CCB15F18E" },
     };
 
     static string Hash(List<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes.ToArray()));
@@ -48,7 +53,7 @@ public class CanvasEffectTests
     [MemberData(nameof(StripGolden))]
     public void Strip_effects_on_strip_devices_are_byte_for_byte_unchanged(string id, string golden)
     {
-        Assert.Equal(EffectSpace.Strip, Effects.Find(id)!.Space);
+        // Twinkle, rain and lightning became canvas effects, but draw strip zones with their 1-D code.
         using var engine = new LightingEngine();
         engine.Pause(false);
         var strip = new FakeDevice(DeviceKind.LedStrip, 30, 7);
@@ -68,7 +73,6 @@ public class CanvasEffectTests
     public void Upgraded_effects_still_draw_the_same_strip(string id, string golden)
     {
         var e = Effects.Find(id)!;
-        Assert.Equal(EffectSpace.Canvas, e.Space);
         var all = new List<byte>();
         var leds = new Rgb[45];
         foreach (var t in Times)
@@ -77,6 +81,7 @@ public class CanvasEffectTests
             Append(all, leds);
         }
         Assert.Equal(golden, Hash(all));
+        Assert.Equal(EffectSpace.Canvas, e.Space);
     }
 
     static LedPoint[] Grid(int rows, int cols, out DeviceGeometry g)
@@ -197,6 +202,7 @@ public class CanvasEffectTests
         e.Render(new EffectFrame(12.25, Palette3, 0.7, 1, null, 0.8), pts, a);
         e.Render(new EffectFrame(12.25, Palette3, 0.7, 1, null, 0.8), pts, b);
         Assert.Equal(a, b);
+        if (e.IsStill) return; // gradient, zones, lock keys: change only with their inputs
         bool changed = false;
         foreach (var t in new[] { 12.5, 13.1, 14.7, 18.2, 25.0, 40.0 })
         {
@@ -230,7 +236,10 @@ public class CanvasEffectTests
             var ps = e.Params;
             Assert.Contains(ps, p => p.Kind == EffectParamKind.Palette);
             Assert.Equal(e.IntensityMeaning is not null, ps.Any(p => p.Kind == EffectParamKind.Intensity));
-            Assert.Equal(e.Space == EffectSpace.Canvas, ps.Any(p => p.Kind == EffectParamKind.Direction));
+            // Only canvas effects have a direction; those that turn or fall around a centre don't list one.
+            if (ps.Any(p => p.Kind == EffectParamKind.Direction)) Assert.Equal(EffectSpace.Canvas, e.Space);
+            Assert.Equal(!e.IsStill, ps.Any(p => p.Kind == EffectParamKind.Speed));
+            Assert.Equal(ps.Count, ps.Select(p => p.Kind).Distinct().Count());
             Assert.All(ps, p => Assert.True(p.Min <= p.Default && p.Default <= p.Max, $"{e.Id} {p.Label}"));
             if (ps.FirstOrDefault(p => p.Kind == EffectParamKind.Intensity) is { } intensity) Assert.Equal(e.IntensityMeaning, intensity.Meaning);
         }

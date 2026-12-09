@@ -6,7 +6,7 @@
   "description": "A summer meadow at dusk, little lights blinking on and off.",
   "category": "nature",
   "palette": ["#C6FF00", "#FFEA00", "#AEEA00"],
-  "effect": "twinkle",
+  "effect": "fireflies",
   "speed": 0.25,
   "brightness": 1,
   "intensity": 0.25
