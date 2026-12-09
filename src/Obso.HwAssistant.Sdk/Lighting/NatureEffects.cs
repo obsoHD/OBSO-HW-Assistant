@@ -9,7 +9,7 @@ public sealed class FireEffect : ILightingEffect
 {
     public string Id => "fire";
     public string Name => "Fire";
-    public string Description => "Flickering flames rising from the start of the strip. Palette runs from embers to the hottest colour.";
+    public string Description => "Flickering flames rising from the bottom of each device. Palette runs from embers to the hottest colour.";
     public string IntensityMeaning => "Flame height";
     public void Render(in EffectFrame frame, Span<Rgb> leds)
     {
@@ -23,6 +23,26 @@ public sealed class FireEffect : ILightingEffect
             double turbulence = Fbm(i * 0.45 - t * 0.6, t * 2.2);
             double heat = turbulence * 1.25 * (1.1 - y / height) + (y < 0.12 ? 0.15 : 0);
             heat += (Noise(t * 7, i) - 0.5) * 0.15; // fast flicker
+            leds[i] = Effects.Gradient(f.Palette, Math.Clamp(heat, 0, 1), wrap: false).Scale(f.Brightness);
+        }
+    }
+
+    public EffectSpace Space => EffectSpace.Canvas;
+
+    public void Render(in EffectFrame frame, ReadOnlySpan<LedPoint> points, Span<Rgb> leds)
+    {
+        if (points.Length != leds.Length) { Render(frame, leds); return; }
+        var f = frame;
+        double t = f.Time * Rate(f.Speed);
+        double height = 0.35 + 0.65 * f.Intensity;
+        for (int i = 0; i < leds.Length; i++)
+        {
+            ref readonly var p = ref points[i];
+            // Flames rise from the bottom of each device; along a strip from its first LED.
+            double y = p.Shape is LayoutShape.Strip or LayoutShape.Point ? p.T : 1 - p.V;
+            double turbulence = Fbm(p.X * 16 - t * 0.6, y * 3 - t * 2.2);
+            double heat = turbulence * 1.25 * (1.1 - y / height) + (y < 0.12 ? 0.15 : 0);
+            heat += (Noise(t * 7, p.Index) - 0.5) * 0.15;
             leds[i] = Effects.Gradient(f.Palette, Math.Clamp(heat, 0, 1), wrap: false).Scale(f.Brightness);
         }
     }
@@ -177,6 +197,23 @@ public sealed class AuroraEffect : ILightingEffect
         {
             double hue = Fbm(i * 0.06 + t * 0.4, t * 0.3);
             double curtain = Fbm(i * 0.12 - t * 0.7, t * 0.5, 9);
+            double light = 1 - f.Intensity * 0.85 * (1 - Smooth(0.25, 0.75, curtain));
+            leds[i] = Effects.Gradient(f.Palette, hue, wrap: true).Scale(light * f.Brightness);
+        }
+    }
+
+    public EffectSpace Space => EffectSpace.Canvas;
+
+    public void Render(in EffectFrame frame, ReadOnlySpan<LedPoint> points, Span<Rgb> leds)
+    {
+        if (points.Length != leds.Length) { Render(frame, leds); return; }
+        var f = frame;
+        double t = f.Time * Rate(f.Speed) * 0.35;
+        for (int i = 0; i < leds.Length; i++)
+        {
+            double x = points[i].X, y = points[i].Y;
+            double hue = Fbm(x * 3 + t * 0.4, y * 1.2 + t * 0.3);
+            double curtain = Fbm(x * 7 - t * 0.7, y * 0.9 + t * 0.5, 9);
             double light = 1 - f.Intensity * 0.85 * (1 - Smooth(0.25, 0.75, curtain));
             leds[i] = Effects.Gradient(f.Palette, hue, wrap: true).Scale(light * f.Brightness);
         }
