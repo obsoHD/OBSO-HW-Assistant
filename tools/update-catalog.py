@@ -37,7 +37,7 @@ def main() -> int:
     text = json.dumps({"schema": 1, "themes": entries}, indent=2, ensure_ascii=False) + "\n"
     index = CATALOG / "index.json"
     if "--check" in sys.argv:
-        if not index.exists() or index.read_text(encoding="utf-8") != text:
+        if not index.exists() or index.read_bytes() != text.encode("utf-8"):
             print("catalog/index.json is out of date. Run tools/update-catalog.py", file=sys.stderr)
             return 1
         return 0

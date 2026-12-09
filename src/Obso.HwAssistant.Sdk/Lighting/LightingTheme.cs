@@ -254,7 +254,7 @@ public static partial class ThemeFile
         s = (s ?? "").Trim();
         if (required && s.Length == 0) throw new ThemeException($"Theme {field} is required.");
         if (s.Length > max) throw new ThemeException($"Theme {field} is longer than {max} characters.");
-        if (s.Any(char.IsControl)) throw new ThemeException($"Theme {field} contains control characters.");
+        if (s.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)) throw new ThemeException($"Theme {field} contains control or formatting characters.");
         return s;
     }
 }
