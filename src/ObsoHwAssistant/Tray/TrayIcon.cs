@@ -114,7 +114,7 @@ public sealed class TrayIcon : IDisposable
             }) { Checked = id == activeId });
         }
         _lighting.DropDownItems.Add(new ToolStripSeparator());
-        _lighting.DropDownItems.Add(new ToolStripMenuItem("More themes…", null, (_, _) => _openPage(Modules.Lighting.LightingModule.ModuleId)));
+        _lighting.DropDownItems.Add(new ToolStripMenuItem("All themes…", null, (_, _) => _openPage(Modules.Lighting.LightingModule.ModuleId)));
     }
 
     void BuildDiscordMenu()
