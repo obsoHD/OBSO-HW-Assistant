@@ -91,6 +91,11 @@ public sealed class LightingSettings
     public string ActiveThemeId { get; set; } = "obso-violet";
     /// <summary>Turn the lights off while Windows is locked (they always go off during sleep).</summary>
     public bool OffWhenLocked { get; set; } = true;
+    /// <summary>
+    /// Device database ids the user has switched on. A driver never touches a device until it is in
+    /// this list: the user decides when OBSO takes over a device from its own software.
+    /// </summary>
+    public List<string> EnabledDevices { get; set; } = [];
     /// <summary>Animation frame rate, 10..60.</summary>
     public int Fps { get; set; } = 30;
 }

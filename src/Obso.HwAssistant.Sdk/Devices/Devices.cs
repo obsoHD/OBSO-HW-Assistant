@@ -62,13 +62,17 @@ public interface IDeviceDriver
 public enum SupportLevel { Planned, Preview, Supported }
 
 /// <summary>
-/// The drivers built into the app, compiled in: nothing is loaded at runtime, so nothing downloaded
-/// can run code with the app's admin rights. New protocols are added to <see cref="All"/>.
+/// The drivers the host was built with. Compiled in, never loaded at runtime, so nothing
+/// downloaded can run code with the app's admin rights.
 /// </summary>
-public static class DriverRegistry
+public sealed class DriverRegistry(IEnumerable<IDeviceDriver> drivers)
 {
-    public static IReadOnlyList<IDeviceDriver> All { get; } = [];
+    readonly IDeviceDriver[] _all = drivers.ToArray();
 
-    public static IDeviceDriver? For(DeviceEntry entry) =>
-        All.FirstOrDefault(d => string.Equals(d.Protocol, entry.Protocol, StringComparison.Ordinal));
+    public static DriverRegistry Empty { get; } = new([]);
+
+    public IReadOnlyList<IDeviceDriver> All => _all;
+
+    public IDeviceDriver? For(DeviceEntry entry) =>
+        _all.FirstOrDefault(d => string.Equals(d.Protocol, entry.Protocol, StringComparison.Ordinal));
 }

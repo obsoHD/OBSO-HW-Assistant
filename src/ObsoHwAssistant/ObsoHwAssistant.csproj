@@ -48,6 +48,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Obso.HwAssistant.Sdk\Obso.HwAssistant.Sdk.csproj" />
+    <ProjectReference Include="..\Obso.HwAssistant.Drivers\Obso.HwAssistant.Drivers.csproj" />
   </ItemGroup>
 
 </Project>
