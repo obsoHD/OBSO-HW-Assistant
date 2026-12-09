@@ -10,7 +10,9 @@ public sealed class DiscordModule(AppController app) : AppModule(app)
     public const string ModuleId = "discord";
     public override string Id => ModuleId;
     public override string Name => "Discord status";
-    public override string Description => "Saved statuses on your Discord profile, and \"Playing <game>\" while you play.";
+    public override string Description => "Saved statuses on your Discord profile, and \"Playing <game>\" while you play. Needs your own Discord application id.";
+    public override bool EnabledByDefault => false;
+    public override bool IsExtra => true;
 
     DiscordPage? _page;
     public DiscordPresence Presence { get; } = new();

@@ -131,6 +131,13 @@ public sealed class AppSettings
                 s.Discord ??= new(); s.Discord.Statuses ??= new();
                 s.Monitoring ??= new(); s.Monitoring.Tiles ??= MonitoringSettings.DefaultTiles();
                 s.Lighting ??= new();
+                // Upgrading from CPU Mode: keep the features those users already had, which are
+                // opt-in extras for everyone else
+                if (s.Modules.Count == 0 && File.Exists(LegacyFilePath))
+                {
+                    s.Modules["cpu"] = true;
+                    s.Modules["discord"] = s.Discord.Enabled;
+                }
                 s.Discord.EnsureDefaults();
                 return s;
             }

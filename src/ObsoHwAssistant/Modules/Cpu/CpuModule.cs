@@ -4,13 +4,18 @@ using ObsoHwAssistant.Services;
 
 namespace ObsoHwAssistant.Modules.Cpu;
 
-/// <summary>CPU boost modes (Silent / Quiet / Power) and automatic Power mode while gaming.</summary>
+/// <summary>
+/// CPU boost modes (Silent / Quiet / Power) and automatic Power mode while gaming. An extra: it was
+/// built for a desktop whose CPU runs hot and loud at idle, which most PCs don't need.
+/// </summary>
 public sealed class CpuModule(AppController app) : AppModule(app)
 {
     public const string ModuleId = "cpu";
     public override string Id => ModuleId;
-    public override string Name => "CPU control";
-    public override string Description => "Silent, Quiet and Power modes through the Windows power plan, and full power while you play.";
+    public override string Name => "CPU power modes";
+    public override string Description => "Caps CPU boost through the Windows power plan (Silent, Quiet, Power) for a cooler, quieter PC, with full power while you play.";
+    public override bool EnabledByDefault => false;
+    public override bool IsExtra => true;
 
     CpuModeKind? _modeBeforeGame;
     CpuPage? _page;
