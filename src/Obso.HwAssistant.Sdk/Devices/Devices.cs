@@ -45,6 +45,37 @@ public interface ILightingDevice : IDisposable
     void Flush();
 }
 
+/// <summary>What a device answered to <see cref="IMatrixRowProbe.SendRow"/>.</summary>
+public enum RowProbeResult
+{
+    /// <summary>The device acknowledged the row with an "ok" status.</summary>
+    Accepted,
+    /// <summary>The device answered with a failure status (failed, not supported, timeout).</summary>
+    Rejected,
+    /// <summary>No usable answer (still busy after the retries, or an answer to something else).</summary>
+    NoAnswer,
+}
+
+/// <summary>
+/// Optional capability of a keyboard driven as one rows × columns LED matrix: sends a single row,
+/// including the one row just past <see cref="Rows"/>, with the driver's normal (not saved) frame
+/// packet, and reports the device's reply. Used by key calibration to find out whether a keyboard has
+/// one more LED row than its device entry says, and to light cells in that row. Call only from the
+/// thread that paints the device (the engine does), never at the same time as <see cref="ILightingDevice.Flush"/>.
+/// </summary>
+public interface IMatrixRowProbe
+{
+    /// <summary>Rows the device is driven with.</summary>
+    int Rows { get; }
+    /// <summary>LEDs per row.</summary>
+    int Columns { get; }
+    /// <summary>
+    /// Sends <paramref name="leds"/> (up to <see cref="Columns"/>) as row <paramref name="row"/>, which must be
+    /// 0..<see cref="Rows"/> (so at most one row past the matrix), and waits for the device's reply.
+    /// </summary>
+    RowProbeResult SendRow(int row, ReadOnlySpan<Rgb> leds);
+}
+
 /// <summary>
 /// A driver implements one <b>protocol</b> (e.g. "razer-hid"). Which devices speak it, and with which
 /// parameters (address, zones, LED counts), comes from the device database, so one driver covers a
