@@ -33,9 +33,11 @@ a theme you download can't run anything on your PC.
 | `speed` | no | `0` (slowest) to `1` (fastest). Default `0.5`. |
 | `brightness` | no | `0` to `1`. Default `1`. |
 | `intensity` | no | `0` to `1`, the effect's own extra knob (see the table below). Default `0.5`. |
+| `direction` | no | Degrees, for effects that move across your devices: `0` to the right, `90` up, `180` left, `270` down. Default `0`. |
 | `category` | no | Gallery group: `signature`, `nature`, `ambient`, `party`, `neon`, `seasonal` or `sensor`. |
 | `sensor` | for `sensor` | `cpu.temp`, `cpu.load`, `cpu.power`, `gpu.temp`, `gpu.load` or `fan.max`. |
 | `parts` | no | Different looks for different devices; see below. |
+| `layers` | no | Several effects stacked and blended; see below. Can't be combined with `parts`. |
 | `sensorMin` / `sensorMax` | for `sensor` | Reading shown as the first / last palette colour. Defaults `35` / `85`. |
 
 Files over 64 KB are rejected. Unknown fields are ignored, so a theme written for a newer version still
@@ -44,7 +46,7 @@ loads in an older one.
 ## Parts: not every device has to match
 
 A theme can give each kind of device its own look. Each part may set `palette`, `effect`, `speed`,
-`brightness` and `intensity`; anything it leaves out comes from the theme. Devices without a part use
+`brightness`, `intensity` and `direction`; anything it leaves out comes from the theme. Devices without a part use
 the theme itself.
 
 Parts: `keyboard`, `mouse`, `headset`, `fans`, `motherboard`, `gpu`, `memory`, `strips`.
@@ -63,31 +65,59 @@ Parts: `keyboard`, `mouse`, `headset`, `fans`, `motherboard`, `gpu`, `memory`, `
 
 A part using the `sensor` effect uses the theme's `sensor`, `sensorMin` and `sensorMax`.
 
+## Layers: stacking effects
+
+A theme can stack up to 8 layers, drawn bottom to top. Each layer may set `effect`, `palette`,
+`speed`, `intensity` and `direction`; anything it leaves out comes from the theme. On top of that:
+
+| Field | Rules |
+|---|---|
+| `opacity` | `0` to `1`. Default `1`. |
+| `blend` | How the layer mixes with what is below: `normal` (covers it), `add` (adds light), `multiply` (darkens), `screen` (lightens softly) or `max` (brightest wins). Default `normal`. |
+| `mask` | Which LEDs the layer touches, up to 64 entries. Default: all. Entries: `all`; a part name (`keyboard`, `fans`…); a device id from the device database (`razer-blackwidow-v4`); a key name (`w`, `f1`, `space`, `num-enter`…); or a key group: `@wasd`, `@arrows`, `@frow`, `@numbers`, `@numpad`, `@macros`, `@underglow`. |
+
+The theme's `brightness` applies to the finished stack. A theme without `layers` is just its one
+effect, as before.
+
+```json
+{
+  "schema": 1, "id": "night-ops", "name": "Night Ops",
+  "palette": ["#06131F", "#0E4D92", "#1FA2FF"], "effect": "aurora", "speed": 0.3,
+  "layers": [
+    { },
+    { "effect": "ripple", "palette": ["#000000", "#FFFFFF"], "blend": "add", "opacity": 0.5 },
+    { "effect": "static", "palette": ["#FF2D2D"], "mask": ["@wasd", "@arrows"] }
+  ]
+}
+```
+
 ## Effects
 
-Effects work on any strip or zone. LED 0 is the start (the bottom of a fan or strip), so rising
-effects like fire start there.
+Effects marked *canvas* draw at each LED's real position on a shared canvas, so they move across a
+keyboard key by key and carry on from one device to the next (the app arranges your devices
+automatically: keyboard at the bottom, mouse to its right, case parts above). The others work along
+each strip or zone: LED 0 is the start (the bottom of a fan or strip), so rising effects start there.
 
 | Group | Id | What it does | `intensity` controls |
 |---|---|---|---|
 | Classics | `static` | Solid colour, or the palette spread across the LEDs. | – |
 | Classics | `breathing` | Fades in and out, one palette colour per breath. | – |
 | Classics | `cycle` | All LEDs blend through the palette together. | – |
-| Classics | `wave` | The palette flows along the LEDs. | – |
-| Classics | `rainbow` | The full spectrum flowing along the LEDs. Ignores the palette. | Colour saturation |
-| Nature | `fire` | Flickering flames rising from the start of the strip. Palette runs from embers to the hottest colour. | Flame height |
+| Classics | `wave` | *Canvas.* The palette flows across every device in one direction. | – |
+| Classics | `rainbow` | *Canvas.* The full spectrum flowing across every device. Ignores the palette. | Colour saturation |
+| Nature | `fire` | *Canvas.* Flickering flames rising from the bottom of each device. Palette runs from embers to the hottest colour. | Flame height |
 | Nature | `candle` | Warm, irregular flicker like a candle or a fireplace glow. | Flicker strength |
 | Nature | `lightning` | Dark storm clouds with sudden multi-flash strikes. First colour is the sky, last colour the bolt. | How often it strikes |
 | Nature | `rain` | Drops fall along the strip with fading trails. First colour is the background, the rest are drops. | Rain density |
 | Nature | `ocean` | Layered waves rolling along the strip, with light catching the crests. Palette runs from deep water to foam. | Wave height |
-| Nature | `aurora` | Soft curtains of colour drifting and folding, like the northern lights. | Curtain contrast |
+| Nature | `aurora` | *Canvas.* Soft curtains of colour drifting and folding, like the northern lights. | Curtain contrast |
 | Nature | `twinkle` | Stars fade in and out at random, each in a palette colour. | How many stars |
 | Nature | `sunrise` | Slowly moves from night to day and back, light rising from the start of the strip. Palette: night → dawn → day. | Glow spread |
 | Nature | `lava` | Blobs drift, merge and split. First colour is the liquid, the rest are the blobs. | Number of blobs |
-| Motion | `comet` | Bright heads racing along the strip with long fading tails, one palette colour each. | Number of comets |
-| Motion | `scanner` | A light sweeps back and forth leaving a fading trail. | Trail length |
-| Motion | `ripple` | Rings of light spread out from random points, like drops on a pond. | How many drops |
-| Motion | `plasma` | Psychedelic, smoothly swirling colour field through the palette. | Pattern scale |
+| Motion | `comet` | *Canvas.* Bright heads racing across your devices with long fading tails, one palette colour each. | Number of comets |
+| Motion | `scanner` | *Canvas.* A bar of light sweeps back and forth across your devices, leaving a fading trail. | Trail length |
+| Motion | `ripple` | *Canvas.* Rings of light spread out from random points, like drops on a pond. | How many drops |
+| Motion | `plasma` | *Canvas.* Psychedelic, smoothly swirling colour field through the palette. | Pattern scale |
 | Motion | `bounce` | Balls drop, bounce and settle, then launch again. One palette colour each. | Number of balls |
 | Party | `disco` | A disco floor: tiles jump to a new colour on every beat and pulse with it. | Tile size |
 | Party | `popcorn` | Kernels pop from the bottom with a flash, fly up and fall back down. | How much is popping |

@@ -8,7 +8,11 @@ ObsoHwAssistant.slnx
 ├─ src/Obso.HwAssistant.Sdk        Public contracts, no UI, no Windows APIs
 │  ├─ Lighting/Rgb.cs              Colour type, blending
 │  ├─ Lighting/Effects.cs          ILightingEffect + built-in effects
-│  ├─ Lighting/LightingTheme.cs    Theme model + strict validator (ThemeFile)
+│  ├─ Lighting/LightingTheme.cs    Theme model + strict validator (ThemeFile), layers
+│  ├─ Lighting/Geometry.cs         LED layouts, placements, the canvas (LedPoint)
+│  ├─ Lighting/KeyLayout.cs        Key-geometry files (devices/layouts) + strict reader
+│  ├─ Lighting/Layers.cs           Layer masks and blend modes
+│  ├─ Lighting/LightingEngine.cs   The render thread
 │  ├─ Fans/                        FanCurve, presets, FanCurveFollower, FanController (see fans.md)
 │  └─ Devices/Devices.cs           IDeviceDriver, ILightingDevice, DeviceCatalog
 ├─ src/ObsoHwAssistant             The app
@@ -23,6 +27,7 @@ ObsoHwAssistant.slnx
 │  ├─ Tray                         Tray icon and menu
 │  └─ Views, MainWindow            Shell and Settings
 ├─ tests/Obso.HwAssistant.Sdk.Tests
+├─ devices/                        Device database; devices/layouts: key geometry
 └─ themes/                         Built-in themes (embedded into the exe)
 ```
 
@@ -70,7 +75,8 @@ Register it in `AppController`'s constructor (the `Modules` list sets the sideba
 ## Lighting
 
 Effects are **pure functions**: `Render(frame, leds)` fills a span of `Rgb` from the time, palette,
-speed, brightness and an optional sensor value. They keep no state and allocate nothing per frame, so
+speed, brightness and an optional sensor value (canvas effects also get each LED's position, see
+[Lighting canvas and layers](#lighting-canvas-and-layers)). They keep no state and allocate nothing per frame, so
 one effect instance can drive every device. The on-screen previews use exactly the same code that
 device drivers will use.
 
@@ -81,8 +87,8 @@ device drivers will use.
 ```
 theme ──► ThemeLook per device kind (theme, or its `parts` override)
              │
-engine thread, every frame:  for each device → for each zone → effect.Render(buffer) → SetZone
-                             then device.Flush()
+engine thread, every frame:  for each device → for each zone → effect.Render(points, buffer) → SetZone
+                             then device.Flush()           (layered themes: see below)
 ```
 
 - Zone buffers are allocated once, when a device is attached; a frame allocates nothing (tested).
@@ -103,6 +109,92 @@ sensor reading, and checks every ~15 s which other RGB programs are running (`Rg
 device another program is using is not opened; the UI says which program to close. Opening and
 closing devices talks to hardware, so it runs on one background worker, one job at a time; the
 results are handed back to the UI thread, and stopping the module waits up to 3 s for jobs in flight.
+
+### Lighting canvas and layers
+
+Effects used to see each zone as a 1-D strip, so a per-key keyboard (the BlackWidow V4 is one
+7 × 23 = 161 LED zone) showed motion jumping from row to row and lighting matrix cells that have no
+key. The engine now knows where every LED physically is. The design notes are in
+[research/effects.md](research/effects.md), section B.
+
+**Geometry** (`Lighting/Geometry.cs`, `Lighting/KeyLayout.cs`)
+
+- `LedLayout`: one zone's LEDs in device-local millimetres (`LedSpot`: x, y, present, key name) plus
+  the zone's size and shape. Providers: `Strip` (a line, 16.7 mm pitch), `Ring` (a fan: LED 0 at the
+  top, clockwise), `Matrix` (rows × cols, row-major), `FromKeys` (a key-geometry file) and `Default`
+  (rings for fan hubs, strips for everything else).
+- Key geometry lives in `devices/layouts/<id>.json`, named by a device entry's optional `"layout"`
+  field. `KeyLayoutFile.Parse` is strict like the device and theme readers: 128 KB cap, no comments,
+  no trailing commas, no unknown fields, every key name, matrix cell and coordinate checked, no cell
+  used twice. A key's LED sits at the centre of its rectangle (key units, 1u = 19.05 mm); cells with
+  no key are not present and the engine keeps them black. Underglow LEDs (`edge`) are spread around
+  the outline. `verified: false` means the matrix cells have not been checked on the hardware.
+- `DeviceGeometry`: a device's zone layouts stacked top to bottom, plus the device id masks can name.
+  `DeviceGeometry.For(entry, zones, keyLayout)` picks the key layout, else the entry's
+  `rows` × `rowLength` grid, else the default. A zone whose LED count doesn't match falls back to the
+  default (`FitTo`), so a wrong layout file can't make the engine read past a buffer.
+
+**The canvas.** One shared unit square (x right, y down; at scale 1 one unit is a metre). Each device
+has a `Placement` (centre x/y, scale, clockwise rotation). Until a surface editor exists,
+`LightingCanvas.AutoArrange` places devices by kind: keyboard centre-bottom, mouse and headset to the
+right, GPU, motherboard and memory centre-top, fans left-top, strips along the top; further devices of
+a kind sit beside the first and big ones are shrunk to fit. `LightingEngine.SetPlacement` pins a
+device; `null` hands it back to the arrangement.
+
+`LightingCanvas.Bake` turns geometry and placement into one `LedPoint` per LED: canvas x/y (0..1),
+zone-local u/v (0..1), radius and angle about the zone centre (rings), position along the zone t,
+index, key name, shape and the present flag. The engine bakes on `Attach`, `Remove`, `SetPlacement`,
+`SetGeometry` and `SetTheme` (under its gate lock, as one immutable `Baked` snapshot per device that
+a frame reads once), never per frame.
+
+**Effect spaces.** `ILightingEffect` gained three default members, so existing effects and themes are
+untouched:
+
+```csharp
+EffectSpace Space => EffectSpace.Strip;                    // or Canvas
+IReadOnlyList<EffectParam> Params => EffectParams.For(this); // knobs for the effect gallery
+void Render(in EffectFrame f, ReadOnlySpan<LedPoint> points, Span<Rgb> leds) => Render(f, leds);
+```
+
+The engine always calls the positional `Render`. A strip effect falls through to its 1-D drawing and
+produces exactly the same bytes as before (golden-tested). Wave, Rainbow, Ripple, Plasma, Aurora,
+Fire, Comet and Scanner are canvas effects: they draw from `LedPoint` x/y, so a wave crosses the
+keyboard column by column and carries on into the mouse and fans. Their 1-D `Render` is unchanged
+and still drives the strip previews. `EffectFrame.Direction` (degrees, 0 = right, 90 = up) steers
+moving canvas effects; `LightingCanvas.Along` / `Across` project a point onto it. Fire rises from the
+bottom of each device (v), or along a strip (t).
+
+`EffectParam` lists each effect's knobs (palette, speed unless still, intensity with its meaning,
+direction for canvas effects) for the gallery UI; it is metadata only, never read while rendering.
+
+**Layers.** A theme may have `layers`: up to 8, drawn bottom to top. Each layer has its own effect,
+palette, speed, intensity and direction (anything left out comes from the theme), an opacity, a
+blend mode (`normal`, `add`, `multiply`, `screen`, `max`; see `Compositor`) and a mask: `all`, device
+kinds (the `parts` names), device ids from the device database, key names, or key groups (`@wasd`,
+`@arrows`, `@frow`, `@numbers`, `@numpad`, `@macros`, `@underglow`). A theme without layers is its
+single effect, exactly as before, so every existing theme and the catalog load unchanged; a theme
+can't have both `layers` and `parts`.
+
+```
+per device, per zone:  clear buffer
+  for each layer:  mask says none here? skip
+                   effect.Render(frame at brightness 1, points, scratch)
+                   Compositor.Blend(buffer, scratch, mask weights, opacity, blend)
+  × theme × master × global × device brightness;  absent cells → black;  SetZone
+```
+
+Masks are resolved to per-LED weights (`LayerMasks.For`) when the theme or the devices change. The
+scratch buffer per zone is allocated with the slot, so a layered frame allocates nothing either.
+A theme is "still" (refreshed twice a second) only if every layer is.
+
+**Cost.** One thread, zero allocation per frame (`LayerTests.A_frame_allocates_nothing` measures
+`GC.GetAllocatedBytesForCurrentThread` over 300 frames with the 161-LED keyboard, a mouse, a four-fan
+hub, a GPU and a motherboard: 313 LEDs). Measured in Release on the development PC: a single canvas
+Wave about 0.02 ms per frame; six stacked layers (aurora, ripple, comet, fire, plasma, static keys)
+about 0.3 ms, under 1 % of one core at 30 fps. USB writes stay the dominant cost.
+
+**Not done yet** (separate tasks): the effect gallery and stage UI, a layer editor, a surface editor
+for placements, and a key calibration pass to verify the BlackWidow's matrix cells.
 
 ### Taking over from other RGB software
 
