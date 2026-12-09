@@ -290,6 +290,63 @@ public class CorsairTests
     }
 
     [Fact]
+    public void Follow_up_read_is_not_checked_for_a_status_byte()
+    {
+        // The follow-up payload starts at index 4, where a first reply has its status. A non-zero
+        // first payload byte there must not be taken as an error.
+        var full = Children((TypeQxFan, 0), (TypeQxFan, 0), (TypeQxFan, 0), (TypeQxFan, 0), (TypeLxFan, 0));
+        int firstPart = 64 - ReplyPayloadOffset;
+        full[firstPart] = 0xAB; // second byte of the fourth record: not a field we read
+        int reads = 0;
+        var fake = new FakeHid(64, 64)
+        {
+            ReplyOncePerWrite = true,
+            OnRead = last =>
+            {
+                var r = new byte[64];
+                r[ReplyCommandOffset] = last![CommandOffset];
+                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary)
+                {
+                    if (reads++ == 0) full.AsSpan(0, firstPart).CopyTo(r.AsSpan(ReplyPayloadOffset));
+                    else full.AsSpan(firstPart).CopyTo(r.AsSpan(ReplyContinuationPayloadOffset));
+                }
+                return r;
+            },
+        };
+        using var dev = new LinkHubDriver(new SimHost(fake)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        Assert.NotNull(dev);
+        Assert.Equal(2, reads);
+        Assert.Equal(FiveFans, dev.Zones.Select(z => z.Name));
+    }
+
+    [Fact]
+    public void Follow_up_read_must_still_answer_the_read_command()
+    {
+        // No status check on a follow-up, but a reply that doesn't echo the read is still refused.
+        var full = Children((TypeQxFan, 0), (TypeQxFan, 0), (TypeQxFan, 0), (TypeQxFan, 0), (TypeLxFan, 0));
+        int firstPart = 64 - ReplyPayloadOffset;
+        int reads = 0;
+        var fake = new FakeHid(64, 64)
+        {
+            ReplyOncePerWrite = true,
+            OnRead = last =>
+            {
+                var r = new byte[64];
+                r[ReplyCommandOffset] = last![CommandOffset];
+                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary)
+                {
+                    if (reads++ == 0) full.AsSpan(0, firstPart).CopyTo(r.AsSpan(ReplyPayloadOffset));
+                    else r[ReplyCommandOffset] = CmdPing;
+                }
+                return r;
+            },
+        };
+        var dev = new LinkHubDriver(new SimHost(fake)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        Assert.Null(dev);
+        Assert.True(fake.Disposed);
+    }
+
+    [Fact]
     public void Refuses_to_open_a_device_that_does_not_answer_and_never_changes_its_mode()
     {
         var fake = new FakeHid(513, 513); // no OnRead: every read times out
