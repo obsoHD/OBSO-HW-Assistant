@@ -5,9 +5,9 @@
 <h1 align="center">OBSO HW Assistant</h1>
 
 <p align="center">
-  <b>One light, quiet tray app for your PC's hardware.</b><br>
-  Live monitors, CPU power modes, RGB themes and a Discord status board, all in one place, each one
-  switchable on or off.
+  <b>Hardware monitor and RGB control for Windows, in one light tray app.</b><br>
+  See every temperature, fan speed and clock on your PC, and run your lighting without a
+  heavyweight RGB suite in the background.
 </p>
 
 <p align="center">
@@ -25,43 +25,50 @@
 
 ## Why
 
-Hardware tools tend to come one per brand, run in the background all day, and slowly eat memory.
-On our own test PC, the RGB suite we relied on grew from about 20 MB to between 1.2 and 3.2 GB of
-memory every single day.
+RGB and monitoring tools tend to come one per brand, run all day, and slowly eat memory. On our own
+PC, the RGB suite we relied on grew from about 20 MB to between 1.2 and 3.2 GB of memory every
+single day.
 
-OBSO HW Assistant takes the opposite approach:
+OBSO HW Assistant is an open, lightweight alternative to SignalRGB-style suites:
 
-- **One app** for monitoring, CPU control, lighting and status.
-- **Small and steady.** No embedded browser, no per-frame allocations, fixed history size. Pages
+- **Small and steady.** No embedded browser, no per-frame allocations, a fixed history size. Pages
   that aren't on screen do no work.
+- **One app** for sensors and lighting, instead of a vendor app per device.
 - **Modular.** Every feature can be switched off, and a feature that's off runs nothing.
-- **Open.** The lighting SDK, theme format and device contracts are documented so anyone can add
+- **Open.** The lighting SDK, theme format and device contracts are documented, so anyone can add
   hardware or themes.
 
-## Features
+## Monitors
 
-| | Feature | What you get |
-|---|---|---|
-| 📈 | **Monitors** | Pin any sensor on your PC as a tile: temperatures, clocks, fan speeds, power, network speed. History charts for the last 5, 15 or 30 minutes. |
-| ⚡ | **CPU control** | Silent, Quiet and Power modes through the Windows power plan. Quiet alone took a Ryzen 9 5950X from about 130 W / 80 °C to 57 W / 50 °C at light load. Switches to Power automatically while a Steam or Epic game runs. |
-| 🌈 | **Lighting** | Themes and effects (static, breathing, colour cycle, wave, and sensor-driven, e.g. colour by CPU temperature). Import or download theme files. Detects supported RGB devices. *Native drivers are in development, see the roadmap.* |
-| 💬 | **Discord status** | Saved statuses on your Discord profile ("Listening to a meeting"), with images and buttons, plus "Playing &lt;game&gt;" while you play. |
-| 🧩 | **Tray first** | Live CPU temperature and mode in the tray icon. Click to switch mode, right-click for everything else. |
+- Pin **any sensor** on your PC as a tile: CPU and GPU temperatures, fan speeds, clocks, voltages,
+  power draw, memory use, network speed. Drives are opt-in.
+- Search, rename, reorder and remove tiles; your layout is saved.
+- History charts for temperature, power and fans over the last 5, 15 or 30 minutes.
+- Live CPU temperature right in the tray icon.
 
-<p align="center">
-  <img src="docs/assets/screenshots/cpu-control.png" alt="CPU control page with Silent, Quiet and Power modes" width="760">
-</p>
+Sensor support comes from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
+so most CPUs, GPUs and motherboards work out of the box.
 
-## Supported hardware
+## Lighting
 
-Monitoring works with anything [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
-supports (most CPUs, GPUs, motherboards, memory and network adapters; drives are opt-in).
+- **Themes**: a palette plus an effect. Six are built in: OBSO Violet, Arctic, Ember, Aurora,
+  Studio White and Thermal.
+- **Effects**: static, breathing, colour cycle, wave, and **sensor-driven**, where colour follows a
+  reading (e.g. blue when the CPU is cool, red when it's hot).
+- **Bring your own**: import a theme file or download one from a link. Themes are plain data, so a
+  theme can't run anything on your PC. Make your own with [docs/themes.md](docs/themes.md).
+- **Device detection**: shows which supported RGB devices are plugged in.
 
-Native lighting and fan drivers, first wave:
+> **Status:** themes, effects and previews work today. Native device drivers are the next milestone;
+> until they land, your current RGB software keeps driving the hardware.
+
+### Supported RGB hardware
+
+First wave of native drivers:
 
 | Device | Connection | Status |
 |---|---|---|
-| Corsair iCUE LINK System Hub (fans, ARGB adapters) | USB `1B1C:0C3F` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9) |
+| Corsair iCUE LINK System Hub (LINK fans, ARGB adapters) | USB `1B1C:0C3F` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9) |
 | ASUS Aura USB controller (AULA3: board LEDs, ARGB and 12 V headers) | USB `0B05:1939` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/10) |
 | Razer BlackWidow V4 keyboard | USB `1532:0287` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/11) |
 | Razer Basilisk V3 mouse | USB `1532:0099` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/12) |
@@ -70,11 +77,24 @@ Native lighting and fan drivers, first wave:
 Want your device supported? Open a [hardware support request](https://github.com/obsoHD/OBSO-HW-Assistant/issues/new?template=hardware_support.yml)
 with its hardware ids.
 
+## Extras
+
+Turn these on in **Settings → Features** if they fit your setup. They're off by default.
+
+| Extra | What it does |
+|---|---|
+| **CPU power modes** | Caps CPU boost through the Windows power plan: Silent, Quiet or Power. Built for a desktop that ran hot and loud at idle; on a Ryzen 9 5950X at light load, Quiet took it from about 130 W / 80 °C to 57 W / 50 °C. Switches to full power automatically while a Steam or Epic game runs. |
+| **Discord status** | Saved statuses on your Discord profile ("Listening to a meeting") with images and buttons, plus "Playing &lt;game&gt;" while you play. Needs your own Discord application id. |
+
+<p align="center">
+  <img src="docs/assets/screenshots/features.png" alt="Settings: core features and extras, each with an on/off switch" width="760">
+</p>
+
 ## Roadmap
 
 | Milestone | What's in it |
 |---|---|
-| [**v0.2 Modular platform**](https://github.com/obsoHD/OBSO-HW-Assistant/milestone/1) | Feature modules with on/off switches, custom monitors, lighting SDK and themes, security hardening, docs. |
+| [**v0.2 Modular platform**](https://github.com/obsoHD/OBSO-HW-Assistant/milestone/1) | Switchable features, custom monitors, lighting SDK and themes, security hardening, docs. |
 | [**v0.3 Lighting drivers**](https://github.com/obsoHD/OBSO-HW-Assistant/milestone/2) | Render engine with conflict detection, then native drivers for the hardware above. |
 | [**v0.4 Fan control**](https://github.com/obsoHD/OBSO-HW-Assistant/milestone/3) | One fan-curve system across hubs and the motherboard, and a community theme catalog. |
 
@@ -93,28 +113,8 @@ Then copy the `publish` folder to **`C:\Program Files\OBSO HW Assistant`** and r
 (see [Security](#security)).
 
 **Requirements:** Windows 10 or 11, the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0),
-and for sensors the PawnIO driver, which the [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) installer sets up.
-
-Coming from **CPU Mode**? Your settings and start-with-Windows choice move over automatically on
-first launch.
-
-## Themes
-
-Themes are small JSON files: a palette, an effect, a speed. Six are built in (OBSO Violet, Arctic,
-Ember, Aurora, Studio White, Thermal). Make your own with [docs/themes.md](docs/themes.md).
-
-```json
-{
-  "schema": 1,
-  "id": "thermal",
-  "name": "Thermal",
-  "palette": ["#2979FF", "#00E5FF", "#00E676", "#FFEA00", "#FF1744"],
-  "effect": "sensor",
-  "sensor": "cpu.temp",
-  "sensorMin": 35,
-  "sensorMax": 85
-}
-```
+and for sensors the PawnIO driver, which the [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
+installer sets up.
 
 ## For developers
 
@@ -125,6 +125,7 @@ dotnet test ObsoHwAssistant.slnx
 
 - [docs/architecture.md](docs/architecture.md): modules, the main loop, the lighting SDK, how to add
   a feature or a driver.
+- [docs/themes.md](docs/themes.md): the theme file format.
 - [CONTRIBUTING.md](CONTRIBUTING.md): workflow and project rules.
 - `Obso.HwAssistant.Sdk` is a plain .NET library with no UI, so effects, themes and drivers can be
   built and unit-tested on their own.

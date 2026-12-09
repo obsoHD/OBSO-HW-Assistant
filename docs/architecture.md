@@ -13,10 +13,10 @@ ObsoHwAssistant.slnx
 ├─ src/ObsoHwAssistant             The app
 │  ├─ Core/AppModule.cs            Base class for features
 │  ├─ AppController.cs             Hosts modules, runs the 3-second loop
-│  ├─ Modules/Monitoring           Sensors (LibreHardwareMonitor), dashboard, charts
-│  ├─ Modules/Cpu                  Power-plan CPU modes, auto Power for games
-│  ├─ Modules/Lighting             Themes, previews, device scan (drivers: v0.3)
-│  ├─ Modules/Discord              Rich Presence status board
+│  ├─ Modules/Monitoring           Core: sensors (LibreHardwareMonitor), dashboard, charts
+│  ├─ Modules/Lighting             Core: themes, previews, device scan (drivers: v0.3)
+│  ├─ Modules/Cpu                  Extra: power-plan CPU modes, auto Power for games
+│  ├─ Modules/Discord              Extra: Rich Presence status board
 │  ├─ Services                     Settings, game detection, startup task, power API
 │  ├─ Tray                         Tray icon and menu
 │  └─ Views, MainWindow            Shell and Settings
@@ -38,7 +38,7 @@ A module failing in one step doesn't stop the others.
 
 ## Modules
 
-A module is a feature the user can switch on and off in **Settings → Features**.
+A module is a feature the user can switch on and off in **Settings → Features**. Core modules (Monitors, Lighting) are on by default; extras (`IsExtra => true`: CPU power modes, Discord status) are off by default and listed separately.
 
 ```csharp
 public sealed class MyModule(AppController app) : AppModule(app)
