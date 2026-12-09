@@ -1,4 +1,6 @@
+using System.Runtime.Versioning;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Obso.HwAssistant.Sdk.IO;
 
@@ -7,7 +9,7 @@ public enum SafeFileProblem
 {
     /// <summary>The path is not inside the root it was checked against, or the root is not a usable folder.</summary>
     OutsideRoot,
-    /// <summary>The root folder itself (or a folder above it) is a junction or symbolic link.</summary>
+    /// <summary>The root folder itself (or a folder above it) is a junction or symbolic link, or the root isn't really where its path says.</summary>
     RootIsLink,
     /// <summary>A folder between the root and the file is a junction or symbolic link.</summary>
     FolderIsLink,
@@ -17,7 +19,7 @@ public enum SafeFileProblem
     HardLinked,
     /// <summary>The file is larger than the caller allows.</summary>
     TooLarge,
-    /// <summary>Another program holds a folder on the way in a way that prevents locking it.</summary>
+    /// <summary>Another program holds the file or a folder on the way in a way that prevents using it.</summary>
     InUse,
     /// <summary>A folder that should be writable by administrators only is not.</summary>
     NotAdminOnly,
@@ -34,17 +36,19 @@ public sealed class SafeFileException(SafeFileProblem problem, string message, E
 /// Every operation names a trusted <c>root</c> and a path inside it, and:
 /// <list type="bullet">
 /// <item>refuses if the root, any folder above it, or any folder from the root down to the file is a
-/// junction, symbolic link or other reparse point;</item>
-/// <item>on Windows, holds a handle to every folder from the root down while it works (opened without
-/// following links and without delete sharing), so none of them can be renamed or swapped for a link
-/// half way through;</item>
+/// junction, symbolic link or other reparse point, or if the root isn't really where its path says;</item>
+/// <item>on Windows, holds every folder from the root down for the whole operation (no delete sharing,
+/// each opened relative to its held parent without following links), and creates, opens, renames and
+/// deletes files relative to the held folder's handle, never by path, so even a held folder turned into
+/// a junction in place can't redirect anything;</item>
 /// <item>refuses an existing file that is a link or has more than one hard link;</item>
-/// <item>writes into a new random file in the same folder (<see cref="FileMode.CreateNew"/> never opens
-/// an existing file), flushes it to disk and then moves it over the target, so the target is either the
-/// old or the new content, never half of each; the temp file is removed if anything fails;</item>
+/// <item>writes into a new random file in the same folder (create-new, never opens an existing file),
+/// flushes it to disk and then renames it over the target, so the target is either the old or the new
+/// content; the temp file is deleted if anything fails;</item>
 /// <item>reads at most a caller-given number of bytes, from the handle that was checked.</item>
 /// </list>
-/// Moving or deleting a link moves or deletes the link itself, never what it points to.
+/// Renaming or deleting a link acts on the link itself, never on what it points to. Outside Windows the
+/// same checks are made by path (best effort).
 /// </summary>
 public static class SafeFile
 {
@@ -52,6 +56,9 @@ public static class SafeFile
     public const long DefaultMaxBytes = 1024 * 1024;
 
     static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    /// <summary>Test hook: runs (on the calling thread) once the folders of a write are held, before the temp file is made.</summary>
+    [ThreadStatic] internal static Action<string>? FoldersHeldHook;
 
     /// <summary>Writes <paramref name="text"/> as UTF-8 (no BOM). See <see cref="WriteAtomic"/>.</summary>
     public static void WriteAllTextAtomic(string root, string path, string text) => WriteAllTextAtomic(root, path, text, Utf8NoBom);
@@ -72,11 +79,49 @@ public static class SafeFile
     public static void WriteAtomic(string root, string path, Action<Stream> write)
     {
         var (rootFull, folder, name) = Split(root, path);
-        using var guard = FolderGuard.Open(rootFull, folder, create: true);
-        var target = Path.Combine(folder, name);
-        CheckExistingFile(target, maxBytes: null);
+        using var guard = FolderGuard.Open(rootFull, folder, create: true)!;
+        if (OperatingSystem.IsWindows()) WriteWindows(guard, name, write);
+        else WritePortable(guard, name, write);
+    }
 
-        var tmp = Path.Combine(folder, $".{name}.{Path.GetRandomFileName()}.tmp");
+    [SupportedOSPlatform("windows")]
+    static void WriteWindows(FolderGuard guard, string name, Action<Stream> write)
+    {
+        var target = Path.Combine(guard.Path, name);
+        CheckChild(guard, name);
+        FoldersHeldHook?.Invoke(guard.Path);
+
+        var tmpName = $".{name}.{Path.GetRandomFileName()}.tmp";
+        var tmp = WindowsFiles.OpenChild(guard.Handle, tmpName, target, WindowsFiles.GenericWrite | WindowsFiles.Delete, 0,
+            WindowsFiles.FileCreate, WindowsFiles.NonDirectoryFile | WindowsFiles.SynchronousIo)!;
+        var fs = new FileStream(tmp, FileAccess.Write, bufferSize: 4096);
+        var done = false;
+        try
+        {
+            write(fs);
+            fs.Flush(flushToDisk: true);
+            CheckChild(guard, name); // again, right before the rename
+            WindowsFiles.Rename(tmp, guard.Handle, name, replace: true, target);
+            done = true;
+        }
+        finally
+        {
+            if (!done)
+            {
+                try { WindowsFiles.DeleteOpen(tmp, target); }
+                catch (Exception) { /* cleanup must not hide the real error */ }
+            }
+            try { fs.Dispose(); }
+            catch (Exception) when (!done) { /* the temp file is already deleted */ }
+        }
+    }
+
+    static void WritePortable(FolderGuard guard, string name, Action<Stream> write)
+    {
+        var target = Path.Combine(guard.Path, name);
+        CheckPortableFile(target, maxBytes: null);
+        FoldersHeldHook?.Invoke(guard.Path);
+        var tmp = Path.Combine(guard.Path, $".{name}.{Path.GetRandomFileName()}.tmp");
         try
         {
             using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -84,7 +129,7 @@ public static class SafeFile
                 write(fs);
                 fs.Flush(flushToDisk: true);
             }
-            CheckExistingFile(target, maxBytes: null); // again, right before the move
+            CheckPortableFile(target, maxBytes: null);
             File.Move(tmp, target, overwrite: true);
         }
         finally
@@ -102,27 +147,52 @@ public static class SafeFile
     public static byte[]? ReadAllBytesLimited(string root, string path, long maxBytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
-        var (rootFull, folder, _) = Split(root, path);
+        var (rootFull, folder, name) = Split(root, path);
         using var guard = FolderGuard.Open(rootFull, folder, create: false);
         if (guard is null) return null;
-        using var fs = OpenCheckedForRead(Path.GetFullPath(path), maxBytes);
-        if (fs is null) return null;
-
-        // The size was checked on the open handle, but the file can still grow: never read past the limit.
-        var buffer = new byte[Math.Min(fs.Length, maxBytes) + 1];
-        int total = 0, n;
-        while (total < buffer.Length && (n = fs.Read(buffer, total, buffer.Length - total)) > 0) total += n;
-        if (total > maxBytes) throw TooLarge(maxBytes);
-        return buffer[..total];
+        FileStream? fs;
+        if (OperatingSystem.IsWindows())
+        {
+            var h = WindowsFiles.OpenChild(guard.Handle, name, Path.Combine(folder, name), WindowsFiles.GenericRead, WindowsFiles.ShareAll,
+                WindowsFiles.FileOpen, WindowsFiles.SynchronousIo);
+            if (h is null) return null;
+            fs = Checked(h, Path.Combine(folder, name), maxBytes, hardLinks: true);
+        }
+        else
+        {
+            var full = Path.Combine(folder, name);
+            if (!Exists(full)) return null;
+            CheckPortableFile(full, maxBytes);
+            fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        using (fs) return ReadLimited(fs, maxBytes);
     }
 
     /// <summary>As <see cref="ReadAllBytesLimited"/>, decoded as text (UTF-8 unless the file has another BOM).</summary>
-    public static string? ReadAllTextLimited(string root, string path, long maxBytes)
+    public static string? ReadAllTextLimited(string root, string path, long maxBytes) =>
+        ReadAllBytesLimited(root, path, maxBytes) is { } bytes ? Decode(bytes) : null;
+
+    /// <summary>
+    /// Reads a file outside any trusted root (another program's manifest, say) as untrusted text: not
+    /// through a link at its end, at most <paramref name="maxBytes"/>. Folders on the way are not checked.
+    /// </summary>
+    public static string ReadUntrustedText(string path, long maxBytes)
     {
-        var bytes = ReadAllBytesLimited(root, path, maxBytes);
-        if (bytes is null) return null;
-        using var r = new StreamReader(new MemoryStream(bytes), Utf8NoBom, detectEncodingFromByteOrderMarks: true);
-        return r.ReadToEnd();
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        path = Path.GetFullPath(path);
+        FileStream fs;
+        if (OperatingSystem.IsWindows())
+        {
+            var h = WindowsFiles.OpenNoFollow(path, WindowsFiles.GenericRead, out var missing);
+            if (missing) { h.Dispose(); throw new FileNotFoundException($"{path} doesn't exist.", path); }
+            fs = Checked(h, path, maxBytes, hardLinks: false);
+        }
+        else
+        {
+            CheckPortableFile(path, maxBytes);
+            fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        }
+        using (fs) return Decode(ReadLimited(fs, maxBytes));
     }
 
     /// <summary>
@@ -131,38 +201,70 @@ public static class SafeFile
     /// </summary>
     public static string? MoveAside(string root, string path, string tag)
     {
-        if (tag.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || tag.Contains('.', StringComparison.Ordinal))
+        if (tag.Length == 0 || tag.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || tag.Contains('.', StringComparison.Ordinal))
             throw new ArgumentException("Invalid tag.", nameof(tag));
         var (rootFull, folder, name) = Split(root, path);
         using var guard = FolderGuard.Open(rootFull, folder, create: false);
         if (guard is null) return null;
-        var source = Path.Combine(folder, name);
-        if (!Exists(source)) return null;
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
-        for (var i = 0; i < 100; i++)
+        string NameFor(int i) => $"{name}.{tag}-{stamp}{(i == 0 ? "" : "-" + i)}";
+
+        if (OperatingSystem.IsWindows())
         {
-            var dest = Path.Combine(folder, $"{name}.{tag}-{stamp}{(i == 0 ? "" : "-" + i)}");
-            if (Exists(dest)) continue;
-            try { File.Move(source, dest, overwrite: false); return dest; }
-            catch (IOException) when (Exists(dest)) { /* lost a race for that name: try the next */ }
+            using var h = WindowsFiles.OpenChild(guard.Handle, name, Path.Combine(folder, name),
+                WindowsFiles.Delete | WindowsFiles.FileReadAttributes, WindowsFiles.ShareAll, WindowsFiles.FileOpen, 0);
+            if (h is null) return null;
+            for (var i = 0; i < 100; i++)
+            {
+                try
+                {
+                    WindowsFiles.Rename(h, guard.Handle, NameFor(i), replace: false, Path.Combine(folder, name));
+                    return Path.Combine(folder, NameFor(i));
+                }
+                catch (IOException e) when (e.HResult == WindowsFiles.AlreadyExistsHResult) { /* taken: try the next */ }
+            }
+        }
+        else
+        {
+            var source = Path.Combine(folder, name);
+            if (!Exists(source)) return null;
+            for (var i = 0; i < 100; i++)
+            {
+                var dest = Path.Combine(folder, NameFor(i));
+                if (Exists(dest)) continue;
+                try { File.Move(source, dest, overwrite: false); return dest; }
+                catch (IOException) when (Exists(dest)) { /* lost a race for that name: try the next */ }
+            }
         }
         throw new IOException($"Couldn't find a free name to set {name} aside.");
     }
 
     /// <summary>
     /// Deletes <paramref name="path"/> (inside <paramref name="root"/>) if it exists. A link is deleted
-    /// itself, never what it points to. Returns whether something was deleted.
+    /// itself, never what it points to; a real folder is refused. Returns whether something was deleted.
     /// </summary>
     public static bool Delete(string root, string path)
     {
         var (rootFull, folder, name) = Split(root, path);
         using var guard = FolderGuard.Open(rootFull, folder, create: false);
         if (guard is null) return false;
-        var target = Path.Combine(folder, name);
-        if (!Exists(target)) return false;
-        if (Directory.Exists(target) && !IsReparsePoint(target)) throw new IOException($"{name} is a folder.");
-        if (Directory.Exists(target)) Directory.Delete(target); // a junction or directory symlink: removes the link only
-        else File.Delete(target);
+        var full = Path.Combine(folder, name);
+        if (OperatingSystem.IsWindows())
+        {
+            using var h = WindowsFiles.OpenChild(guard.Handle, name, full,
+                WindowsFiles.Delete | WindowsFiles.FileReadAttributes, WindowsFiles.ShareAll, WindowsFiles.FileOpen, 0);
+            if (h is null) return false;
+            var info = WindowsFiles.Info(h, full);
+            if (info.IsDirectory && !info.IsReparsePoint) throw new IOException($"{name} is a folder.");
+            WindowsFiles.DeleteOpen(h, full);
+            return true;
+        }
+        if (!Exists(full)) return false;
+        var attributes = File.GetAttributes(full);
+        var isLink = attributes.HasFlag(FileAttributes.ReparsePoint) || new FileInfo(full).LinkTarget is not null;
+        if (attributes.HasFlag(FileAttributes.Directory) && !isLink) throw new IOException($"{name} is a folder.");
+        if (attributes.HasFlag(FileAttributes.Directory)) Directory.Delete(full);
+        else File.Delete(full);
         return true;
     }
 
@@ -175,17 +277,73 @@ public static class SafeFile
         using var _ = FolderGuard.Open(rootFull, full, create: true);
     }
 
+    // ---- helpers ----
+
+    [SupportedOSPlatform("windows")]
+    static void CheckChild(FolderGuard guard, string name)
+    {
+        var full = Path.Combine(guard.Path, name);
+        using var h = WindowsFiles.OpenChild(guard.Handle, name, full, WindowsFiles.FileReadAttributes, WindowsFiles.ShareAll, WindowsFiles.FileOpen, 0);
+        if (h is not null) CheckInfo(WindowsFiles.Info(h, full), maxBytes: null, hardLinks: true);
+    }
+
+    /// <summary>Checks the open handle and wraps it in a stream; disposes it if the check fails.</summary>
+    [SupportedOSPlatform("windows")]
+    static FileStream Checked(SafeFileHandle h, string path, long maxBytes, bool hardLinks)
+    {
+        try
+        {
+            CheckInfo(WindowsFiles.Info(h, path), maxBytes, hardLinks);
+            return new FileStream(h, FileAccess.Read);
+        }
+        catch
+        {
+            h.Dispose();
+            throw;
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    static void CheckInfo(WindowsFiles.FileInfo info, long? maxBytes, bool hardLinks)
+    {
+        var name = Path.GetFileName(info.Path);
+        if (info.IsReparsePoint) throw new SafeFileException(SafeFileProblem.FileIsLink, $"{name} is a link to another file, so it was left alone.");
+        if (info.IsDirectory) throw new IOException($"{name} is a folder.");
+        if (hardLinks && info.Links > 1) throw new SafeFileException(SafeFileProblem.HardLinked, $"{name} is hard-linked to another file, so it was left alone.");
+        if (maxBytes is { } max && info.Length > max) throw TooLarge(max);
+    }
+
+    /// <summary>Portable fallback: the same checks by path (no hard-link count).</summary>
+    static void CheckPortableFile(string path, long? maxBytes)
+    {
+        if (!Exists(path)) return;
+        var info = new FileInfo(path);
+        if (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null)
+            throw new SafeFileException(SafeFileProblem.FileIsLink, $"{info.Name} is a link to another file, so it was left alone.");
+        if (info.Attributes.HasFlag(FileAttributes.Directory)) throw new IOException($"{info.Name} is a folder.");
+        if (maxBytes is { } max && info.Length > max) throw TooLarge(max);
+    }
+
+    /// <summary>Reads at most <paramref name="maxBytes"/> + 1 bytes: the size was checked, but the file can still grow.</summary>
+    static byte[] ReadLimited(FileStream fs, long maxBytes)
+    {
+        var buffer = new byte[Math.Min(fs.Length, maxBytes) + 1];
+        int total = 0, n;
+        while (total < buffer.Length && (n = fs.Read(buffer, total, buffer.Length - total)) > 0) total += n;
+        if (total > maxBytes) throw TooLarge(maxBytes);
+        return buffer[..total];
+    }
+
+    static string Decode(byte[] bytes)
+    {
+        using var r = new StreamReader(new MemoryStream(bytes), Utf8NoBom, detectEncodingFromByteOrderMarks: true);
+        return r.ReadToEnd();
+    }
+
     /// <summary>Whether <paramref name="path"/> exists as a file, folder or link (dangling links count).</summary>
     static bool Exists(string path)
     {
         try { File.GetAttributes(path); return true; } // doesn't follow a final link, so a dangling one counts
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-    }
-
-    static bool IsReparsePoint(string path)
-    {
-        try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
     }
@@ -219,51 +377,4 @@ public static class SafeFile
 
     internal static SafeFileException TooLarge(long maxBytes) =>
         new(SafeFileProblem.TooLarge, $"The file is too large (limit {Math.Max(1, maxBytes / 1024)} KB).");
-
-    /// <summary>Throws if an existing <paramref name="path"/> is a link, a folder, hard-linked or (if given) too large.</summary>
-    static void CheckExistingFile(string path, long? maxBytes)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            using var h = WindowsFiles.OpenNoFollow(path, WindowsFiles.FileReadAttributes, out var missing);
-            if (missing) return;
-            CheckInfo(WindowsFiles.Info(h, path), maxBytes);
-            return;
-        }
-        var info = new FileInfo(path);
-        if (!Exists(path)) return;
-        if (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null)
-            throw new SafeFileException(SafeFileProblem.FileIsLink, $"{info.Name} is a link to another file, so it was left alone.");
-        if (info.Attributes.HasFlag(FileAttributes.Directory)) throw new IOException($"{info.Name} is a folder.");
-        if (maxBytes is { } max && info.Length > max) throw TooLarge(max);
-    }
-
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    static void CheckInfo(WindowsFiles.FileInfo info, long? maxBytes)
-    {
-        var name = Path.GetFileName(info.Path);
-        if (info.IsReparsePoint) throw new SafeFileException(SafeFileProblem.FileIsLink, $"{name} is a link to another file, so it was left alone.");
-        if (info.IsDirectory) throw new IOException($"{name} is a folder.");
-        if (info.Links > 1) throw new SafeFileException(SafeFileProblem.HardLinked, $"{name} is hard-linked to another file, so it was left alone.");
-        if (maxBytes is { } max && info.Length > max) throw TooLarge(max);
-    }
-
-    /// <summary>Opens an existing file for reading after checking it on the same handle; null if missing.</summary>
-    static FileStream? OpenCheckedForRead(string path, long maxBytes)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            var h = WindowsFiles.OpenNoFollow(path, WindowsFiles.GenericRead, out var missing);
-            if (missing) { h.Dispose(); return null; }
-            try
-            {
-                CheckInfo(WindowsFiles.Info(h, path), maxBytes);
-                return new FileStream(h, FileAccess.Read);
-            }
-            catch { h.Dispose(); throw; }
-        }
-        if (!Exists(path)) return null;
-        CheckExistingFile(path, maxBytes);
-        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-    }
 }

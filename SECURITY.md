@@ -74,15 +74,18 @@ Only the latest release gets security fixes.
 - **Files in user-writable folders are handled as hostile.** Settings and user themes are per-user
   state and stay in `%APPDATA%\ObsoHwAssistant`, which any program running as the user can change
   while the app runs elevated. Every read, write, rename and delete there goes through `SafeFile`: no
-  junction or symbolic link anywhere from `%APPDATA%` (and above it) down to the file, folders held
-  open against renaming during the operation, no writing over a link or a hard-linked file, writes
-  through a new random temp file that is flushed and then moved into place, and size-capped reads.
-  `settings.json` is read up to 1 MB with a limited JSON depth; a file that can't be used is renamed
-  aside, never deleted, and defaults are used. Machine-wide state the app writes (the fan-control
-  marker, the startup task's XML while it is registered) lives in `%ProgramData%\ObsoHwAssistant`
-  with an explicit admin-only ACL, and a folder of that name created by another account is refused.
-  See `docs/architecture.md`, "Where files live", including the known limit that the user can
-  redirect `%APPDATA%` itself.
+  junction or symbolic link anywhere from `%APPDATA%` (and above it) down to the file, the root's real
+  location checked on its handle, folders held open against renaming during the operation, and
+  every file created, opened, renamed and deleted relative to the held folder's handle rather than
+  by path, so a folder turned into a junction mid-operation redirects nothing. No writing over a link
+  or a hard-linked file, writes through a new random temp file that is flushed and then renamed into
+  place, and size-capped reads. `settings.json` is read up to 1 MB with a limited JSON depth; a file
+  that can't be used is renamed aside, never deleted, and defaults are used; one that couldn't be
+  opened is renamed aside before the first save. The fan-control marker, which is machine-wide, lives
+  in `%ProgramData%\ObsoHwAssistant` with an explicit admin-only ACL; anything else of that name is
+  renamed aside and the folder made again. The startup task is registered through the Task Scheduler
+  API from a string, with no file on disk. See `docs/architecture.md`, "Where files live", including
+  the known limit that the user can redirect `%APPDATA%` itself.
 - **Dependencies** are audited on every build (NuGet audit fails the build on known-vulnerable
   packages) and kept current by Dependabot. CI actions are pinned to commit SHAs.
 - **Code scanning** with CodeQL runs on every pull request and weekly.
