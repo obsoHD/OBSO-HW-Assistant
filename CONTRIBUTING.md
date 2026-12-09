@@ -2,9 +2,19 @@
 
 Thanks for your interest in OBSO HW Assistant!
 
-> **The license isn't final yet** (see [#7](https://github.com/obsoHD/OBSO-HW-Assistant/issues/7)).
-> Until it is, please open issues and discussions, but hold off on code pull requests: we may need
-> a contributor agreement first, and we don't want your work stuck.
+## License and contributor terms
+
+The project is licensed under [PolyForm Noncommercial 1.0.0](LICENSE.md): free for noncommercial
+use, and only OBSO Digital s.r.o. may license it commercially.
+
+So that this stays possible, **by opening a pull request you agree that**:
+
+- you wrote the contribution yourself, or otherwise have the right to submit it;
+- OBSO Digital s.r.o. may use, change, relicense and distribute your contribution under any terms,
+  including commercial ones, alongside the rest of the project;
+- you keep the copyright in your contribution and can use it elsewhere as you like.
+
+If you can't agree to that, please open an issue describing the change instead.
 
 ## Ways to help now
 

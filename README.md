@@ -138,9 +138,16 @@ and with CodeQL. Report vulnerabilities privately; see [SECURITY.md](SECURITY.md
 
 ## License
 
-The license hasn't been chosen yet ([#7](https://github.com/obsoHD/OBSO-HW-Assistant/issues/7)).
-Until it is, all rights are reserved: you're welcome to read the code and open issues, but please
-don't redistribute it.
+**[PolyForm Noncommercial 1.0.0](LICENSE.md).** In plain words:
+
+- ✅ Use it, study it, change it and share it for **personal and other noncommercial** purposes.
+  Charities, schools and public institutions can use it too.
+- ❌ **No commercial use**: you may not sell it, bundle it into a paid product, or use it to run a
+  business, without a separate license from OBSO Digital s.r.o.
+
+Want to use it commercially? Contact OBSO Digital through
+[GitHub](https://github.com/obsoHD). Third-party components keep their own licenses; see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 The OBSO name and logo belong to OBSO Digital s.r.o. and aren't covered by any code license.
 
