@@ -85,11 +85,12 @@ First wave of native drivers:
 
 | Device | Connection | Status |
 |---|---|---|
-| Corsair iCUE LINK System Hub (LINK fans, ARGB adapters) | USB `1B1C:0C3F` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9) |
-| ASUS Aura USB controller (AULA3: board LEDs, ARGB and 12 V headers) | USB `0B05:1939` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/10) |
-| Razer BlackWidow V4 keyboard | USB `1532:0287` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/11) |
-| Razer Basilisk V3 mouse | USB `1532:0099` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/12) |
-| Gainward GeForce RTX 5080 Phoenix card lighting | GPU I²C `0x49` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/13) |
+| Corsair iCUE LINK System Hub (LINK fans, ARGB adapters) | USB `1B1C:0C3F` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9) |
+| ASUS Aura USB controller (AULA3: board LEDs, ARGB and 12 V headers) | USB `0B05:1939` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/10) |
+| Razer BlackWidow V4 keyboard | USB `1532:0287` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/11) |
+| Razer Basilisk V3 mouse | USB `1532:0099` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/12) |
+| Gainward GeForce RTX 5080 Phoenix card lighting | GPU I²C `0x49` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/13) |
+| Gigabyte GeForce RTX 3060 Ti (Gaming OC, Eagle, Vision, Aorus families) | GPU I²C | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/30) |
 
 How we know what to send: [docs/research/signalrgb.md](docs/research/signalrgb.md) has the protocol
 notes for these devices, and why SignalRGB itself is so heavy.

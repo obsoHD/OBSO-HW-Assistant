@@ -11,8 +11,8 @@ public static class BuiltInDrivers
 {
     public static IReadOnlyList<IDeviceDriver> Create(IHidHost hid, II2cHost? i2c) =>
     [
+        // One line per protocol.
         new Razer.RazerDriver(hid),
-        // Drivers are added here as their protocols land.
         new Asus.AuraUsbDriver(hid),
         new Gpu.PnyGpuDriver(i2c),
         new Gpu.GigabyteVisionDriver(i2c),
