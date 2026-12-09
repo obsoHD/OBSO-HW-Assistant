@@ -172,10 +172,19 @@ public partial class MainWindow : Window
         SideGameText.Visibility = _app.Game != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    // Keep the page from jumping when a focused control asks to be brought into view
-    protected override void OnPreviewGotKeyboardFocus(System.Windows.Input.KeyboardFocusChangedEventArgs e)
+    // Keep the page from jumping when a click focuses a toggle or option that is partly scrolled out
+    // of view. Keyboard focus still scrolls the control into view, and it can still take focus (Tab,
+    // Space, arrow keys): cancelling the focus itself would make these controls unreachable.
+    static MainWindow()
     {
-        base.OnPreviewGotKeyboardFocus(e);
-        if (e.NewFocus is RadioButton or CheckBox) e.Handled = true;
+        var handler = new System.Windows.RequestBringIntoViewEventHandler(OnToggleWantsIntoView);
+        EventManager.RegisterClassHandler(typeof(RadioButton), RequestBringIntoViewEvent, handler);
+        EventManager.RegisterClassHandler(typeof(CheckBox), RequestBringIntoViewEvent, handler);
+    }
+
+    static void OnToggleWantsIntoView(object sender, System.Windows.RequestBringIntoViewEventArgs e)
+    {
+        if (e.TargetObject == sender && System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
+            e.Handled = true;
     }
 }
