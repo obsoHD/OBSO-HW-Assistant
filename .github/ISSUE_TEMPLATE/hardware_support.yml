@@ -1,0 +1,30 @@
+name: Hardware support request
+description: Ask for a device to be supported (lighting, fans, sensors)
+labels: [hardware]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: "Corsair iCUE LINK System Hub"
+    validations:
+      required: true
+  - type: input
+    id: ids
+    attributes:
+      label: Hardware ids
+      description: Device Manager → the device → Details → Hardware Ids. The VID_xxxx&PID_xxxx part is enough.
+      placeholder: "USB\\VID_1B1C&PID_0C3F"
+    validations:
+      required: true
+  - type: dropdown
+    id: features
+    attributes:
+      label: What should work?
+      multiple: true
+      options: [Lighting, Fan speed / control, Sensors, Other]
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Firmware version, which software controls it today, links to protocol notes.

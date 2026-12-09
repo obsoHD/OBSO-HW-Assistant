@@ -1,0 +1,57 @@
+# Contributing
+
+Thanks for your interest in OBSO HW Assistant!
+
+> **The license isn't final yet** (see [#7](https://github.com/obsoHD/OBSO-HW-Assistant/issues/7)).
+> Until it is, please open issues and discussions, but hold off on code pull requests: we may need
+> a contributor agreement first, and we don't want your work stuck.
+
+## Ways to help now
+
+- **Report bugs** with the bug template: Windows version, hardware, what you did, what happened.
+- **Request hardware support** with the hardware template. USB vendor and product ids
+  (Device Manager → device → Details → Hardware Ids) are the most useful thing you can give us.
+- **Make themes.** A theme is a small JSON file; see [docs/themes.md](docs/themes.md). Share it in an
+  issue, or attach it to a hardware or feature discussion.
+
+## Development
+
+Requirements: Windows 10/11, the [.NET 10 SDK](https://dotnet.microsoft.com/download), and for
+sensors the PawnIO driver (installed by [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)).
+
+```powershell
+dotnet build ObsoHwAssistant.slnx
+dotnet test ObsoHwAssistant.slnx
+```
+
+The app needs administrator rights for sensors and power settings. To try the UI without them, run
+the debug build as invoker; sensor tiles will show "–":
+
+```powershell
+$env:__COMPAT_LAYER = 'RunAsInvoker'; .\src\ObsoHwAssistant\bin\Debug\net10.0-windows\win-x64\ObsoHwAssistant.exe
+```
+
+Read [docs/architecture.md](docs/architecture.md) before adding a feature or a driver.
+
+## How work flows
+
+1. Every change starts from an **issue** that says what and why.
+2. Work happens on a **branch** named `feat/…`, `fix/…` or `docs/…`.
+3. Open a **pull request** that links the issue (`Closes #12`). CI must pass: build with warnings as
+   errors, tests, secret scan and CodeQL.
+4. Squash or rebase merge into `main`; `main` always builds.
+
+### Rules that keep the project safe
+
+- Never commit secrets, real settings files, logs or dumps. The secret scan will fail the build.
+- No runtime loading of external code. Drivers and effects are compiled in.
+- Don't copy code from projects whose license we can't take (for example GPL-2.0-only projects
+  such as OpenRGB). Protocol knowledge is fine; implementations must be our own.
+- Device drivers must identify a device before writing to it, and hand control back on exit.
+- Anything parsed from outside (themes, downloads, device replies) is validated with size limits.
+
+### Style
+
+- Follow `.editorconfig`; the build runs the .NET analyzers.
+- Comments explain *why*, not *what*.
+- UI text is short, plain and specific.
