@@ -4,7 +4,7 @@
   "vendor": "Gainward",
   "product": "GeForce RTX 5080 Phoenix",
   "kind": "gpu",
-  "support": "planned",
+  "support": "preview",
   "protocol": "gpu-i2c-pny",
   "match": {
     "pci": [

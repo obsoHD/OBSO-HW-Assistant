@@ -14,7 +14,10 @@ public static class BuiltInDrivers
         new Razer.RazerDriver(hid),
         // Drivers are added here as their protocols land.
         new Asus.AuraUsbDriver(hid),
+        new Gpu.PnyGpuDriver(i2c),
+        new Gpu.GigabyteVisionDriver(i2c),
+        new Gpu.GigabyteMasterDriver(i2c),
     ];
 
-    public static DriverRegistry CreateRegistry() => new(Create(new HidSharpHost(), null));
+    public static DriverRegistry CreateRegistry() => new(Create(new HidSharpHost(), new Nvidia.NvApiI2cHost()));
 }
