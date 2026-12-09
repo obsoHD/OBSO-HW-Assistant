@@ -89,7 +89,10 @@ First wave of native drivers:
 | ASUS Aura USB controller (AULA3: board LEDs, ARGB and 12 V headers) | USB `0B05:1939` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/10) |
 | Razer BlackWidow V4 keyboard | USB `1532:0287` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/11) |
 | Razer Basilisk V3 mouse | USB `1532:0099` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/12) |
-| NVIDIA GeForce RTX 50 card lighting | GPU I²C | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/13) |
+| Gainward GeForce RTX 5080 Phoenix card lighting | GPU I²C `0x49` | 🛠 [Planned](https://github.com/obsoHD/OBSO-HW-Assistant/issues/13) |
+
+How we know what to send: [docs/research/signalrgb.md](docs/research/signalrgb.md) has the protocol
+notes for these devices, and why SignalRGB itself is so heavy.
 
 Want your device supported? Open a [hardware support request](https://github.com/obsoHD/OBSO-HW-Assistant/issues/new?template=hardware_support.yml)
 with its hardware ids.
