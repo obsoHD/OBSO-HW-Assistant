@@ -126,7 +126,14 @@ public sealed class LightingEngine : IDisposable
 
     /// <summary>Starts painting a device. Its zone buffers are allocated here, once.</summary>
     /// <exception cref="ObjectDisposedException">The engine was disposed.</exception>
-    public void Attach(ILightingDevice device)
+    public void Attach(ILightingDevice device) => Attach(device, 1);
+
+    /// <summary>
+    /// Starts painting a device at its own brightness (0..1, see <see cref="SetDeviceBrightness"/>),
+    /// so its first frame is already at that brightness.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The engine was disposed.</exception>
+    public void Attach(ILightingDevice device, double brightness)
     {
         ArgumentNullException.ThrowIfNull(device);
         var buffers = device.Zones.Select(z => new Rgb[Math.Max(0, z.LedCount)]).ToArray();
@@ -134,7 +141,7 @@ public sealed class LightingEngine : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_slots.Any(s => ReferenceEquals(s.Device, device))) return;
-            _slots = [.. _slots, new Slot(device, buffers)];
+            _slots = [.. _slots, new Slot(device, buffers) { Brightness = Math.Clamp(double.IsNaN(brightness) ? 1 : brightness, 0, 1) }];
             if (_thread is null)
             {
                 _thread = new Thread(Loop) { IsBackground = true, Name = "OBSO lighting", Priority = ThreadPriority.BelowNormal };

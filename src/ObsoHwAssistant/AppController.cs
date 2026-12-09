@@ -150,6 +150,16 @@ public sealed class AppController : IDisposable
     public void SettingsEdited(bool affectsGames = false)
     {
         if (affectsGames && !Settings.AutoGamePower) Cpu.ForgetRestore();
+        SaveSoon();
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Saves the settings a moment from now, without raising <see cref="Changed"/>: for edits that
+    /// nothing else displays and that can come in quick bursts (a slider drag, moving the window).
+    /// </summary>
+    public void SaveSoon()
+    {
         _saveDebounce ??= new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Background, (_, _) =>
         {
             _saveDebounce!.Stop();
@@ -158,7 +168,6 @@ public sealed class AppController : IDisposable
         }, _ui);
         _saveDebounce.Stop();
         _saveDebounce.Start();
-        Changed?.Invoke();
     }
 
     void SaveSettings()
