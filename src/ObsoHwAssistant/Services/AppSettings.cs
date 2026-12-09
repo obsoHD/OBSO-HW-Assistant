@@ -194,14 +194,17 @@ public sealed class FanSettings
 public static class FanControlMarker
 {
     const string FileName = "fan-control.active";
-    static string FilePath => Path.Combine(MachineState.Folder, FileName);
     static string LegacyFilePath => Path.Combine(AppSettings.Folder, FileName);
 
+    /// <summary>
+    /// Whether a marker is there. The machine folder is checked (and an untrusted one set aside) first, so a
+    /// marker counts only if an administrator could have written it; a legacy %APPDATA% marker always counts.
+    /// </summary>
     public static bool Exists
     {
         get
         {
-            try { return File.Exists(FilePath) || File.Exists(LegacyFilePath); }
+            try { return File.Exists(Path.Combine(MachineState.EnsureFolder(), FileName)) || File.Exists(LegacyFilePath); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; } // can't tell: assume the worst
         }
     }
@@ -225,14 +228,15 @@ public static class FanControlMarker
     /// <summary>Deletes the marker, and one left in %APPDATA% by an older version (a link is deleted itself, never its target).</summary>
     public static void Clear()
     {
-        SafeFile.Delete(MachineState.Root, FilePath);
+        SafeFile.Delete(MachineState.Root, Path.Combine(MachineState.EnsureFolder(), FileName));
         if (AppSettings.Root is { Length: > 0 } appData) SafeFile.Delete(appData, LegacyFilePath);
     }
 }
 
 /// <summary>
 /// Machine-wide state that the elevated app writes: <c>%ProgramData%\ObsoHwAssistant</c>, created with an
-/// explicit ACL (Administrators and SYSTEM full control, Users read) and used only if no one else made it.
+/// explicit ACL (Administrators and SYSTEM full control, Users read); a folder of that name someone else
+/// made is renamed aside, never used.
 /// Per-user settings stay in %APPDATA% (see docs/architecture.md, "Where files live").
 /// </summary>
 public static class MachineState
@@ -241,7 +245,10 @@ public static class MachineState
     public static string Root => Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
     public static string Folder => Path.Combine(Root, "ObsoHwAssistant");
 
-    /// <summary>Creates the folder admin-only, or checks an existing one; returns its path. Throws <see cref="IOException"/> if it can't be trusted.</summary>
+    /// <summary>
+    /// Creates the folder admin-only, or checks an existing one (one that can't be trusted is renamed aside and
+    /// made again); returns its path. Throws <see cref="IOException"/> if no trusted folder can be made.
+    /// </summary>
     public static string EnsureFolder() => AdminOnlyFolder.Ensure(Root, "ObsoHwAssistant");
 }
 
@@ -344,8 +351,12 @@ public sealed class AppSettings
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // In use, access denied, a link in the folder path: leave the file alone and run on defaults
+            // In use, access denied, a link in the folder path: leave the file alone and run on defaults,
+            // and don't let the first save write those defaults over it
             System.Diagnostics.Trace.TraceWarning("Couldn't read the settings: {0}", e.Message);
+            var d = Defaults();
+            d.LoadFailed = true;
+            return d;
         }
         catch (Exception e)
         {
@@ -372,7 +383,22 @@ public sealed class AppSettings
     /// <summary>
     /// Saves through <see cref="SafeFile.WriteAllTextAtomic(string, string, string)"/>: no links in the folder path, a
     /// new random temp file flushed to disk and then moved over settings.json, so a crash mid-save can't leave a
-    /// half-written file and a planted link can't redirect the write.
+    /// half-written file and a planted link can't redirect the write. If the file couldn't be read at start
+    /// (<see cref="LoadFailed"/>), it is first renamed aside (settings.json.unread-&lt;time&gt;), so these settings
+    /// never replace ones the app never saw; if that fails, nothing is saved.
     /// </summary>
-    public void Save() => SafeFile.WriteAllTextAtomic(Root, FilePath, JsonSerializer.Serialize(this, Json));
+    public void Save()
+    {
+        if (LoadFailed)
+        {
+            if (SafeFile.MoveAside(Root, FilePath, "unread") is { } kept)
+                System.Diagnostics.Trace.TraceWarning("Settings that couldn't be read at start were kept as {0}.", kept);
+            LoadFailed = false;
+        }
+        SafeFile.WriteAllTextAtomic(Root, FilePath, JsonSerializer.Serialize(this, Json));
+    }
+
+    /// <summary>The settings file was there but couldn't be read (in use, access denied, a link on the way): these are defaults.</summary>
+    [JsonIgnore]
+    public bool LoadFailed { get; private set; }
 }
