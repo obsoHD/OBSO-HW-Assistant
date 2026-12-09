@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Obso.HwAssistant.Sdk.Fans;
 
 namespace ObsoHwAssistant.Services;
 
@@ -107,6 +108,40 @@ public sealed class LightingSettings
     public bool AllowUntestedDrivers { get; set; }
 }
 
+/// <summary>One point of a custom fan curve.</summary>
+public sealed class FanPointSetting
+{
+    public double Celsius { get; set; }
+    public double Duty { get; set; }
+}
+
+/// <summary>How one fan is driven. Fans without an entry (or with Controlled off) stay on BIOS/hub control.</summary>
+public sealed class FanChannelSettings
+{
+    /// <summary>"mb:&lt;LibreHardwareMonitor control id&gt;" or "hub:&lt;device id&gt;:&lt;fan index&gt;".</summary>
+    public string Id { get; set; } = "";
+    /// <summary>The user switched this fan to "OBSO controls". Off by default.</summary>
+    public bool Controlled { get; set; }
+    /// <summary>Temperature the curve follows: "cpu.temp", "gpu.temp", a motherboard sensor id or a hub probe.</summary>
+    public string Source { get; set; } = "cpu.temp";
+    public FanPreset Preset { get; set; } = FanPreset.Balanced;
+    /// <summary>Points for <see cref="FanPreset.Custom"/>.</summary>
+    public List<FanPointSetting> Custom { get; set; } = [];
+
+    /// <summary>The curve to run: the preset, or the custom points if they make a valid curve (else Balanced).</summary>
+    public FanCurve Curve()
+    {
+        if (Preset != FanPreset.Custom) return FanPresets.For(Preset);
+        try { return new FanCurve(Custom.Select(p => new FanCurvePoint(p.Celsius, p.Duty))); }
+        catch (FanCurveException) { return FanPresets.Balanced; }
+    }
+}
+
+public sealed class FanSettings
+{
+    public List<FanChannelSettings> Channels { get; set; } = [];
+}
+
 public sealed class AppSettings
 {
     /// <summary>Feature on/off by module id. Missing entries use the module's default.</summary>
@@ -117,6 +152,7 @@ public sealed class AppSettings
     public DiscordSettings Discord { get; set; } = new();
     public MonitoringSettings Monitoring { get; set; } = new();
     public LightingSettings Lighting { get; set; } = new();
+    public FanSettings Fans { get; set; } = new();
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ObsoHwAssistant");
     static string FilePath => Path.Combine(Folder, "settings.json");
@@ -147,6 +183,9 @@ public sealed class AppSettings
                 s.Discord ??= new(); s.Discord.Statuses ??= new();
                 s.Monitoring ??= new(); s.Monitoring.Tiles ??= MonitoringSettings.DefaultTiles();
                 s.Lighting ??= new();
+                s.Fans ??= new(); s.Fans.Channels ??= [];
+                s.Fans.Channels.RemoveAll(c => c is null || string.IsNullOrEmpty(c.Id));
+                foreach (var c in s.Fans.Channels) { c.Custom ??= []; c.Source ??= "cpu.temp"; c.Custom.RemoveAll(p => p is null); }
                 // Upgrading from CPU Mode: keep the features those users already had, which are
                 // opt-in extras for everyone else
                 if (s.Modules.Count == 0 && File.Exists(LegacyFilePath))

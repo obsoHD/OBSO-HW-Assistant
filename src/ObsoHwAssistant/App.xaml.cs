@@ -41,6 +41,10 @@ public partial class App : Application
         }) { IsBackground = true, Name = "show-listener" }.Start();
 
         _controller = new AppController();
+        // Whatever goes wrong, fans must not be left at a fixed speed: hand them back first
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => _controller?.Fans.EmergencyRestore();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => _controller?.Fans.EmergencyRestore();
+        DispatcherUnhandledException += (_, _) => _controller?.Fans.EmergencyRestore(); // not handled: the app still crashes
         _tray = new TrayIcon(_controller, ShowWindow);
         bool startHidden = e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
         if (!startHidden) ShowWindow();

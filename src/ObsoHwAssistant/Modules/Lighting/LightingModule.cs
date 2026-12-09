@@ -7,6 +7,12 @@ using ObsoHwAssistant.Core;
 
 namespace ObsoHwAssistant.Modules.Lighting;
 
+/// <summary>An open device that also drives fans (e.g. the Corsair iCUE LINK hub).</summary>
+/// <param name="DeviceId">Device database id.</param>
+/// <param name="Name">Name to show.</param>
+/// <param name="Fans">The open driver itself; the driver serialises access internally.</param>
+public sealed record FanHub(string DeviceId, string Name, IFanController Fans);
+
 /// <summary>What the app is doing with one detected device.</summary>
 public enum DeviceState { NoDriver, Off, Blocked, Lit, Failed }
 
@@ -60,6 +66,28 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     public EngineStats? Stats => _engine?.Stats;
     public event Action? DevicesChanged;
 
+    volatile FanHub[] _fanHubs = [];
+    /// <summary>
+    /// Open devices that drive fans, for the Fans module. Snapshot, safe to read from any thread;
+    /// rebuilt on the UI thread whenever a device is kept open or let go, always before its dispose is
+    /// queued, so fan control lets go first. Disposing a device hands its fans back to the device, and
+    /// calls on it then throw ObjectDisposedException.
+    /// </summary>
+    public IReadOnlyList<FanHub> FanHubs => _fanHubs;
+    /// <summary>Raised on the UI thread when <see cref="FanHubs"/> changes.</summary>
+    public event Action? FanHubsChanged;
+
+    /// <summary>UI thread: rebuilds <see cref="FanHubs"/> from the open devices and tells the Fans module if it changed.</summary>
+    void PublishFanHubs()
+    {
+        var hubs = _open.Where(p => p.Value is IFanController f && f.Fans.Count > 0)
+            .Select(p => new FanHub(p.Key, _openEntries.TryGetValue(p.Key, out var e) ? $"{e.Vendor} {e.Product}" : p.Value.Name, (IFanController)p.Value))
+            .ToArray();
+        if (hubs.Length == _fanHubs.Length && hubs.Zip(_fanHubs).All(z => ReferenceEquals(z.First.Fans, z.Second.Fans))) return;
+        _fanHubs = hubs;
+        FanHubsChanged?.Invoke();
+    }
+
     public LightingTheme? ActiveTheme => (Library.Find(App.Settings.Lighting.ActiveThemeId) ?? Library.Themes.FirstOrDefault())?.Theme;
 
     protected override void OnStart()
@@ -77,6 +105,9 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        // Fan control lets go of hub fans before any device is disposed
+        _fanHubs = [];
+        FanHubsChanged?.Invoke();
         var engine = _engine;
         _engine = null; // opens that finish from now on see this and dispose their device
         engine?.Dispose(); // stops the thread before the devices go away
@@ -197,6 +228,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
             _openEntries[id] = d.Entry;
             engine.Attach(device); // cheap: allocates zone buffers and wakes the engine thread
         }
+        PublishFanHubs();
         DevicesChanged?.Invoke();
     }
 
@@ -238,6 +270,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         CancelOpen(id);
         if (!_open.Remove(id, out var device)) return;
         _openEntries.Remove(id);
+        PublishFanHubs(); // before the dispose is queued, so fan control lets go first
         var engine = _engine;
         engine?.Remove(device);
         _worker.Post(() =>
@@ -311,6 +344,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
                 _open.Remove(id);
                 _openEntries.Remove(id);
                 _failed[id] = e.Message;
+                PublishFanHubs();
                 _worker.Post(() => DisposeQuietly(d));
             }
             DevicesChanged?.Invoke();
