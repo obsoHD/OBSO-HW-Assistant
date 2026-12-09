@@ -202,18 +202,30 @@ public partial class LightingPage : UserControl
             DeviceList.Children.Add(new TextBlock { Text = $"Couldn't list devices: {err}", Style = (Style)FindResource("Hint") });
         else if (Module.Devices.Count == 0)
             DeviceList.Children.Add(new TextBlock { Text = "No supported lighting devices found. Supported hardware is listed in the README.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        if (Module.Conflicts.Count > 0)
+        {
+            var banner = new StackPanel();
+            banner.Children.Add(new TextBlock { Text = "Other RGB software is running", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(255, 200, 80)) });
+            banner.Children.Add(new TextBlock { Text = "Two programs writing to the same device make it flicker, so devices they use are left alone until they're closed:", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
+            foreach (var c in Module.Conflicts)
+                banner.Children.Add(new TextBlock { Text = $"• {c.Name}: {c.Advice}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+            DeviceList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(0x33, 0x2b, 0x17)), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 14), Child = banner });
+        }
         foreach (var d in Module.Devices)
         {
+            var state = Module.StateOf(d, out var detail);
+            var (label, bg, fg) = state switch
+            {
+                DeviceState.Lit => ("LIT", Color.FromRgb(0x1d, 0x3b, 0x2c), Color.FromRgb(64, 214, 140)),
+                DeviceState.Blocked => ("IN USE ELSEWHERE", Color.FromRgb(0x40, 0x33, 0x14), Color.FromRgb(255, 200, 80)),
+                DeviceState.Failed => ("ERROR", Color.FromRgb(0x45, 0x1d, 0x1d), Color.FromRgb(255, 110, 110)),
+                _ => ("DRIVER PLANNED", Color.FromRgb(0x2d, 0x24, 0x45), Color.FromRgb(0xb5, 0x8c, 0xff)),
+            };
             var chip = new Border
             {
                 CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(d.Entry.Support == SupportLevel.Supported ? Color.FromRgb(0x1d, 0x3b, 0x2c) : Color.FromRgb(0x2d, 0x24, 0x45)),
-                Child = new TextBlock
-                {
-                    FontSize = 11, FontWeight = FontWeights.Bold,
-                    Text = d.Entry.Support switch { SupportLevel.Supported => "SUPPORTED", SupportLevel.Preview => "PREVIEW", _ => "DRIVER PLANNED" },
-                    Foreground = new SolidColorBrush(d.Entry.Support == SupportLevel.Supported ? Color.FromRgb(64, 214, 140) : Color.FromRgb(0xb5, 0x8c, 0xff)),
-                },
+                Background = new SolidColorBrush(bg),
+                Child = new TextBlock { FontSize = 11, FontWeight = FontWeights.Bold, Text = label, Foreground = new SolidColorBrush(fg) },
             };
             DockPanel.SetDock(chip, Dock.Right);
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
@@ -223,7 +235,7 @@ public partial class LightingPage : UserControl
                 Children =
                 {
                     new TextBlock { Text = $"{d.Entry.Vendor} {d.Entry.Product}", FontSize = 14, FontWeight = FontWeights.SemiBold },
-                    new TextBlock { Text = $"{d.Entry.Kind} · {d.Device.Id} · {d.Entry.Notes}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = $"{d.Entry.Kind} · {d.Device.Id} · {detail}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
                 },
             });
             DeviceList.Children.Add(row);

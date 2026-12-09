@@ -1,25 +1,41 @@
+using System.Diagnostics;
 using System.Windows;
+using Microsoft.Win32;
+using Obso.HwAssistant.Sdk.Devices;
 using Obso.HwAssistant.Sdk.Lighting;
 using ObsoHwAssistant.Core;
 
 namespace ObsoHwAssistant.Modules.Lighting;
 
+/// <summary>What the app is doing with one detected device.</summary>
+public enum DeviceState { NoDriver, Blocked, Lit, Failed }
+
 /// <summary>
-/// RGB lighting: themes, effects and (from v0.3) device drivers. Today it manages themes and shows
-/// which supported devices are plugged in; nothing is sent to hardware yet.
+/// RGB lighting: themes, effects, the lighting engine and device drivers. Devices with a driver are
+/// opened and painted by <see cref="LightingEngine"/>; devices another RGB program is using are left
+/// alone and the user is told which program to close.
 /// </summary>
 public sealed class LightingModule(AppController app) : AppModule(app)
 {
     public const string ModuleId = "lighting";
     public override string Id => ModuleId;
     public override string Name => "Lighting";
-    public override string Description => "RGB themes and effects for keyboard, mouse, fans, GPU and case lights. Device drivers are in development.";
+    public override string Description => "RGB themes and effects for keyboard, mouse, fans, GPU and case lights, without a heavyweight RGB suite.";
 
     LightingPage? _page;
+    LightingEngine? _engine;
+    readonly Dictionary<HardwareId, ILightingDevice> _open = [];
+    readonly Dictionary<HardwareId, string> _failed = [];
+    volatile IReadOnlyList<RgbApp> _conflicts = [];
+    IReadOnlyList<RgbApp> _shownConflicts = [];
+    int _ticks;
 
     public ThemeLibrary Library { get; } = new();
     public List<FoundDevice> Devices { get; private set; } = [];
     public string? ScanError { get; private set; }
+    /// <summary>Other RGB programs running right now.</summary>
+    public IReadOnlyList<RgbApp> Conflicts => _conflicts;
+    public EngineStats? Stats => _engine?.Stats;
     public event Action? DevicesChanged;
 
     public LightingTheme? ActiveTheme => (Library.Find(App.Settings.Lighting.ActiveThemeId) ?? Library.Themes.FirstOrDefault())?.Theme;
@@ -27,22 +43,127 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     protected override void OnStart()
     {
         try { Library.Load(); } catch (Exception e) { Library.Problems.Add(e.Message); }
+        _engine = new LightingEngine { Fps = Math.Clamp(App.Settings.Lighting.Fps, 10, 60) };
+        _engine.DeviceFailed += OnDeviceFailed;
+        _engine.SetTheme(ActiveTheme);
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
         _ = RescanAsync();
     }
 
-    protected override void OnStop() => Devices = [];
+    protected override void OnStop()
+    {
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        _engine?.Dispose(); // stops the thread before the devices go away
+        _engine = null;
+        CloseAll();
+        Devices = [];
+    }
 
     public async Task RescanAsync()
     {
-        try { Devices = await Task.Run(DeviceScanner.Scan); ScanError = null; }
+        try
+        {
+            _conflicts = await Task.Run(FindConflicts);
+            Devices = await Task.Run(DeviceScanner.Scan);
+            ScanError = null;
+        }
         catch (Exception e) { Devices = []; ScanError = e.Message; }
+        Connect();
         DevicesChanged?.Invoke();
+    }
+
+    /// <summary>Opens every detected device that has a driver and isn't in use by another RGB program.</summary>
+    void Connect()
+    {
+        if (_engine is null) return;
+        foreach (var d in Devices)
+        {
+            var id = d.Device.Id;
+            if (_open.ContainsKey(id) || _failed.ContainsKey(id) || DriverRegistry.For(id) is not { } driver) continue;
+            if (RgbConflicts.For(id, _conflicts).Count > 0) continue;
+            try
+            {
+                if (driver.Open(d.Device) is { } device) { _open[id] = device; _engine.Attach(device); }
+            }
+            catch (Exception e) { _failed[id] = e.Message; }
+        }
+    }
+
+    void CloseAll()
+    {
+        foreach (var d in _open.Values)
+            try { d.Dispose(); } catch (Exception) { /* closing is best effort; the driver returns the device to its own mode */ }
+        _open.Clear();
+    }
+
+    public DeviceState StateOf(FoundDevice d, out string detail)
+    {
+        var id = d.Device.Id;
+        if (_open.ContainsKey(id)) { detail = "Lit by OBSO HW Assistant."; return DeviceState.Lit; }
+        if (_failed.TryGetValue(id, out var err)) { detail = $"Stopped after errors: {err}"; return DeviceState.Failed; }
+        if (DriverRegistry.For(id) is null) { detail = d.Entry.Notes; return DeviceState.NoDriver; }
+        var blocking = RgbConflicts.For(id, _conflicts);
+        if (blocking.Count > 0) { detail = $"{string.Join(" and ", blocking.Select(b => b.Name))} is using it. {blocking[0].Advice}"; return DeviceState.Blocked; }
+        detail = d.Entry.Notes;
+        return DeviceState.NoDriver;
+    }
+
+    void OnDeviceFailed(ILightingDevice device, Exception e) =>
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            foreach (var (id, d) in _open.Where(p => ReferenceEquals(p.Value, device)).ToList())
+            {
+                _open.Remove(id);
+                _failed[id] = e.Message;
+                try { d.Dispose(); } catch (Exception) { /* already broken */ }
+            }
+            DevicesChanged?.Invoke();
+        });
+
+    void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend) _engine?.Pause(blackout: true);
+        else if (e.Mode == PowerModes.Resume) { _engine?.Resume(); Application.Current?.Dispatcher.BeginInvoke(() => _ = RescanAsync()); }
+    }
+
+    void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionLock && App.Settings.Lighting.OffWhenLocked) _engine?.Pause(blackout: true);
+        else if (e.Reason is SessionSwitchReason.SessionUnlock) _engine?.Resume();
+    }
+
+    static IReadOnlyList<RgbApp> FindConflicts()
+    {
+        var procs = Process.GetProcesses();
+        try { return RgbConflicts.Running(procs.Select(p => p.ProcessName)); }
+        finally { foreach (var p in procs) p.Dispose(); }
+    }
+
+    /// <summary>Every ~15 s, re-checks which RGB programs are running (worker thread).</summary>
+    public override void CollectInBackground()
+    {
+        if (_ticks++ % 5 == 0) _conflicts = FindConflicts();
+    }
+
+    public override void OnTick()
+    {
+        if (ActiveTheme is { } t) _engine?.SetSensor(SensorFor(t));
+        var now = _conflicts;
+        if (!now.SequenceEqual(_shownConflicts))
+        {
+            _shownConflicts = now;
+            Connect(); // a program was closed: devices it held are free now
+            DevicesChanged?.Invoke();
+        }
     }
 
     public void SetActive(string id)
     {
         App.Settings.Lighting.ActiveThemeId = id;
         App.SettingsEdited();
+        _engine?.SetTheme(ActiveTheme);
     }
 
     /// <summary>Current reading for a theme's sensor key, normalised to 0..1, or null.</summary>

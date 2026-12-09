@@ -1,0 +1,202 @@
+using System.Diagnostics;
+using Obso.HwAssistant.Sdk.Devices;
+
+namespace Obso.HwAssistant.Sdk.Lighting;
+
+/// <summary>Live numbers from the engine, for the UI and the soak test.</summary>
+public readonly record struct EngineStats(long Frames, double LastFrameMs, double MaxFrameMs, int Devices, bool Paused);
+
+/// <summary>
+/// Drives every open lighting device from one background thread.
+/// <list type="bullet">
+/// <item>Each zone is rendered into a buffer allocated once, when its device is attached, so a frame
+/// allocates nothing. Memory stays flat no matter how long it runs.</item>
+/// <item>Animated themes run at <see cref="Fps"/>; still ones (static, sensor) are refreshed twice a second.</item>
+/// <item>No devices, no thread: an idle engine costs nothing.</item>
+/// <item>A device that keeps failing is dropped and reported through <see cref="DeviceFailed"/>
+/// (raised on the engine thread) instead of stalling the others.</item>
+/// </list>
+/// Devices are disposed by whoever opened them, not by the engine.
+/// </summary>
+public sealed class LightingEngine : IDisposable
+{
+    /// <summary>Consecutive failed frames before a device is dropped (about a second at 30 fps).</summary>
+    public const int MaxFailures = 30;
+    const double StillInterval = 0.5;
+
+    sealed class Slot(ILightingDevice device, Rgb[][] buffers)
+    {
+        public readonly ILightingDevice Device = device;
+        public readonly Rgb[][] Buffers = buffers;
+        public int Failures;
+    }
+
+    readonly object _gate = new();
+    readonly Stopwatch _clock = Stopwatch.StartNew();
+    readonly AutoResetEvent _wake = new(false);
+    Slot[] _slots = []; // copy-on-write: the engine thread reads a snapshot
+    Thread? _thread;
+    volatile bool _stop;
+
+    volatile LightingTheme? _theme;
+    long _sensorBits = BitConverter.DoubleToInt64Bits(double.NaN); // NaN = no reading
+    volatile bool _paused;
+    volatile bool _blackoutPending;
+    double _master = 1;
+    int _fps = 30;
+
+    long _frames;
+    double _lastMs, _maxMs;
+
+    /// <summary>Frames per second for animated themes, 1..60.</summary>
+    public int Fps { get => _fps; set => _fps = Math.Clamp(value, 1, 60); }
+
+    /// <summary>Master brightness 0..1 on top of the theme's own.</summary>
+    public double MasterBrightness
+    {
+        get => Volatile.Read(ref _master);
+        set { Volatile.Write(ref _master, Math.Clamp(value, 0, 1)); _wake.Set(); }
+    }
+
+    /// <summary>Raised on the engine thread when a device is dropped after repeated errors.</summary>
+    public event Action<ILightingDevice, Exception>? DeviceFailed;
+
+    public EngineStats Stats => new(Interlocked.Read(ref _frames), Volatile.Read(ref _lastMs), Volatile.Read(ref _maxMs), _slots.Length, _paused);
+
+    public IReadOnlyList<ILightingDevice> Devices => _slots.Select(s => s.Device).ToArray();
+
+    public void SetTheme(LightingTheme? theme) { _theme = theme; _wake.Set(); }
+
+    /// <summary>The theme's sensor reading, already normalised to 0..1, or null.</summary>
+    public void SetSensor(double? normalised) =>
+        Interlocked.Exchange(ref _sensorBits, BitConverter.DoubleToInt64Bits(normalised is { } v ? Math.Clamp(v, 0, 1) : double.NaN));
+
+    /// <summary>Starts painting a device. Its zone buffers are allocated here, once.</summary>
+    public void Attach(ILightingDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        var buffers = device.Zones.Select(z => new Rgb[Math.Max(0, z.LedCount)]).ToArray();
+        lock (_gate)
+        {
+            if (_slots.Any(s => ReferenceEquals(s.Device, device))) return;
+            _slots = [.. _slots, new Slot(device, buffers)];
+            if (_thread is null && !_stop)
+            {
+                _thread = new Thread(Loop) { IsBackground = true, Name = "OBSO lighting", Priority = ThreadPriority.BelowNormal };
+                _thread.Start();
+            }
+        }
+        _wake.Set();
+    }
+
+    /// <summary>Stops painting a device (the caller disposes it). Returns false if it wasn't attached.</summary>
+    public bool Detach(ILightingDevice device)
+    {
+        lock (_gate)
+        {
+            var next = _slots.Where(s => !ReferenceEquals(s.Device, device)).ToArray();
+            if (next.Length == _slots.Length) return false;
+            _slots = next;
+            return true;
+        }
+    }
+
+    /// <summary>Stops sending frames, e.g. on sleep or lock. With blackout, turns every LED off first.</summary>
+    public void Pause(bool blackout)
+    {
+        _blackoutPending = blackout;
+        _paused = true;
+        _wake.Set();
+    }
+
+    public void Resume() { _paused = false; _blackoutPending = false; _wake.Set(); }
+
+    /// <summary>
+    /// Renders and sends one frame to every device at time <paramref name="time"/> (seconds). The
+    /// engine thread calls this; tests and hosts without a thread can call it directly.
+    /// </summary>
+    public void RenderFrame(double time)
+    {
+        var slots = _slots;
+        var theme = _theme;
+        double sensorRaw = BitConverter.Int64BitsToDouble(Interlocked.Read(ref _sensorBits));
+        double? sensor = double.IsNaN(sensorRaw) ? null : sensorRaw;
+        double master = Volatile.Read(ref _master);
+        long started = Stopwatch.GetTimestamp();
+
+        foreach (var slot in slots)
+        {
+            try
+            {
+                var look = theme?.LookFor(slot.Device.Kind) ?? ThemeLook.Off;
+                var frame = new EffectFrame(time, look.Colors, look.Speed, look.Brightness * master, sensor, look.Intensity);
+                for (int z = 0; z < slot.Buffers.Length; z++)
+                {
+                    var buf = slot.Buffers[z];
+                    look.Effect.Render(frame, buf);
+                    slot.Device.SetZone(z, buf);
+                }
+                slot.Device.Flush();
+                slot.Failures = 0;
+            }
+            catch (Exception e)
+            {
+                if (++slot.Failures >= MaxFailures && Detach(slot.Device)) DeviceFailed?.Invoke(slot.Device, e);
+            }
+        }
+
+        double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        Volatile.Write(ref _lastMs, ms);
+        if (ms > Volatile.Read(ref _maxMs)) Volatile.Write(ref _maxMs, ms);
+        Interlocked.Increment(ref _frames);
+    }
+
+    /// <summary>Sends black to every device once.</summary>
+    public void RenderBlack()
+    {
+        foreach (var slot in _slots)
+        {
+            try
+            {
+                for (int z = 0; z < slot.Buffers.Length; z++)
+                {
+                    Array.Clear(slot.Buffers[z]);
+                    slot.Device.SetZone(z, slot.Buffers[z]);
+                }
+                slot.Device.Flush();
+            }
+            catch (Exception) { /* a device that can't go dark is reported by the next normal frame */ }
+        }
+    }
+
+    void Loop()
+    {
+        while (!_stop)
+        {
+            double interval;
+            if (_paused)
+            {
+                if (_blackoutPending) { _blackoutPending = false; RenderBlack(); }
+                interval = 1;
+            }
+            else if (_slots.Length == 0) interval = 1;
+            else
+            {
+                RenderFrame(_clock.Elapsed.TotalSeconds);
+                bool still = _theme is not { } t || (t.Look.IsStill && t.Parts is null);
+                interval = still ? StillInterval : 1.0 / _fps;
+            }
+            _wake.WaitOne(TimeSpan.FromSeconds(interval));
+        }
+    }
+
+    public void Dispose()
+    {
+        _stop = true;
+        _wake.Set();
+        Thread? t;
+        lock (_gate) { t = _thread; _thread = null; }
+        if (t is not null && t != Thread.CurrentThread) t.Join(TimeSpan.FromSeconds(2));
+        // _wake is left to the GC: a late SetTheme from another thread must not hit a disposed handle
+    }
+}

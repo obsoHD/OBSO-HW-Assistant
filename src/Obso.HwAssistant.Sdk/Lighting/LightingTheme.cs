@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Obso.HwAssistant.Sdk.Devices;
 
 namespace Obso.HwAssistant.Sdk.Lighting;
 
@@ -36,14 +37,54 @@ public sealed class LightingTheme
     /// <summary>Sensor value shown as the last palette colour.</summary>
     public double SensorMax { get; set; } = 85;
 
+    /// <summary>
+    /// Optional per-part overrides, so not every device looks identical: e.g. a red keyboard with
+    /// gold fans. Keys are <see cref="ThemeFile.PartKeys"/>; anything a part leaves out comes from the theme.
+    /// </summary>
+    public Dictionary<string, ThemePart>? Parts { get; set; }
+
     /// <summary>The parsed palette. Valid after <see cref="ThemeFile.Parse(byte[])"/>.</summary>
     [JsonIgnore] public IReadOnlyList<Rgb> Colors { get; private set; } = [Rgb.Black];
 
+    /// <summary>What the whole theme looks like when no part overrides it.</summary>
+    [JsonIgnore] public ThemeLook Look { get; private set; } = ThemeLook.Off;
+
+    readonly Dictionary<DeviceKind, ThemeLook> _looks = [];
+
     internal void SetColors(IReadOnlyList<Rgb> colors) => Colors = colors;
+
+    internal void SetLooks(ThemeLook main, Dictionary<DeviceKind, ThemeLook> byKind)
+    {
+        Look = main;
+        _looks.Clear();
+        foreach (var (k, v) in byKind) _looks[k] = v;
+    }
+
+    /// <summary>The look for one kind of device: its part override if the theme has one, else the main look. No allocation.</summary>
+    public ThemeLook LookFor(DeviceKind kind) => _looks.TryGetValue(kind, out var l) ? l : Look;
 
     /// <summary>Maps a raw sensor reading to 0..1 using SensorMin/SensorMax.</summary>
     public double? Normalize(double? reading) =>
         reading is { } v && SensorMax > SensorMin ? Math.Clamp((v - SensorMin) / (SensorMax - SensorMin), 0, 1) : null;
+}
+
+/// <summary>A per-part override inside a theme. Every field is optional.</summary>
+public sealed class ThemePart
+{
+    public List<string>? Palette { get; set; }
+    public string? Effect { get; set; }
+    public double? Speed { get; set; }
+    public double? Brightness { get; set; }
+    public double? Intensity { get; set; }
+}
+
+/// <summary>A resolved, ready-to-render look: effect, colours and knobs. Immutable.</summary>
+public sealed record ThemeLook(ILightingEffect Effect, IReadOnlyList<Rgb> Colors, double Speed, double Brightness, double Intensity)
+{
+    public static readonly ThemeLook Off = new(new StaticEffect(), [Rgb.Black], 0, 0, 0);
+
+    /// <summary>Effects that look the same frame to frame, so they can be refreshed slowly.</summary>
+    public bool IsStill => Effect is StaticEffect or SensorEffect;
 }
 
 public sealed class ThemeException(string message) : Exception(message);
@@ -62,6 +103,19 @@ public static partial class ThemeFile
     public static readonly IReadOnlyList<string> SensorKeys = ["cpu.temp", "cpu.load", "cpu.power", "gpu.temp", "gpu.load", "fan.max"];
 
     /// <summary>Gallery groups, in display order.</summary>
+    /// <summary>Theme parts and the kinds of device each one covers.</summary>
+    public static readonly IReadOnlyDictionary<string, DeviceKind[]> PartKeys = new Dictionary<string, DeviceKind[]>
+    {
+        ["keyboard"] = [DeviceKind.Keyboard],
+        ["mouse"] = [DeviceKind.Mouse],
+        ["headset"] = [DeviceKind.Headset],
+        ["fans"] = [DeviceKind.FanHub],
+        ["motherboard"] = [DeviceKind.Motherboard],
+        ["gpu"] = [DeviceKind.Gpu],
+        ["memory"] = [DeviceKind.Memory],
+        ["strips"] = [DeviceKind.LedStrip],
+    };
+
     public static readonly IReadOnlyList<string> Categories = ["signature", "nature", "ambient", "party", "neon", "seasonal", "sensor"];
 
     static readonly JsonSerializerOptions Options = new()
@@ -70,6 +124,7 @@ public static partial class ThemeFile
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
         MaxDepth = 8,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         AllowTrailingCommas = false,
         ReadCommentHandling = JsonCommentHandling.Skip,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip, // newer files may carry extra fields
@@ -127,13 +182,66 @@ public static partial class ThemeFile
         if (t.Category is not null && !Categories.Contains(t.Category))
             throw new ThemeException($"Unknown category '{t.Category}'. Known: {string.Join(", ", Categories)}.");
 
-        if (t.Effect == "sensor")
+        var main = new ThemeLook(effect, colors, t.Speed, t.Brightness, t.Intensity);
+        var byKind = new Dictionary<DeviceKind, ThemeLook>();
+        bool anySensor = t.Effect == "sensor";
+        if (t.Parts is { Count: > 0 })
+        {
+            if (t.Parts.Count > PartKeys.Count) throw new ThemeException("Too many theme parts.");
+            var cleaned = new Dictionary<string, ThemePart>();
+            foreach (var (rawKey, part) in t.Parts)
+            {
+                var key = (rawKey ?? "").Trim().ToLowerInvariant();
+                if (!PartKeys.TryGetValue(key, out var kinds))
+                    throw new ThemeException($"Unknown theme part '{rawKey}'. Known: {string.Join(", ", PartKeys.Keys)}.");
+                if (part is null) continue;
+                var look = ResolvePart(key, part, main);
+                anySensor |= look.Effect is SensorEffect;
+                cleaned[key] = part;
+                foreach (var k in kinds) byKind[k] = look;
+            }
+            t.Parts = cleaned.Count > 0 ? cleaned : null;
+        }
+        else t.Parts = null;
+        t.SetLooks(main, byKind);
+
+        if (anySensor)
         {
             if (t.Sensor is null || !SensorKeys.Contains(t.Sensor))
                 throw new ThemeException($"The sensor effect needs \"sensor\" set to one of: {string.Join(", ", SensorKeys)}.");
             if (t.SensorMax <= t.SensorMin) throw new ThemeException("sensorMax must be greater than sensorMin.");
         }
         else t.Sensor = null;
+    }
+
+    static ThemeLook ResolvePart(string key, ThemePart p, ThemeLook main)
+    {
+        IReadOnlyList<Rgb> colors = main.Colors;
+        if (p.Palette is not null)
+        {
+            if (p.Palette.Count is 0 or > MaxColors) throw new ThemeException($"Part '{key}' palette needs 1 to {MaxColors} colours.");
+            var list = new List<Rgb>(p.Palette.Count);
+            foreach (var c in p.Palette)
+                list.Add(Rgb.TryParse(c, out var rgb) ? rgb : throw new ThemeException($"Part '{key}': '{c}' isn't a #RRGGBB colour."));
+            p.Palette = list.Select(c => c.ToString()).ToList();
+            colors = list;
+        }
+        var effect = main.Effect;
+        if (p.Effect is not null)
+        {
+            effect = Effects.Find(p.Effect) ?? throw new ThemeException($"Part '{key}': unknown effect '{p.Effect}'.");
+            p.Effect = effect.Id;
+        }
+        double Knob(double? v, double fallback, string name)
+        {
+            if (v is null) return fallback;
+            if (!double.IsFinite(v.Value)) throw new ThemeException($"Part '{key}': {name} must be finite.");
+            return Math.Clamp(v.Value, 0, 1);
+        }
+        p.Speed = p.Speed is null ? null : Knob(p.Speed, 0, "speed");
+        p.Brightness = p.Brightness is null ? null : Knob(p.Brightness, 0, "brightness");
+        p.Intensity = p.Intensity is null ? null : Knob(p.Intensity, 0, "intensity");
+        return new ThemeLook(effect, colors, p.Speed ?? main.Speed, p.Brightness ?? main.Brightness, p.Intensity ?? main.Intensity);
     }
 
     static string CleanText(string? s, int max, string field, bool required)
