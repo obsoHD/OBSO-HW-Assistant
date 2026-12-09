@@ -72,6 +72,10 @@ so most CPUs, GPUs and motherboards work out of the box.
   sleeps (and, if you like, when it's locked).
 - **No fighting over devices**: if SignalRGB, Synapse, iCUE, Armoury Crate or OpenRGB is using a
   device, the app leaves it alone and tells you which program to close, instead of both flickering.
+- **Take over, and hand back**: one click stops only another program's *lighting* parts (for
+  example ASUS's Aura lighting service, not Armoury Crate itself), after showing exactly what will
+  be stopped. Everything is recorded and handed back on request, when Lighting is turned off, or on
+  uninstall. Windows Dynamic Lighting can be switched off for OBSO the same way.
 - **Device detection**: shows which supported RGB devices are plugged in and what state each is in.
 
 <p align="center">
