@@ -28,6 +28,12 @@ public sealed class LightingTheme
     public double Brightness { get; set; } = 1.0;
     /// <summary>The effect's extra knob, 0..1 (density, flame height…). Optional, default 0.5.</summary>
     public double Intensity { get; set; } = 0.5;
+    /// <summary>
+    /// Direction of motion for canvas effects, in degrees: 0 = to the right, 90 = up. Optional,
+    /// default 0 (not written when 0, so older files read and write back unchanged).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Direction { get; set; }
     /// <summary>Gallery group, one of <see cref="ThemeFile.Categories"/>. Optional.</summary>
     public string? Category { get; set; }
     /// <summary>For the "sensor" effect: which reading drives the colour, e.g. "cpu.temp".</summary>
@@ -43,6 +49,19 @@ public sealed class LightingTheme
     /// </summary>
     public Dictionary<string, ThemePart>? Parts { get; set; }
 
+    /// <summary>
+    /// Optional stack of effects drawn bottom to top and blended per LED. Without layers the theme is
+    /// its one effect (palette, effect, speed… above), exactly as before. A layer leaves out anything it
+    /// takes from the theme. A theme can't have both layers and <see cref="Parts"/>: use layer masks.
+    /// </summary>
+    public List<ThemeLayer>? Layers { get; set; }
+
+    /// <summary>The resolved layers, bottom first; empty when the theme has none. Valid after validation.</summary>
+    [JsonIgnore] public IReadOnlyList<LayerLook> ResolvedLayers { get; private set; } = [];
+
+    /// <summary>True when the theme looks the same frame to frame, so the engine can refresh it slowly.</summary>
+    [JsonIgnore] public bool IsStill { get; private set; } = true;
+
     /// <summary>The parsed palette. Valid after <see cref="ThemeFile.Parse(byte[])"/>.</summary>
     [JsonIgnore] public IReadOnlyList<Rgb> Colors { get; private set; } = [Rgb.Black];
 
@@ -53,6 +72,12 @@ public sealed class LightingTheme
     Dictionary<DeviceKind, ThemeLook> _looks = [];
 
     internal void SetColors(IReadOnlyList<Rgb> colors) => Colors = colors;
+
+    internal void SetLayers(IReadOnlyList<LayerLook> layers, bool still)
+    {
+        ResolvedLayers = layers;
+        IsStill = still;
+    }
 
     internal void SetLooks(ThemeLook main, Dictionary<DeviceKind, ThemeLook> byKind)
     {
@@ -76,10 +101,49 @@ public sealed class ThemePart
     public double? Speed { get; set; }
     public double? Brightness { get; set; }
     public double? Intensity { get; set; }
+    public double? Direction { get; set; }
 }
 
+/// <summary>How a layer is combined with what is below it.</summary>
+public enum BlendMode
+{
+    /// <summary>Covers what is below (by opacity and mask).</summary>
+    Normal,
+    /// <summary>Adds light; channels saturate at full.</summary>
+    Add,
+    /// <summary>Darkens: white keeps what is below, black turns it off.</summary>
+    Multiply,
+    /// <summary>Lightens softly: the inverse of multiplying the inverses.</summary>
+    Screen,
+    /// <summary>Brightest channel wins.</summary>
+    Max,
+}
+
+/// <summary>
+/// One layer of a theme. Every field is optional; what a layer leaves out comes from the theme. The
+/// mask limits it to some LEDs: "all" (the default), device kinds ("keyboard", "fans"…, see
+/// <see cref="ThemeFile.PartKeys"/>), device ids from the device database ("razer-blackwidow-v4"),
+/// key names ("w", "f1", "num-enter") or key groups (see <see cref="LayerMasks.Groups"/>).
+/// </summary>
+public sealed class ThemeLayer
+{
+    public string? Effect { get; set; }
+    public List<string>? Palette { get; set; }
+    public double? Speed { get; set; }
+    public double? Intensity { get; set; }
+    public double? Direction { get; set; }
+    /// <summary>0..1, default 1.</summary>
+    public double Opacity { get; set; } = 1;
+    /// <summary>normal (default), add, multiply, screen or max.</summary>
+    public string Blend { get; set; } = "normal";
+    public List<string>? Mask { get; set; }
+}
+
+/// <summary>A resolved layer, ready to render. <see cref="Mask"/> is empty for "all".</summary>
+public sealed record LayerLook(ThemeLook Look, double Opacity, BlendMode Blend, IReadOnlyList<string> Mask);
+
 /// <summary>A resolved, ready-to-render look: effect, colours and knobs. Immutable.</summary>
-public sealed record ThemeLook(ILightingEffect Effect, IReadOnlyList<Rgb> Colors, double Speed, double Brightness, double Intensity)
+public sealed record ThemeLook(ILightingEffect Effect, IReadOnlyList<Rgb> Colors, double Speed, double Brightness, double Intensity, double Direction = 0)
 {
     public static readonly ThemeLook Off = new(new StaticEffect(), [Rgb.Black], 0, 0, 0);
 
@@ -98,6 +162,8 @@ public static partial class ThemeFile
     /// <summary>Largest theme file accepted, in bytes. Real themes are well under 2 KB.</summary>
     public const int MaxBytes = 64 * 1024;
     public const int MaxColors = 16;
+    public const int MaxLayers = 8;
+    public const int MaxMaskEntries = 64;
 
     /// <summary>Sensor keys a theme may name. Hosts map these to real readings.</summary>
     public static readonly IReadOnlyList<string> SensorKeys = ["cpu.temp", "cpu.load", "cpu.power", "gpu.temp", "gpu.load", "fan.max"];
@@ -132,6 +198,19 @@ public static partial class ThemeFile
 
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{1,47}$")]
     private static partial Regex IdPattern();
+
+    [GeneratedRegex("^@?[a-z0-9][a-z0-9-]{0,63}$")]
+    private static partial Regex MaskPattern();
+
+    /// <summary>Blend mode names as written in theme files.</summary>
+    public static readonly IReadOnlyDictionary<string, BlendMode> BlendModes = new Dictionary<string, BlendMode>
+    {
+        ["normal"] = BlendMode.Normal,
+        ["add"] = BlendMode.Add,
+        ["multiply"] = BlendMode.Multiply,
+        ["screen"] = BlendMode.Screen,
+        ["max"] = BlendMode.Max,
+    };
 
     /// <summary>True when <paramref name="id"/> is a legal theme id (also used for file names).</summary>
     public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
@@ -176,8 +255,10 @@ public static partial class ThemeFile
         if (Effects.Find(t.Effect) is not { } effect)
             throw new ThemeException($"Unknown effect '{t.Effect}'. Known: {string.Join(", ", Effects.All.Select(e => e.Id))}.");
         t.Effect = effect.Id;
-        if (!double.IsFinite(t.Speed) || !double.IsFinite(t.Brightness) || !double.IsFinite(t.Intensity) || !double.IsFinite(t.SensorMin) || !double.IsFinite(t.SensorMax))
+        if (!double.IsFinite(t.Speed) || !double.IsFinite(t.Brightness) || !double.IsFinite(t.Intensity) || !double.IsFinite(t.SensorMin) || !double.IsFinite(t.SensorMax)
+            || !double.IsFinite(t.Direction))
             throw new ThemeException("Theme numbers must be finite.");
+        t.Direction = NormalizeDegrees(t.Direction);
         t.Speed = Math.Clamp(t.Speed, 0, 1);
         t.Brightness = Math.Clamp(t.Brightness, 0, 1);
         t.Intensity = Math.Clamp(t.Intensity, 0, 1);
@@ -185,7 +266,7 @@ public static partial class ThemeFile
         if (t.Category is not null && !Categories.Contains(t.Category))
             throw new ThemeException($"Unknown category '{t.Category}'. Known: {string.Join(", ", Categories)}.");
 
-        var main = new ThemeLook(effect, colors, t.Speed, t.Brightness, t.Intensity);
+        var main = new ThemeLook(effect, colors, t.Speed, t.Brightness, t.Intensity, t.Direction);
         var byKind = new Dictionary<DeviceKind, ThemeLook>();
         bool anySensor = t.Effect == "sensor";
         if (t.Parts is { Count: > 0 })
@@ -209,6 +290,22 @@ public static partial class ThemeFile
         }
         else t.Parts = null;
         t.SetLooks(main, byKind);
+
+        var layers = new List<LayerLook>();
+        if (t.Layers is { Count: > 0 })
+        {
+            if (t.Parts is not null) throw new ThemeException("A theme with layers can't also have parts: give the layers masks instead.");
+            if (t.Layers.Count > MaxLayers) throw new ThemeException($"A theme can have at most {MaxLayers} layers.");
+            for (int i = 0; i < t.Layers.Count; i++)
+            {
+                var layer = t.Layers[i] ?? throw new ThemeException($"Layer {i + 1} is empty.");
+                var look = ResolveLayer(i + 1, layer, main);
+                anySensor |= look.Look.Effect is SensorEffect;
+                layers.Add(look);
+            }
+        }
+        else t.Layers = null;
+        t.SetLayers(layers, layers.Count > 0 ? layers.All(l => l.Look.IsStill) : main.IsStill && t.Parts is null);
 
         if (anySensor)
         {
@@ -246,7 +343,70 @@ public static partial class ThemeFile
         p.Speed = p.Speed is null ? null : Knob(p.Speed, 0, "speed");
         p.Brightness = p.Brightness is null ? null : Knob(p.Brightness, 0, "brightness");
         p.Intensity = p.Intensity is null ? null : Knob(p.Intensity, 0, "intensity");
-        return new ThemeLook(effect, colors, p.Speed ?? main.Speed, p.Brightness ?? main.Brightness, p.Intensity ?? main.Intensity);
+        if (p.Direction is { } dir && !double.IsFinite(dir)) throw new ThemeException($"Part '{key}': direction must be finite.");
+        p.Direction = p.Direction is { } d ? NormalizeDegrees(d) : null;
+        return new ThemeLook(effect, colors, p.Speed ?? main.Speed, p.Brightness ?? main.Brightness, p.Intensity ?? main.Intensity, p.Direction ?? main.Direction);
+    }
+
+    static LayerLook ResolveLayer(int n, ThemeLayer layer, ThemeLook main)
+    {
+        string where = $"Layer {n}";
+        IReadOnlyList<Rgb> colors = main.Colors;
+        if (layer.Palette is not null)
+        {
+            if (layer.Palette.Count is 0 or > MaxColors) throw new ThemeException($"{where} palette needs 1 to {MaxColors} colours.");
+            var list = new List<Rgb>(layer.Palette.Count);
+            foreach (var c in layer.Palette)
+                list.Add(Rgb.TryParse(c, out var rgb) ? rgb : throw new ThemeException($"{where}: '{c}' isn't a #RRGGBB colour."));
+            layer.Palette = list.Select(c => c.ToString()).ToList();
+            colors = list;
+        }
+        var effect = main.Effect;
+        if (layer.Effect is not null)
+        {
+            effect = Effects.Find(layer.Effect) ?? throw new ThemeException($"{where}: unknown effect '{layer.Effect}'.");
+            layer.Effect = effect.Id;
+        }
+        double? Knob(double? v, string name)
+        {
+            if (v is null) return null;
+            if (!double.IsFinite(v.Value)) throw new ThemeException($"{where}: {name} must be finite.");
+            return v.Value;
+        }
+        layer.Speed = Knob(layer.Speed, "speed") is { } sp ? Math.Clamp(sp, 0, 1) : null;
+        layer.Intensity = Knob(layer.Intensity, "intensity") is { } it ? Math.Clamp(it, 0, 1) : null;
+        layer.Direction = Knob(layer.Direction, "direction") is { } dir ? NormalizeDegrees(dir) : null;
+        layer.Opacity = Math.Clamp(Knob(layer.Opacity, "opacity")!.Value, 0, 1);
+        var blendName = (layer.Blend ?? "normal").Trim().ToLowerInvariant();
+        if (!BlendModes.TryGetValue(blendName, out var blend))
+            throw new ThemeException($"{where}: unknown blend '{layer.Blend}'. Known: {string.Join(", ", BlendModes.Keys)}.");
+        layer.Blend = blendName;
+
+        var mask = new List<string>();
+        if (layer.Mask is not null)
+        {
+            if (layer.Mask.Count > MaxMaskEntries) throw new ThemeException($"{where}: a mask can list at most {MaxMaskEntries} entries.");
+            bool all = false;
+            foreach (var raw in layer.Mask)
+            {
+                var m = (raw ?? "").Trim().ToLowerInvariant();
+                if (!MaskPattern().IsMatch(m)) throw new ThemeException($"{where}: mask entry '{raw}' isn't a device, key or @group name.");
+                if (m.StartsWith('@') && !LayerMasks.Groups.ContainsKey(m))
+                    throw new ThemeException($"{where}: unknown key group '{m}'. Known: {string.Join(", ", LayerMasks.Groups.Keys)}.");
+                if (m == "all") all = true;
+                else if (!mask.Contains(m)) mask.Add(m);
+            }
+            if (all) mask.Clear();
+            layer.Mask = mask.Count > 0 ? [.. mask] : null;
+        }
+        var look = new ThemeLook(effect, colors, layer.Speed ?? main.Speed, 1, layer.Intensity ?? main.Intensity, layer.Direction ?? main.Direction);
+        return new LayerLook(look, layer.Opacity, blend, mask);
+    }
+
+    static double NormalizeDegrees(double d)
+    {
+        d %= 360;
+        return d < 0 ? d + 360 : d;
     }
 
     static string CleanText(string? s, int max, string field, bool required)
