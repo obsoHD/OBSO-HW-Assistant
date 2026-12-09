@@ -558,6 +558,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         var map = App.Settings.Lighting.GameThemes;
         if (themeId is null) map.Remove(key); else map[key] = themeId;
         App.SettingsEdited();
+        if (themeId is not null) _gameOverride.GameThemeSet(key); // setting it for the running game shows it now
         ApplyGameTheme();
     }
 

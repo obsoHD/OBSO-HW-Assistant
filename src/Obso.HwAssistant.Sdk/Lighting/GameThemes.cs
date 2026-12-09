@@ -62,6 +62,15 @@ public sealed class GameThemeOverride
     /// <summary>The user picked a theme: it overrides the game's theme until the game changes.</summary>
     public void UserPicked() => _userPicked = true;
 
+    /// <summary>
+    /// The user just gave <paramref name="gameKey"/> a theme. If that game is the one running, an
+    /// earlier explicit pick no longer applies, so the new mapping shows at the next <see cref="Update"/>.
+    /// </summary>
+    public void GameThemeSet(string? gameKey)
+    {
+        if (gameKey is not null && string.Equals(gameKey, _game, StringComparison.OrdinalIgnoreCase)) _userPicked = false;
+    }
+
     /// <summary>Forgets everything (the lighting module restarted).</summary>
     public void Reset() { _game = null; _userPicked = false; }
 }

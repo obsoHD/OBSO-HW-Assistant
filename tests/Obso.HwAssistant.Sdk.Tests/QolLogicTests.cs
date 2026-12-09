@@ -66,6 +66,19 @@ public class GameThemeTests
     }
 
     [Fact]
+    public void Setting_a_theme_for_the_running_game_ends_an_explicit_pick()
+    {
+        var o = new GameThemeOverride();
+        o.Update("eldenring", "ember");
+        o.UserPicked();
+        Assert.Null(o.Update("eldenring", "ember"));
+        o.GameThemeSet("cs2"); // another game: the pick still holds
+        Assert.Null(o.Update("eldenring", "ember"));
+        o.GameThemeSet("EldenRing");
+        Assert.Equal("neon", o.Update("eldenring", "neon")); // the new mapping applies at once
+    }
+
+    [Fact]
     public void A_pick_with_no_game_running_does_not_hide_the_next_game()
     {
         var o = new GameThemeOverride();
