@@ -153,6 +153,41 @@ public class CorsairTests
         return sim;
     }
 
+    bool _childList;
+
+    /// <summary>
+    /// For fakes that serve the child list across two reads: tracks whether the endpoint open on the
+    /// auxiliary handle is the child list, and returns true when it has just been opened.
+    /// </summary>
+    bool ChildListOpened(byte[] last)
+    {
+        if (last[CommandOffset] != CmdOpenEndpoint || last[ArgsOffset] != HandleAuxiliary) return false;
+        _childList = last[ArgsOffset + 1] == EndpointChildren;
+        return _childList;
+    }
+
+    /// <summary>Endpoints opened on the auxiliary handle, in order.</summary>
+    static byte[] OpenedEndpoints(IEnumerable<byte[]> writes) =>
+        writes.Where(w => w[CommandOffset] == CmdOpenEndpoint && w[ArgsOffset] == HandleAuxiliary).Select(w => w[ArgsOffset + 1]).ToArray();
+
+    /// <summary>Fan speed payload: per channel a status byte (0 = valid) and the speed, little-endian; null = no reading.</summary>
+    static byte[] Rpm(params int?[] channels)
+    {
+        var b = new byte[1 + channels.Length * 3];
+        b[0] = (byte)channels.Length;
+        for (int i = 0; i < channels.Length; i++)
+        {
+            if (channels[i] is { } v) BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(2 + i * 3), (short)v);
+            else b[1 + i * 3] = 1;
+        }
+        return b;
+    }
+
+    /// <summary>Opens with the guard checking on every frame and no background timer (single-threaded test).</summary>
+    static LinkHubDevice? OpenGuarded(HubSim sim, bool allowUntested = false) =>
+        (LinkHubDevice?)new LinkHubDriver(new SimHost(sim), () => allowUntested) { CoolingCheckInterval = TimeSpan.Zero, CoolingTimer = false }
+            .Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+
     static LinkHubDevice Open(HubSim sim)
     {
         var dev = new LinkHubDriver(new SimHost(sim)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
@@ -161,12 +196,12 @@ public class CorsairTests
     }
 
     [Fact]
-    public void Entry_uses_this_driver_and_stays_planned_until_tested_on_hardware()
+    public void Entry_uses_this_driver_and_is_preview_after_the_lighting_test()
     {
-        // Entering software mode may stop the hub's own fan curves (#23): the app must not open it yet.
+        // Lighting was tested on one QX fan (#23); fan speeds in software mode are covered by the cooling guard.
         var entry = TestDevices.Entry("corsair-icue-link-hub");
         Assert.Equal(new LinkHubDriver(new FakeHidHost()).Protocol, entry.Protocol);
-        Assert.Equal(SupportLevel.Planned, entry.Support);
+        Assert.Equal(SupportLevel.Preview, entry.Support);
         Assert.Contains(BuiltInDrivers.Create(new FakeHidHost(), null), d => d is LinkHubDriver);
     }
 
@@ -249,7 +284,8 @@ public class CorsairTests
             {
                 var r = new byte[64];
                 r[3] = last![3];
-                if (last[3] == 0x08 && last[4] == 0x02)
+                if (ChildListOpened(last)) reads = 0; // read before and again after the mode switch
+                if (last[3] == 0x08 && last[4] == 0x02 && _childList)
                 {
                     if (reads++ == 0) full.AsSpan(0, 64 - 7).CopyTo(r.AsSpan(7));
                     else full.AsSpan(64 - 7).CopyTo(r.AsSpan(4)); // byte 4 is also where the status is checked
@@ -276,7 +312,8 @@ public class CorsairTests
             {
                 var r = new byte[64];
                 r[ReplyCommandOffset] = last![CommandOffset];
-                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary)
+                if (ChildListOpened(last)) reads = 0; // read before and again after the mode switch
+                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary && _childList)
                 {
                     if (reads++ == 0) full.AsSpan(0, firstPart).CopyTo(r.AsSpan(ReplyPayloadOffset));
                     else full.AsSpan(firstPart).CopyTo(r.AsSpan(ReplyContinuationPayloadOffset));
@@ -305,7 +342,8 @@ public class CorsairTests
             {
                 var r = new byte[64];
                 r[ReplyCommandOffset] = last![CommandOffset];
-                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary)
+                if (ChildListOpened(last)) reads = 0; // read before and again after the mode switch
+                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary && _childList)
                 {
                     if (reads++ == 0) full.AsSpan(0, firstPart).CopyTo(r.AsSpan(ReplyPayloadOffset));
                     else full.AsSpan(firstPart).CopyTo(r.AsSpan(ReplyContinuationPayloadOffset));
@@ -315,7 +353,7 @@ public class CorsairTests
         };
         using var dev = new LinkHubDriver(new SimHost(fake)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
         Assert.NotNull(dev);
-        Assert.Equal(2, reads);
+        Assert.Equal(2, reads); // the last child list read took two reads
         Assert.Equal(FiveFans, dev.Zones.Select(z => z.Name));
     }
 
@@ -333,7 +371,8 @@ public class CorsairTests
             {
                 var r = new byte[64];
                 r[ReplyCommandOffset] = last![CommandOffset];
-                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary)
+                if (ChildListOpened(last)) reads = 0; // read before and again after the mode switch
+                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary && _childList)
                 {
                     if (reads++ == 0) full.AsSpan(0, firstPart).CopyTo(r.AsSpan(ReplyPayloadOffset));
                     else r[ReplyCommandOffset] = CmdPing;
@@ -395,8 +434,10 @@ public class CorsairTests
         Assert.Equal(CmdPing, sim.Writes[0][CommandOffset]);
         Assert.Equal(new[] { HandleLighting, HandleBackground, HandleAuxiliary },
             sim.Writes.Skip(1).Take(3).Select(w => { Assert.Equal(CmdCloseHandle, w[CommandOffset]); return w[ArgsOffset + 1]; }));
-        var mode = sim.Writes[4];
-        Assert.Equal(CmdSetProperty, mode[CommandOffset]);
+        // Cooling guard: child list and fan speeds are read while the hub is still in hardware mode.
+        int modeAt = sim.Writes.FindIndex(w => w[CommandOffset] == CmdSetProperty);
+        Assert.Equal(new[] { EndpointChildren, EndpointFanRpm }, OpenedEndpoints(sim.Writes.Take(modeAt)));
+        var mode = sim.Writes[modeAt];
         Assert.Equal(new byte[] { PropMode, 0, ModeSoftware }, mode[ArgsOffset..(ArgsOffset + 3)]);
         // Lighting endpoint is opened on handle 0 last.
         var open = sim.Writes[^1];
@@ -603,6 +644,193 @@ public class CorsairTests
         entry.Params!["lsAdapterLeds"] = "22";
         using var dev = new LinkHubDriver(new SimHost(sim)).Open(entry, Detected);
         Assert.Equal(new[] { new LightingZone("LS adapter", 22) }, dev!.Zones);
+    }
+
+    // ---- Cooling guard ---------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData((byte)0x07)] // a pump / AIO type we don't know
+    [InlineData((byte)0x0F)] // plain RX RGB: unknown to us so far
+    public void Hub_with_an_unknown_child_is_refused_before_the_mode_changes(byte type)
+    {
+        var sim = new HubSim();
+        sim.Serve(EndpointChildren, Children((TypeQxFan, 0), (type, 0)));
+        Assert.Null(OpenGuarded(sim));
+
+        // The child list answered in hardware mode, so the hub was never switched to software mode.
+        Assert.DoesNotContain(sim.Commands(CmdSetProperty), w => w[ArgsOffset + 2] == ModeSoftware);
+        Assert.DoesNotContain(sim.Writes, w => w[CommandOffset] == CmdOpenEndpoint && w[ArgsOffset] == HandleLighting);
+        Assert.True(sim.Disposed);
+    }
+
+    [Fact]
+    public void Unknown_child_seen_only_in_software_mode_hands_the_hub_back()
+    {
+        // In hardware mode the child list read fails; after the switch it shows a pump.
+        var children = Children((TypeQxFan, 0), ((byte)0x07, 0));
+        bool software = false;
+        var fake = new FakeHid(513, 513)
+        {
+            ReplyOncePerWrite = true,
+            OnRead = last =>
+            {
+                var r = new byte[513];
+                r[ReplyCommandOffset] = last![CommandOffset];
+                if (last[CommandOffset] == CmdSetProperty) software = last[ArgsOffset + 2] == ModeSoftware;
+                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary)
+                {
+                    if (!software) r[ReplyStatusOffset] = 0x05; // refused in hardware mode
+                    else children.CopyTo(r, ReplyPayloadOffset);
+                }
+                return r;
+            },
+        };
+        var dev = new LinkHubDriver(new SimHost(fake)) { CoolingTimer = false }.Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+
+        Assert.Null(dev);
+        Assert.False(software);
+        Assert.Equal(ModeHardware, fake.Writes.Last(w => w[CommandOffset] == CmdSetProperty)[ArgsOffset + 2]);
+        Assert.DoesNotContain(fake.Writes, w => w[CommandOffset] == CmdOpenEndpoint && w[ArgsOffset] == HandleLighting);
+        Assert.True(fake.Disposed);
+    }
+
+    [Fact]
+    public void Developer_setting_keeps_a_hub_with_an_unknown_child()
+    {
+        var sim = new HubSim();
+        sim.Serve(EndpointChildren, Children((TypeQxFan, 0), ((byte)0x07, 0)));
+        using var hub = OpenGuarded(sim, allowUntested: true);
+        Assert.NotNull(hub);
+        Assert.Equal(["QX fan 1"], hub.Zones.Select(z => z.Name)); // the unknown child isn't lit
+    }
+
+    [Fact]
+    public void Fan_slowing_down_hands_the_hub_back_and_stops_frames()
+    {
+        var sim = TypicalHub();
+        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, 900));
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        Assert.Equal(3, hub.WatchedFans);
+
+        hub.Flush(); // speeds unchanged: frame sent
+        Assert.False(hub.CoolingTripped);
+
+        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 500, null, 900)); // channel 2 below 60 % of 1100
+        sim.Writes.Clear();
+        var e = Assert.Throws<IOException>(hub.Flush);
+        Assert.Contains("Cooling guard", e.Message, StringComparison.Ordinal);
+        Assert.True(hub.CoolingTripped);
+        Assert.Equal(ModeHardware, sim.Commands(CmdSetProperty).Single()[ArgsOffset + 2]);
+        Assert.DoesNotContain(sim.Writes, w => w[CommandOffset] is CmdWriteEndpoint or CmdStreamEndpoint);
+
+        // From then on no frame is sent, even if the speeds look fine again.
+        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, 900));
+        sim.Writes.Clear();
+        Assert.Throws<IOException>(hub.Flush);
+        Assert.False(hub.CheckCooling());
+        Assert.Empty(sim.Writes);
+    }
+
+    [Fact]
+    public void Fan_losing_its_reading_trips_the_guard()
+    {
+        var sim = TypicalHub();
+        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, 900));
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, null));
+        Assert.False(hub.CheckCooling());
+        Assert.True(hub.CoolingTripped);
+    }
+
+    [Fact]
+    public void Unpowered_fans_are_not_watched()
+    {
+        // The hardware test's case: no valid speed on any channel, before or after the switch.
+        var sim = TypicalHub();
+        sim.Serve(EndpointFanRpm, Rpm(null, null, null, null, null));
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        Assert.Equal(0, hub.WatchedFans);
+
+        sim.Writes.Clear();
+        hub.Flush();
+        Assert.True(hub.CheckCooling());
+        Assert.False(hub.CoolingTripped);
+        Assert.Contains(sim.Writes, w => w[CommandOffset] == CmdWriteEndpoint);
+        Assert.DoesNotContain(sim.Writes, w => w[CommandOffset] == CmdSetProperty);
+    }
+
+    [Fact]
+    public void Slow_or_unpowered_fan_is_ignored_while_spinning_fans_are_watched()
+    {
+        // Channel 1 unpowered, channel 2 at 250 rpm (under the 300 rpm floor), channel 4 spinning.
+        var sim = TypicalHub();
+        sim.Serve(EndpointFanRpm, Rpm(null, null, 250, null, 1000));
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        Assert.Equal(1, hub.WatchedFans);
+
+        sim.Serve(EndpointFanRpm, Rpm(null, null, 0, null, 950)); // only the ignored fan stopped
+        Assert.True(hub.CheckCooling());
+        hub.Flush();
+        Assert.False(hub.CoolingTripped);
+    }
+
+    [Fact]
+    public void Normal_speeds_keep_lighting_and_the_guard_does_not_allocate()
+    {
+        var sim = TypicalHub();
+        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, 900));
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        sim.Serve(EndpointFanRpm, Rpm(null, 1000, 700, null, 800)); // all above 60 % of their baseline
+
+        sim.Writes.Clear();
+        hub.Flush();
+        Assert.Contains(sim.Writes, w => w[CommandOffset] == CmdOpenEndpoint && w[ArgsOffset + 1] == EndpointFanRpm); // the guard ran
+        Assert.Contains(sim.Writes, w => w[CommandOffset] == CmdWriteEndpoint);
+        Assert.False(hub.CoolingTripped);
+
+        sim.Record = false;
+        var colours = new Rgb[34];
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            colours[0] = new Rgb((byte)i, 0, 0);
+            hub.SetZone(0, colours);
+            hub.Flush(); // reads the speeds on every frame here
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.False(hub.CoolingTripped);
+    }
+
+    [Fact]
+    public void Baseline_is_taken_after_the_switch_when_hardware_mode_reports_no_speeds()
+    {
+        // Speeds invalid in hardware mode, valid in software mode: the guard still watches the fan.
+        var valid = Rpm(null, 1200);
+        var invalid = Rpm(null, null);
+        bool software = false;
+        byte opened = 0;
+        var fake = new FakeHid(513, 513) { ReplyOncePerWrite = true };
+        fake.OnRead = last =>
+        {
+            var r = new byte[513];
+            r[ReplyCommandOffset] = last![CommandOffset];
+            if (last[CommandOffset] == CmdSetProperty) software = last[ArgsOffset + 2] == ModeSoftware;
+            if (last[CommandOffset] == CmdOpenEndpoint && last[ArgsOffset] == HandleAuxiliary) opened = last[ArgsOffset + 1];
+            if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary)
+            {
+                if (opened == EndpointChildren) Children((TypeQxFan, 0)).CopyTo(r, ReplyPayloadOffset);
+                if (opened == EndpointFanRpm) (software ? valid : invalid).CopyTo(r, ReplyPayloadOffset);
+            }
+            return r;
+        };
+        using var dev = (LinkHubDevice?)new LinkHubDriver(new SimHost(fake)) { CoolingTimer = false }.Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        Assert.NotNull(dev);
+        Assert.Equal(1, dev.WatchedFans);
     }
 
     [Theory]

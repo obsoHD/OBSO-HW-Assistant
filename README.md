@@ -94,7 +94,7 @@ First wave of native drivers:
 
 | Device | Connection | Status |
 |---|---|---|
-| Corsair iCUE LINK System Hub (LINK fans, ARGB adapters) | USB `1B1C:0C3F` | ⏳ [Planned: driver written, held back until hardware-tested](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9) because it could change fan behaviour |
+| Corsair iCUE LINK System Hub (LINK fans, ARGB adapters) | USB `1B1C:0C3F` | 🧪 [Preview: lighting tested on one QX fan](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9). A cooling guard refuses hubs with a pump or unknown device and hands the hub back to its own fan curves if a fan slows down |
 | ASUS Aura USB controller (AULA3: board LEDs, ARGB and 12 V headers) | USB `0B05:1939` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/10) |
 | Razer BlackWidow V4 keyboard | USB `1532:0287` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/11) |
 | Razer Basilisk V3 mouse | USB `1532:0099` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/12) |
@@ -122,7 +122,7 @@ with its hardware ids.
   again. See [docs/fans.md](docs/fans.md).
 
 > **Status:** preview. Motherboard headers work through LibreHardwareMonitor; Corsair iCUE LINK hub
-> fan speeds are [not supported yet](https://github.com/obsoHD/OBSO-HW-Assistant/issues/23).
+> fans are shown once the hub is lit, but setting their speeds is [not supported yet](https://github.com/obsoHD/OBSO-HW-Assistant/issues/23).
 
 ## Extras
 

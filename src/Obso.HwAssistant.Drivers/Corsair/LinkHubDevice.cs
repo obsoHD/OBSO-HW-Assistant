@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Obso.HwAssistant.Drivers.Transport;
 using Obso.HwAssistant.Sdk.Devices;
 using Obso.HwAssistant.Sdk.Lighting;
@@ -10,8 +11,11 @@ namespace Obso.HwAssistant.Drivers.Corsair;
 /// fan speed / temperature readings for the fan-control feature. Setting fan speeds is not
 /// supported yet (see <see cref="SetDuty"/>).
 /// <para>
-/// The device entry is "planned" until #23 (hardware test): the app does not open this hub unless
-/// the developer setting <c>lighting.allowUntestedDrivers</c> is on.
+/// The device entry is "preview": lighting was tested on one QX fan (#23). Fan speeds in software
+/// mode are not verified yet, so the hub is opened with a cooling guard: a hub with any child we
+/// don't know (a pump or AIO, for example) is refused, and if a fan that was spinning before we took
+/// over slows down sharply or stops reporting, the hub goes back to hardware mode and lighting stops
+/// (see <see cref="CheckCooling"/>).
 /// </para>
 /// <para>
 /// Every request is answered by one input report; a missing or failed answer is an
@@ -35,6 +39,13 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     const int MaxEndpointReads = 2;
     const int MaxChannels = 32;
 
+    /// <summary>Fans at or below this speed before the takeover (unpowered, or stopped by their curve) are not watched.</summary>
+    internal const int GuardMinBaselineRpm = 300;
+    /// <summary>A watched fan reading below this share of its baseline trips the cooling guard.</summary>
+    internal const double GuardDropRatio = 0.6;
+    /// <summary>How often the cooling guard reads the fan speeds.</summary>
+    internal static readonly TimeSpan DefaultCoolingCheckInterval = TimeSpan.FromSeconds(2);
+
     readonly IHidDevice _hid;
     readonly byte _deviceId;
     readonly int _lsAdapterFallbackLeds;
@@ -44,6 +55,16 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     readonly int[] _readings = new int[MaxChannels];
     readonly byte[] _drain;
     readonly object _gate = new();
+
+    // Cooling guard: speed per hub channel before the takeover (0 = not watched).
+    readonly int[] _baseline = new int[MaxChannels];
+    readonly TimeSpan _checkInterval;
+    readonly bool _backgroundCheck;
+    int _watched;
+    long _lastCheck;
+    bool _coolingTripped;
+    string _tripReason = "";
+    Timer? _guardTimer;
 
     LightingZone[] _zones = [];
     int[] _zoneOffsets = [];
@@ -56,9 +77,17 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     bool _lightingOpen;
     bool _disposed;
 
-    internal LinkHubDevice(IHidDevice hid, string name, DeviceKind kind, byte deviceId, int lsAdapterFallbackLeds)
+    /// <param name="coolingCheckInterval">How often the cooling guard reads fan speeds; null for <see cref="DefaultCoolingCheckInterval"/>.</param>
+    /// <param name="backgroundCheck">
+    /// Also run the guard on a timer, so it keeps watching while no frames are sent (lighting paused,
+    /// screen off). Tests turn it off to stay single-threaded.
+    /// </param>
+    internal LinkHubDevice(IHidDevice hid, string name, DeviceKind kind, byte deviceId, int lsAdapterFallbackLeds,
+        TimeSpan? coolingCheckInterval = null, bool backgroundCheck = true)
     {
         _hid = hid;
+        _checkInterval = coolingCheckInterval ?? DefaultCoolingCheckInterval;
+        _backgroundCheck = backgroundCheck;
         Name = name;
         Kind = kind;
         _deviceId = deviceId;
@@ -76,6 +105,12 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
 
     /// <summary>Children found on the hub, in hub order (empty ports skipped).</summary>
     public IReadOnlyList<BragiChild> Children { get; private set; } = [];
+
+    /// <summary>Hub channels the cooling guard watches (fans spinning above <see cref="GuardMinBaselineRpm"/> before the takeover).</summary>
+    public int WatchedFans { get { lock (_gate) return _watched; } }
+
+    /// <summary>True once the cooling guard handed the hub back to hardware mode; lighting stays off until it is opened again.</summary>
+    public bool CoolingTripped { get { lock (_gate) return _coolingTripped; } }
 
     // ---- Startup ----------------------------------------------------------------------------
 
@@ -105,10 +140,19 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     }
 
     /// <summary>
-    /// Takes the hub over: closes handles another app may have left open, switches to software
-    /// mode, reads the child list and opens the lighting endpoint.
+    /// Takes the hub over: closes handles another app may have left open, checks the child list and
+    /// notes the fan speeds (cooling guard), switches to software mode, reads the child list again and
+    /// opens the lighting endpoint.
     /// </summary>
-    internal void Initialize()
+    /// <param name="allowUnknownChildren">
+    /// Keep a hub that has children we don't know (pumps, AIOs, new types). Only for the developer
+    /// setting <c>lighting.allowUntestedDrivers</c>; their lighting is skipped either way.
+    /// </param>
+    /// <returns>
+    /// False if the hub was refused because of an unknown child; it is back in hardware mode (or was
+    /// never taken out of it). The caller disposes the device.
+    /// </returns>
+    internal bool Initialize(bool allowUnknownChildren = false)
     {
         lock (_gate)
         {
@@ -126,23 +170,57 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
             // COOLING RISK (#23): in software mode the hub may stop running its stored fan and pump
             // curves and wait for the host to send speeds. SignalRGB's plugin keeps writing fan speeds
             // the whole time it holds the hub in software mode, which suggests it does. We don't send
-            // speeds (SetDuty is not supported yet), so until a hardware test shows the fans keep
-            // following their curves in software mode, the device entry stays "planned" and the app
-            // never opens this hub (see LightingModule.UsableDriver).
+            // speeds (SetDuty is not supported yet). The hardware test lit one QX fan, but that fan had
+            // no power, so fan speeds in software mode are still unverified. Hence the cooling guard:
+            //  1. Children are read before the mode changes, if the hub answers that in hardware mode,
+            //     and again after; any type we don't know (a pump or AIO above all) refuses the hub.
+            //  2. Fan speeds are noted in hardware mode; CheckCooling hands the hub back if a fan that
+            //     was spinning slows down sharply or stops reporting.
             // TODO verify on hardware (#23): fan and pump speeds after entering software mode with no
-            // speed writes; if they stop following the curves, lighting needs fan control first.
+            // speed writes, and whether the child list and speeds can be read in hardware mode.
+            if (TryReadChildren() is { } before && !allowUnknownChildren && HasUnknownChild(before))
+                return false; // nothing changed yet: still in hardware mode
+
+            TakeBaseline();
             SetMode(ModeSoftware);
             // TODO verify on hardware: whether the hub needs a moment after entering software mode before
             // the child list is complete. We deliberately don't copy SignalRGB's fixed long wait.
 
             var children = ReadChildren();
+            if (!allowUnknownChildren && HasUnknownChild(children))
+            {
+                RestoreHardwareQuiet();
+                return false;
+            }
+            // Speeds read as invalid in hardware mode: note them right after the switch instead, before
+            // a fan that is no longer driven could have slowed down much.
+            if (_watched == 0) TakeBaseline();
+
             var sections = new List<int>();
             if (children.Any(c => c.Type == TypeLsAdapter)) ReadAdapterSections(sections);
             BuildLayout(children, sections);
 
             Command(b => OpenEndpoint(b, _deviceId, HandleLighting, EndpointLighting), CmdOpenEndpoint);
             _lightingOpen = true;
+
+            _lastCheck = Stopwatch.GetTimestamp();
+            if (_watched > 0 && _backgroundCheck)
+            {
+                // Twice per interval, so a check skipped because a frame just made one is never more than half an interval late.
+                var period = _checkInterval / 2;
+                _guardTimer = new Timer(_ => OnGuardTimer(), null, period, period);
+            }
+            return true;
         }
+    }
+
+    static bool HasUnknownChild(List<BragiChild> children) => children.Exists(c => !IsKnownType(c.Type));
+
+    /// <summary>The child list, or null if the hub doesn't give it (for example in hardware mode).</summary>
+    List<BragiChild>? TryReadChildren()
+    {
+        try { return ReadChildren(); }
+        catch (IOException) { return null; }
     }
 
     List<BragiChild> ReadChildren()
@@ -249,16 +327,24 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     /// <summary>
     /// Sends the frame: a write-endpoint packet with the length and data type, then stream packets
     /// with the rest, each answered by the hub. Skipped while the hub is in hardware mode (after
-    /// <see cref="RestoreAuto"/>).
+    /// <see cref="RestoreAuto"/>). Runs the cooling guard when it is due (at most every couple of
+    /// seconds, without allocating).
     /// TODO verify on hardware (#23): SignalRGB doesn't read a reply after stream packets, OpenRGB does;
     /// we wait for one (a late or missing one is handled by <see cref="Exchange"/>).
     /// </summary>
+    /// <exception cref="IOException">
+    /// The hub didn't answer, or the cooling guard tripped (nothing is sent; the message says which
+    /// fan), so the engine drops the device and the app shows why.
+    /// </exception>
     public void Flush()
     {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_coolingTripped) throw new IOException(_tripReason);
             if (!_software || !_lightingOpen || _rgb.Length == 0) return;
+            if (_watched > 0 && Stopwatch.GetElapsedTime(_lastCheck) >= _checkInterval && !CheckCoolingLocked())
+                throw new IOException(_tripReason);
             // Waiting for each answer paces the packets; SignalRGB leaves ~1 ms between them.
             // TODO verify on hardware: whether an extra delay is still needed between packets.
             int sent = WriteFirst(_out, LightingDeviceId(_deviceId, true), HandleLighting, DataTypeLighting, _rgb);
@@ -268,6 +354,84 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
                 sent += WriteContinuation(_out, LightingDeviceId(_deviceId, false), HandleLighting, _rgb.AsSpan(sent));
                 Exchange(CmdStreamEndpoint, ReplyTimeoutMs);
             }
+        }
+    }
+
+    // ---- Cooling guard ------------------------------------------------------------------------
+
+    /// <summary>Notes each channel's speed as the guard's baseline; only fans above <see cref="GuardMinBaselineRpm"/> are watched.</summary>
+    void TakeBaseline()
+    {
+        Array.Clear(_baseline);
+        _watched = 0;
+        int count = ReadReadings(EndpointFanRpm);
+        for (int ch = 0; ch < count; ch++)
+        {
+            if (_readings[ch] <= GuardMinBaselineRpm) continue; // invalid (int.MinValue), stopped or unpowered
+            _baseline[ch] = _readings[ch];
+            _watched++;
+        }
+    }
+
+    /// <summary>
+    /// Reads the fan speeds and, if a watched fan now reads below <see cref="GuardDropRatio"/> of its
+    /// baseline, reads 0 or has no reading (or the read fails), hands the hub back to hardware mode so
+    /// its stored curves run, and stops lighting for good (until the device is opened again).
+    /// Fans that weren't spinning before the takeover are not watched. Called by <see cref="Flush"/>
+    /// when due, and by a timer while no frames are sent.
+    /// </summary>
+    /// <returns>True if cooling looks fine; false if the guard has tripped.</returns>
+    public bool CheckCooling()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return CheckCoolingLocked();
+        }
+    }
+
+    bool CheckCoolingLocked()
+    {
+        _lastCheck = Stopwatch.GetTimestamp();
+        if (_coolingTripped) return false;
+        if (_watched == 0 || !_software) return true; // nothing to watch, or the hub's own curves already run
+        int count = ReadReadings(EndpointFanRpm);
+        for (int ch = 0; ch < MaxChannels; ch++)
+        {
+            int baseline = _baseline[ch];
+            if (baseline == 0) continue;
+            int now = ch < count ? _readings[ch] : int.MinValue; // a failed read counts as no reading
+            if (now != int.MinValue && now > 0 && now >= baseline * GuardDropRatio) continue;
+            TripCooling(ch, baseline, now);
+            return false;
+        }
+        return true;
+    }
+
+    void TripCooling(int channel, int baseline, int now)
+    {
+        _coolingTripped = true;
+        string reading = now == int.MinValue ? "no reading" : $"{now} rpm";
+        _tripReason = $"Cooling guard: the fan on hub channel {channel} went from {baseline} rpm to {reading}, so the hub was handed back to its own fan curves and lighting stopped.";
+        RestoreHardwareQuiet();
+    }
+
+    /// <summary>Back to hardware mode; a hub that doesn't answer is left as it is (Dispose tries again).</summary>
+    void RestoreHardwareQuiet()
+    {
+        try { SetMode(ModeHardware); }
+        catch (IOException) { }
+    }
+
+    void OnGuardTimer()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _coolingTripped || Stopwatch.GetElapsedTime(_lastCheck) < _checkInterval) return; // a frame checked recently
+#pragma warning disable CA1031 // a timer callback must never throw; a failed read already trips the guard
+            try { CheckCoolingLocked(); }
+            catch (Exception) { }
+#pragma warning restore CA1031
         }
     }
 
@@ -350,6 +514,7 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         {
             if (_disposed) return;
             _disposed = true;
+            _guardTimer?.Dispose(); // a callback already waiting on the lock sees _disposed
             try
             {
                 if (_identified)
@@ -385,10 +550,14 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         Exchange(command, ReplyTimeoutMs);
     }
 
-    /// <summary>Opens <paramref name="endpoint"/> on the auxiliary handle and reads it once. Caller closes the handle.</summary>
+    /// <summary>
+    /// Opens <paramref name="endpoint"/> on the auxiliary handle and reads it once. Caller closes the
+    /// handle. Doesn't allocate, so the cooling guard can run from <see cref="Flush"/>.
+    /// </summary>
     int OpenAndRead(byte endpoint, Span<byte> dest)
     {
-        Command(b => OpenEndpoint(b, _deviceId, HandleAuxiliary, endpoint), CmdOpenEndpoint);
+        OpenEndpoint(_out, _deviceId, HandleAuxiliary, endpoint);
+        Exchange(CmdOpenEndpoint, ReplyTimeoutMs);
         ReadEndpoint(_out, _deviceId, HandleAuxiliary);
         int n = Exchange(CmdReadEndpoint, ReplyTimeoutMs);
         return CopyPayload(ReplyPayloadOffset, n, dest);
