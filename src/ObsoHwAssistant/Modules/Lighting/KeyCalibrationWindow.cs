@@ -45,6 +45,7 @@ public sealed class KeyCalibrationWindow : Window
     readonly LightingStage _stage = new() { Height = 300, Margin = new Thickness(0, 12, 0, 0), Cursor = Cursors.Hand, ShowNames = false };
     readonly Button _notKey, _underglow, _skip, _undo, _finish;
     bool _snapshotDown;
+    bool _pendingCtrl;
 
     public KeyCalibrationWindow(LightingModule module, FoundDevice device, KeyLayout shipped)
     {
@@ -303,6 +304,20 @@ public sealed class KeyCalibrationWindow : Window
         var key = e.Key switch { Key.System => e.SystemKey, Key.ImeProcessed => e.ImeProcessedKey, Key.DeadCharProcessed => e.DeadCharProcessedKey, _ => e.Key };
         if (key == Key.Escape) { AskCancel(); return; }
         if (key == Key.Snapshot) _snapshotDown = true;
+        if (key == Key.LeftCtrl)
+        {
+            // AltGr arrives as a made-up Left Ctrl followed at once by Right Alt. Record Left Ctrl only
+            // once the input queue is empty and no Right Alt came with it.
+            _pendingCtrl = true;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!_pendingCtrl) return;
+                _pendingCtrl = false;
+                RecordPress(Key.LeftCtrl, extended: false);
+            }, System.Windows.Threading.DispatcherPriority.Background);
+            return;
+        }
+        if (key == Key.RightAlt) _pendingCtrl = false;
         RecordPress(key);
     }
 
@@ -315,13 +330,14 @@ public sealed class KeyCalibrationWindow : Window
         if (e.Key == Key.Snapshot) _snapshotDown = false;
     }
 
-    void RecordPress(Key key)
+    void RecordPress(Key key, bool? extended = null)
     {
+        if (!_running) return;
         int vk = KeyInterop.VirtualKeyFromKey(key);
         // Bit 24 of the key message: the "extended" flag that tells numpad Enter from Enter, and the
         // navigation block from the numpad with Num Lock off. Read from the message being handled now.
-        bool extended = ((ComponentDispatcher.CurrentKeyboardMessage.lParam.ToInt64() >> 24) & 1) != 0;
-        if (KeyNames.FromVirtualKey(vk, extended) is { } name) RecordKey(name);
+        bool ext = extended ?? ((ComponentDispatcher.CurrentKeyboardMessage.lParam.ToInt64() >> 24) & 1) != 0;
+        if (KeyNames.FromVirtualKey(vk, ext) is { } name) RecordKey(name);
         else Update($"OBSO doesn't know that key ({key}). Click it on the picture, or Skip.", error: true);
     }
 
