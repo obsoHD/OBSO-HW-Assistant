@@ -1,22 +1,25 @@
 <UserControl x:Class="ObsoHwAssistant.Views.SettingsPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <ScrollViewer>
-        <StackPanel Margin="28,22,28,28" MaxWidth="760" HorizontalAlignment="Left">
-            <TextBlock Text="Settings" Style="{StaticResource H1}" Margin="0,0,0,16"/>
+    <ScrollViewer Style="{StaticResource PageScroll}">
+        <!-- A form page: kept to a readable width -->
+        <StackPanel Margin="{StaticResource PagePadding}" MaxWidth="{StaticResource ReadableWidth}" HorizontalAlignment="Left">
+            <TextBlock Text="Settings" Style="{StaticResource H1}"/>
+            <TextBlock Style="{StaticResource PageIntro}" Text="Startup, updates, features, hotkeys, sensors and game detection."/>
 
             <Border Style="{StaticResource CardBorder}">
                 <StackPanel>
                     <TextBlock Text="General" Style="{StaticResource H2}"/>
                     <CheckBox x:Name="SetStartup" Style="{StaticResource Toggle}" Content="Start with Windows (in the tray)" Click="Startup_Click"/>
-                    <TextBlock Style="{StaticResource Hint}" Margin="52,4,0,0" TextWrapping="Wrap" Text="Runs at sign-in through a Windows startup task, so there's no admin prompt every time."/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="{StaticResource UnderToggle}" Text="Runs at sign-in through a Windows startup task, so there's no administrator prompt every time."/>
                     <CheckBox x:Name="SetUpdates" Style="{StaticResource Toggle}" Margin="0,12,0,0" Content="Check for updates once a day" Click="Updates_Click"/>
-                    <TextBlock Style="{StaticResource Hint}" Margin="52,4,0,0" TextWrapping="Wrap" Text="Asks GitHub (api.github.com) for the latest release's version number, sending nothing but the app's version. Nothing is downloaded or installed: you decide whether to get it from the release page."/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="{StaticResource UnderToggle}" Text="Asks GitHub (api.github.com) for the latest release's version number, sending nothing but the app's version. Nothing is downloaded or installed: you decide whether to get it from the release page."/>
                     <StackPanel Orientation="Horizontal" Margin="52,6,0,0">
                         <TextBlock x:Name="UpdateStatus" Style="{StaticResource Hint}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="480"/>
-                        <Button x:Name="CheckNowButton" Style="{StaticResource LinkButton}" Content="Check now" Click="CheckNow_Click" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                        <Button x:Name="CheckNowButton" Style="{StaticResource LinkButton}" Content="Check now" Click="CheckNow_Click" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"
+                                AutomationProperties.Name="Check for updates now"/>
                     </StackPanel>
-                    <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="#1d3b2c" CornerRadius="8" Padding="12,10" Margin="0,12,0,0">
+                    <Border x:Name="UpdateBanner" Visibility="Collapsed" Style="{StaticResource OkBanner}" Margin="0,12,0,0">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Open release page" Click="ReleasePage_Click" VerticalAlignment="Center"/>
                             <TextBlock x:Name="UpdateBannerText" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
@@ -25,43 +28,43 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border Style="{StaticResource Section}">
                 <StackPanel>
                     <TextBlock Text="Features" Style="{StaticResource H2}"/>
-                    <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8" TextWrapping="Wrap" Text="Turn off what you don't use. A feature that's off runs nothing in the background and disappears from the menu and tray."/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8" Text="Turn off what you don't use. A feature that's off runs nothing in the background and disappears from the sidebar and the tray menu."/>
                     <StackPanel x:Name="FeatureList"/>
                 </StackPanel>
             </Border>
 
-            <Border x:Name="HotkeysCard" Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border x:Name="HotkeysCard" Style="{StaticResource Section}">
                 <StackPanel>
                     <TextBlock Text="Hotkeys" Style="{StaticResource H2}"/>
-                    <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,4" TextWrapping="Wrap" Text="Work everywhere in Windows. Click a box and press the new shortcut (with Ctrl, Alt or Win)."/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,4" Text="Work everywhere in Windows. Click a box, or Tab to it, and press the new shortcut (with Ctrl, Alt or Win)."/>
                     <StackPanel x:Name="HotkeyList"/>
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border Style="{StaticResource Section}">
                 <StackPanel>
                     <TextBlock Text="Sensors" Style="{StaticResource H2}"/>
                     <CheckBox x:Name="SetDrives" Style="{StaticResource Toggle}" Content="Include drives (temperature, health, space)" Click="Drives_Click"/>
-                    <TextBlock Style="{StaticResource Hint}" Margin="52,4,0,0" TextWrapping="Wrap" Text="Off by default: reading drive health every few seconds can keep hard disks from spinning down."/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="{StaticResource UnderToggle}" Text="Off by default: reading drive health every few seconds can keep hard disks from spinning down."/>
                 </StackPanel>
             </Border>
 
-            <Border x:Name="GamesCard" Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border x:Name="GamesCard" Style="{StaticResource Section}">
                 <StackPanel>
                     <TextBlock Text="Game detection" Style="{StaticResource H2}"/>
-                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="Used by auto Power mode, the Discord &quot;Playing&quot; status and game themes in Lighting. Anything installed through Steam or Epic counts as a game."/>
-                    <TextBlock Text="Also count these as games (exe names, comma separated)" Style="{StaticResource Label}"/>
-                    <TextBox x:Name="SetExtra" TextChanged="Games_Changed"/>
-                    <TextBlock Text="Never count these as games" Style="{StaticResource Label}"/>
-                    <TextBox x:Name="SetIgnore" TextChanged="Games_Changed"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="Used by auto Power mode, the Discord &quot;Playing&quot; status and game themes in Lighting. Anything installed through Steam or Epic counts as a game."/>
+                    <TextBlock x:Name="SetExtraLabel" Text="Also count these as games (exe names, comma separated)" Style="{StaticResource Label}"/>
+                    <TextBox x:Name="SetExtra" TextChanged="Games_Changed" AutomationProperties.LabeledBy="{Binding ElementName=SetExtraLabel}" ToolTip="For example: minecraft.exe, factorio.exe"/>
+                    <TextBlock x:Name="SetIgnoreLabel" Text="Never count these as games (exe names, comma separated)" Style="{StaticResource Label}"/>
+                    <TextBox x:Name="SetIgnore" TextChanged="Games_Changed" AutomationProperties.LabeledBy="{Binding ElementName=SetIgnoreLabel}" ToolTip="For example a launcher that Steam installed but that isn't a game"/>
                     <TextBlock x:Name="SetRoots" Style="{StaticResource Hint}" Margin="0,10,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border Style="{StaticResource Section}">
                 <StackPanel>
                     <TextBlock Text="About" Style="{StaticResource H2}"/>
                     <StackPanel Orientation="Horizontal">
@@ -69,10 +72,11 @@
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock x:Name="AboutTitle" FontSize="15" FontWeight="SemiBold"/>
                             <TextBlock Style="{StaticResource Hint}" Text="Made by OBSO Digital s.r.o."/>
-                            <Button Style="{StaticResource LinkButton}" Content="github.com/obsoHD/OBSO-HW-Assistant ↗" Click="Repo_Click" HorizontalAlignment="Left"/>
+                            <Button Style="{StaticResource LinkButton}" Content="github.com/obsoHD/OBSO-HW-Assistant ↗" Click="Repo_Click" HorizontalAlignment="Left"
+                                    AutomationProperties.Name="Open the project on GitHub"/>
                         </StackPanel>
                     </StackPanel>
-                    <TextBlock x:Name="SetAbout" Style="{StaticResource Hint}" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="SetAbout" Style="{StaticResource Hint}" Margin="0,10,0,0"/>
                 </StackPanel>
             </Border>
         </StackPanel>
