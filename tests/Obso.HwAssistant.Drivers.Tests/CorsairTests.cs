@@ -1,0 +1,411 @@
+using System.Buffers.Binary;
+using Obso.HwAssistant.Drivers.Corsair;
+using Obso.HwAssistant.Drivers.Transport;
+using Obso.HwAssistant.Sdk.Devices;
+using Obso.HwAssistant.Sdk.Lighting;
+using static Obso.HwAssistant.Drivers.Corsair.BragiProtocol;
+
+namespace Obso.HwAssistant.Drivers.Tests;
+
+/// <summary>
+/// A simulated LINK hub: answers every request with "OK", serves endpoint reads from canned
+/// payloads, and can record what was sent. Answers are prebuilt, so with recording off it doesn't
+/// allocate (for the zero-allocation test).
+/// </summary>
+sealed class HubSim : IHidDevice
+{
+    readonly Dictionary<byte, byte[]> _replies = [];
+    byte _lastCommand;
+    byte _openEndpoint;
+
+    public HubSim(int reportLength = 513) => OutputReportLength = InputReportLength = reportLength;
+
+    public int OutputReportLength { get; }
+    public int InputReportLength { get; }
+    public int FeatureReportLength => 0;
+    public bool Record { get; set; } = true;
+    public bool Silent { get; set; }
+    public bool ThrowOnWrite { get; set; }
+    public bool Disposed { get; private set; }
+    public List<byte[]> Writes { get; } = [];
+
+    /// <summary>Serves <paramref name="payload"/> for reads of <paramref name="endpoint"/>.</summary>
+    public void Serve(byte endpoint, byte[] payload)
+    {
+        var r = new byte[InputReportLength];
+        r[ReplyCommandOffset] = CmdReadEndpoint;
+        payload.CopyTo(r, ReplyPayloadOffset);
+        _replies[endpoint] = r;
+    }
+
+    public void Write(ReadOnlySpan<byte> report)
+    {
+        if (ThrowOnWrite) throw new IOException("unplugged");
+        if (Record) Writes.Add(report.ToArray());
+        _lastCommand = report[CommandOffset];
+        if (_lastCommand == CmdOpenEndpoint) _openEndpoint = report[ArgsOffset + 1];
+    }
+
+    public int Read(Span<byte> report, int timeoutMs)
+    {
+        if (Silent) return 0;
+        report.Clear();
+        if (_lastCommand == CmdReadEndpoint && _replies.TryGetValue(_openEndpoint, out var r))
+            r.AsSpan(0, Math.Min(r.Length, report.Length)).CopyTo(report);
+        report[ReplyCommandOffset] = _lastCommand;
+        report[ReplyStatusOffset] = StatusOk;
+        return report.Length;
+    }
+
+    public void SetFeature(ReadOnlySpan<byte> report) { }
+    public void GetFeature(Span<byte> report) { }
+    public void Dispose() => Disposed = true;
+
+    public IEnumerable<byte[]> Commands(byte cmd) => Writes.Where(w => w[CommandOffset] == cmd);
+}
+
+sealed class SimHost(IHidDevice device, ushort usagePage = UsagePage, int iface = 0) : IHidHost
+{
+    readonly HidEndpoint _ep = new(VendorId, LinkHubProductId, iface, usagePage, Usage, "sim");
+    public IReadOnlyList<HidEndpoint> Find(ushort vendorId, ushort productId) =>
+        vendorId == VendorId && productId == LinkHubProductId ? [_ep] : [];
+    public IHidDevice Open(HidEndpoint endpoint) => device;
+}
+
+public class CorsairTests
+{
+    static readonly string[] FiveFans = ["QX fan 1", "QX fan 2", "QX fan 3", "QX fan 4", "LX fan 1"];
+    static readonly DetectedDevice Detected = new(new HardwareId(Bus.Usb, VendorId, LinkHubProductId), "iCUE LINK", "sim");
+
+    /// <summary>Child list payload: count, reserved, then per port an 8-byte record plus the device id.</summary>
+    static byte[] Children(params (byte Type, byte Model)?[] ports)
+    {
+        var b = new List<byte> { (byte)ports.Length, 0 };
+        foreach (var p in ports)
+        {
+            if (p is not { } c) { b.AddRange(new byte[8]); continue; }
+            var id = "0100ABCDEF"u8.ToArray();
+            b.AddRange([0, 0, c.Type, c.Model, 0, 0, 0, (byte)id.Length]);
+            b.AddRange(id);
+        }
+        return b.ToArray();
+    }
+
+    static byte[] Sections(params ushort[] leds)
+    {
+        var b = new byte[1 + leds.Length * 2];
+        b[0] = (byte)leds.Length;
+        for (int i = 0; i < leds.Length; i++) BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(1 + i * 2), leds[i]);
+        return b;
+    }
+
+    /// <summary>Our PC's layout plus fans: empty port 0, two QX fans, the LS adapter (22 LEDs in 2 sections), an LX fan.</summary>
+    static HubSim TypicalHub()
+    {
+        var sim = new HubSim();
+        sim.Serve(EndpointChildren, Children(null, (TypeQxFan, 0), (TypeQxFan, 0), (TypeLsAdapter, 0), (TypeLxFan, 0)));
+        sim.Serve(EndpointAdapterLeds, Sections(12, 10));
+        return sim;
+    }
+
+    static LinkHubDevice Open(HubSim sim)
+    {
+        var dev = new LinkHubDriver(new SimHost(sim)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        Assert.NotNull(dev);
+        return Assert.IsType<LinkHubDevice>(dev);
+    }
+
+    [Fact]
+    public void Entry_uses_this_driver_and_is_in_preview()
+    {
+        var entry = TestDevices.Entry("corsair-icue-link-hub");
+        Assert.Equal(new LinkHubDriver(new FakeHidHost()).Protocol, entry.Protocol);
+        Assert.Equal(SupportLevel.Preview, entry.Support);
+        Assert.Contains(BuiltInDrivers.Create(new FakeHidHost(), null), d => d is LinkHubDriver);
+    }
+
+    [Fact]
+    public void Child_list_becomes_one_zone_per_lit_child_in_hub_order()
+    {
+        using var hub = Open(TypicalHub());
+
+        Assert.Equal(DeviceKind.FanHub, hub.Kind);
+        Assert.Equal(
+            new LightingZone[] { new LightingZone("QX fan 1", 34), new LightingZone("QX fan 2", 34), new LightingZone("LS adapter", 22), new LightingZone("LX fan 1", 18) },
+            hub.Zones);
+        Assert.Equal(new FanChannel[] { new("QX fan 1", 1), new("QX fan 2", 2), new("LX fan 1", 4) }, hub.Fans);
+    }
+
+    [Fact]
+    public void Child_list_parser_skips_empty_ports_and_reports_truncation()
+    {
+        var list = new List<BragiChild>();
+        var payload = Children(null, (TypeRxFan, 2), null);
+        Assert.True(TryParseChildren(payload, list));
+        Assert.Equal(new BragiChild[] { new(1, TypeRxFan, 2) }, list);
+        Assert.False(TryParseChildren(payload.AsSpan(0, payload.Length - 9), list));
+    }
+
+    [Fact]
+    public void Child_list_spanning_two_reads_is_joined()
+    {
+        // 5 children = 92 bytes: more than one 64-byte report holds, so the hub needs a second read.
+        var full = Children((TypeQxFan, 0), (TypeQxFan, 0), (TypeQxFan, 0), (TypeQxFan, 0), (TypeLxFan, 0));
+        int firstPart = 64 - ReplyPayloadOffset;
+        int reads = 0;
+        var fake = new FakeHid(64, 64)
+        {
+            OnRead = last =>
+            {
+                var r = new byte[64];
+                r[ReplyCommandOffset] = last![CommandOffset];
+                if (last[CommandOffset] == CmdReadEndpoint && last[ArgsOffset] == HandleAuxiliary)
+                {
+                    if (reads++ == 0) full.AsSpan(0, firstPart).CopyTo(r.AsSpan(ReplyPayloadOffset));
+                    else full.AsSpan(firstPart).CopyTo(r.AsSpan(ReplyContinuationPayloadOffset));
+                }
+                return r;
+            },
+        };
+        using var dev = new LinkHubDriver(new SimHost(fake)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        Assert.NotNull(dev);
+        Assert.Equal(FiveFans, dev.Zones.Select(z => z.Name));
+    }
+
+    [Fact]
+    public void Refuses_to_open_a_device_that_does_not_answer_and_never_changes_its_mode()
+    {
+        var fake = new FakeHid(513, 513); // no OnRead: every read times out
+        var dev = new LinkHubDriver(new SimHost(fake)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+
+        Assert.Null(dev);
+        Assert.True(fake.Disposed);
+        Assert.All(fake.Writes, w => Assert.True(w[CommandOffset] is CmdPing or CmdGetProperty));
+    }
+
+    [Fact]
+    public void Refuses_a_device_that_answers_with_an_error()
+    {
+        var fake = new FakeHid(513, 513) { OnRead = last => { var r = new byte[513]; r[ReplyCommandOffset] = last![CommandOffset]; r[ReplyStatusOffset] = 0x05; return r; } };
+        Assert.Null(new LinkHubDriver(new SimHost(fake)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected));
+        Assert.DoesNotContain(fake.Writes, w => w[CommandOffset] == CmdSetProperty);
+    }
+
+    [Fact]
+    public void Ignores_other_hid_collections()
+    {
+        var sim = TypicalHub();
+        Assert.Null(new LinkHubDriver(new SimHost(sim, usagePage: 0xFF00)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected));
+        Assert.Null(new LinkHubDriver(new SimHost(sim, iface: 1)).Open(TestDevices.Entry("corsair-icue-link-hub"), Detected));
+        Assert.Empty(sim.Writes);
+    }
+
+    [Fact]
+    public void Mode_packets_carry_property_and_three_byte_value()
+    {
+        var b = new byte[16];
+        SetProperty(b, 0x01, PropMode, ModeSoftware);
+        Assert.Equal(new byte[] { 0x00, 0x00, 0x01, 0x01, 0x03, 0x00, 0x02, 0x00, 0x00 }, b[..9]);
+        SetProperty(b, 0x01, PropMode, ModeHardware);
+        Assert.Equal(new byte[] { 0x00, 0x00, 0x01, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00 }, b[..9]);
+        SetProperty(b, 0x01, 0x10, 0x030201);
+        Assert.Equal(new byte[] { 0x01, 0x02, 0x03 }, b[6..9]);
+    }
+
+    [Fact]
+    public void Startup_pings_closes_stale_handles_then_enters_software_mode()
+    {
+        var sim = TypicalHub();
+        using var hub = Open(sim);
+
+        Assert.Equal(CmdPing, sim.Writes[0][CommandOffset]);
+        Assert.Equal(new[] { HandleLighting, HandleBackground, HandleAuxiliary },
+            sim.Writes.Skip(1).Take(3).Select(w => { Assert.Equal(CmdCloseHandle, w[CommandOffset]); return w[ArgsOffset + 1]; }));
+        var mode = sim.Writes[4];
+        Assert.Equal(CmdSetProperty, mode[CommandOffset]);
+        Assert.Equal(new byte[] { PropMode, 0, ModeSoftware }, mode[ArgsOffset..(ArgsOffset + 3)]);
+        // Lighting endpoint is opened on handle 0 last.
+        var open = sim.Writes[^1];
+        Assert.Equal(new byte[] { CmdOpenEndpoint, HandleLighting, EndpointLighting }, open[CommandOffset..(CommandOffset + 3)]);
+    }
+
+    [Fact]
+    public void Lighting_frame_is_split_into_first_and_continuation_packets()
+    {
+        var sim = new HubSim(65);
+        sim.Serve(EndpointChildren, Children((TypeQxFan, 0), (TypeQxFan, 0), (TypeLxFan, 0)));
+        using var hub = Open(sim);
+        int leds = hub.Zones.Sum(z => z.LedCount);
+        Assert.Equal(86, leds);
+
+        var expected = new byte[leds * 3];
+        int o = 0;
+        for (int z = 0; z < hub.Zones.Count; z++)
+        {
+            var colours = Enumerable.Range(0, hub.Zones[z].LedCount).Select(i => new Rgb((byte)z, (byte)i, (byte)(i + 100))).ToArray();
+            hub.SetZone(z, colours);
+            foreach (var c in colours) { expected[o++] = c.R; expected[o++] = c.G; expected[o++] = c.B; }
+        }
+        sim.Writes.Clear();
+        hub.Flush();
+
+        Assert.Equal(PacketCount(expected.Length, 65), sim.Writes.Count);
+        Assert.Equal(5, sim.Writes.Count); // 258 bytes: 54 in the first packet, 60 in each continuation
+
+        var first = sim.Writes[0];
+        Assert.Equal(65, first.Length);
+        Assert.Equal((byte)(DefaultDeviceId | LightingDeviceFlag), first[DeviceIdOffset]);
+        Assert.Equal(CmdWriteEndpoint, first[CommandOffset]);
+        Assert.Equal(HandleLighting, first[WriteHandleOffset]);
+        Assert.Equal((uint)(expected.Length + 2), BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(WriteLengthOffset)));
+        Assert.Equal(new byte[] { 0x12, 0x00 }, first[WriteDataTypeOffset..WriteDataOffset]);
+
+        var data = new List<byte>(first[WriteDataOffset..]);
+        foreach (var w in sim.Writes.Skip(1))
+        {
+            Assert.Equal(CmdStreamEndpoint, w[CommandOffset]);
+            Assert.Equal(HandleLighting, w[ArgsOffset]);
+            data.AddRange(w[StreamDataOffset..]);
+        }
+        Assert.Equal(expected, data.Take(expected.Length));
+        Assert.All(data.Skip(expected.Length), b => Assert.Equal(0, b));
+    }
+
+    [Fact]
+    public void Flush_throws_IOException_when_the_hub_stops_answering()
+    {
+        var sim = TypicalHub();
+        using var hub = Open(sim);
+        sim.Silent = true;
+        Assert.Throws<IOException>(hub.Flush);
+        sim.Silent = false;
+        sim.ThrowOnWrite = true;
+        Assert.Throws<IOException>(hub.Flush);
+    }
+
+    [Fact]
+    public void Flush_does_not_allocate()
+    {
+        var sim = TypicalHub();
+        using var hub = Open(sim);
+        sim.Record = false;
+        var colours = new Rgb[34];
+        hub.SetZone(0, colours);
+        hub.Flush(); // warm up
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            colours[0] = new Rgb((byte)i, 0, 0);
+            hub.SetZone(0, colours);
+            hub.Flush();
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Fact]
+    public void Dispose_closes_lighting_and_hands_back_hardware_mode()
+    {
+        var sim = TypicalHub();
+        var hub = Open(sim);
+        sim.Writes.Clear();
+        hub.Dispose();
+
+        Assert.Contains(sim.Writes, w => w[CommandOffset] == CmdCloseHandle && w[ArgsOffset + 1] == HandleLighting);
+        var last = sim.Commands(CmdSetProperty).Last();
+        Assert.Equal(new byte[] { PropMode, 0, ModeHardware }, last[ArgsOffset..(ArgsOffset + 3)]);
+        Assert.True(sim.Disposed);
+        hub.Dispose(); // twice is fine
+        Assert.Throws<ObjectDisposedException>(hub.Flush);
+    }
+
+    [Fact]
+    public void Dispose_never_throws_on_an_unplugged_hub()
+    {
+        var sim = TypicalHub();
+        var hub = Open(sim);
+        sim.ThrowOnWrite = true;
+        hub.Dispose();
+        Assert.True(sim.Disposed);
+    }
+
+    [Fact]
+    public void SetDuty_clamps_to_safe_range_and_names_the_fan_channel()
+    {
+        var sim = TypicalHub();
+        using var hub = Open(sim);
+        var fans = hub;
+
+        sim.Writes.Clear();
+        fans.SetDuty(0, 5);
+        fans.SetDuty(2, 150);
+
+        var write = sim.Commands(CmdWriteEndpoint).Last();
+        Assert.Equal(HandleAuxiliary, write[WriteHandleOffset]);
+        Assert.Equal(DataTypeFanSpeeds, BinaryPrimitives.ReadUInt16LittleEndian(write.AsSpan(WriteDataTypeOffset)));
+        var p = write.AsSpan(WriteDataOffset);
+        Assert.Equal(2, p[0]);
+        Assert.Equal(new byte[] { 1, 0, IFanController.MinimumDutyPercent, 0 }, p[1..5].ToArray());
+        Assert.Equal(new byte[] { 4, 0, 100, 0 }, p[5..9].ToArray());
+        Assert.Contains(sim.Writes, w => w[CommandOffset] == CmdOpenEndpoint && w[ArgsOffset + 1] == EndpointFanSpeeds);
+        Assert.Throws<ArgumentOutOfRangeException>(() => fans.SetDuty(3, 50));
+    }
+
+    [Fact]
+    public void RestoreAuto_hands_back_hardware_mode_and_pauses_lighting()
+    {
+        var sim = TypicalHub();
+        using var hub = Open(sim);
+        sim.Writes.Clear();
+        hub.RestoreAuto();
+        Assert.Equal(ModeHardware, sim.Commands(CmdSetProperty).Single()[ArgsOffset + 2]);
+
+        sim.Writes.Clear();
+        hub.Flush();
+        Assert.Empty(sim.Writes);
+
+        hub.SetDuty(1, 60); // takes control back
+        Assert.Equal(ModeSoftware, sim.Commands(CmdSetProperty).Single()[ArgsOffset + 2]);
+    }
+
+    [Fact]
+    public void Rpm_and_temperatures_map_hub_channels_to_fans()
+    {
+        var sim = TypicalHub();
+        using var hub = Open(sim);
+        // 5 channels: status, value LE. Channel 2 has no reading.
+        sim.Serve(EndpointFanRpm, [5, 0, 0, 0, 0, 0xE8, 0x03, 1, 0, 0, 0, 0, 0, 0, 0x34, 0x06]);
+        sim.Serve(EndpointTemperatures, [2, 0, 0x2C, 0x01, 1, 0, 0]);
+
+        var rpm = new int[3];
+        Assert.True(hub.TryReadRpm(rpm));
+        Assert.Equal(new[] { 1000, -1, 1588 }, rpm);
+
+        var temps = new double[4];
+        Assert.Equal(2, hub.TryReadTemperatures(temps));
+        Assert.Equal(30.0, temps[0]);
+        Assert.True(double.IsNaN(temps[1]));
+    }
+
+    [Fact]
+    public void Ls_adapter_falls_back_to_entry_led_count_when_hub_has_none()
+    {
+        var sim = new HubSim();
+        sim.Serve(EndpointChildren, Children((TypeLsAdapter, 0)));
+        sim.Serve(EndpointAdapterLeds, [0]);
+        var entry = TestDevices.Entry("corsair-icue-link-hub");
+        entry.Params!["lsAdapterLeds"] = "22";
+        using var dev = new LinkHubDriver(new SimHost(sim)).Open(entry, Detected);
+        Assert.Equal(new[] { new LightingZone("LS adapter", 22) }, dev!.Zones);
+    }
+
+    [Theory]
+    [InlineData(0, 513, 1)]
+    [InlineData(502, 513, 1)]
+    [InlineData(503, 513, 2)]
+    [InlineData(54, 65, 1)]
+    [InlineData(55, 65, 2)]
+    [InlineData(114, 65, 2)]
+    [InlineData(115, 65, 3)]
+    public void Packet_count(int bytes, int report, int packets) => Assert.Equal(packets, PacketCount(bytes, report));
+}
