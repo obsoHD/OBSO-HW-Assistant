@@ -171,7 +171,7 @@ public sealed class LightingStage : FrameworkElement
         double label = !ShowNames ? 0 : _items.Any(i => i.Note is not null) ? 34 : 20;
         double bw = Math.Max(x1 - x0, 1e-4), bh = Math.Max(y1 - y0, 1e-4);
         double k = Math.Min((w - 2 * Pad) / bw, (h - 2 * Pad - label) / bh);
-        if (!(k > 0)) k = 1;
+        if (double.IsNaN(k) || k <= 0) k = 1;
         var fit = new Fit(x0, y0, k, (w - bw * k) / 2, (h - label - bh * k) / 2);
 
         double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;

@@ -171,18 +171,20 @@ public sealed class ColourPicker
     /// <summary>Hue, saturation and value, each 0..1.</summary>
     public static (double H, double S, double V) ToHsv(Rgb c)
     {
+        // Which channel is largest is decided on the bytes, so no floating-point equality is needed
+        int top = Math.Max(c.R, Math.Max(c.G, c.B)), bottom = Math.Min(c.R, Math.Min(c.G, c.B));
         double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
-        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), d = max - min;
+        double max = top / 255.0, d = (top - bottom) / 255.0;
         double h = 0;
-        if (d > 0)
+        if (top > bottom)
         {
-            if (max == r) h = (g - b) / d % 6;
-            else if (max == g) h = (b - r) / d + 2;
+            if (top == c.R) h = (g - b) / d % 6;
+            else if (top == c.G) h = (b - r) / d + 2;
             else h = (r - g) / d + 4;
             h /= 6;
             if (h < 0) h += 1;
         }
-        return (h, max == 0 ? 0 : d / max, max);
+        return (h, top == 0 ? 0 : d / max, max);
     }
 
     static ControlTemplate? _swatchTemplate;
