@@ -48,9 +48,18 @@ Only the latest release gets security fixes.
   `User-Agent: OBSO-HW-Assistant/<version>` header: no redirects, 10 s timeout, 64 KiB response
   limit. Only the version number is read from the answer. A newer version is announced with a link to
   the fixed release page; the app never downloads or runs an update itself.
-- **Hardware access is read-only until a driver opts in.** Device detection only reads the Windows
-  device list. Drivers will identify a device before writing to it and never probe unknown I²C
-  addresses.
+- **Nothing is written to hardware unless the user switched it on.** Device detection only reads the
+  Windows device list. A driver opens a device only after the user switches that device on, and it
+  identifies the device with a read-only query before its first write. Drivers whose protocol isn't
+  confirmed ("planned" in `devices/`) are never opened. A hidden developer setting
+  (`lighting.allowUntestedDrivers`) exists for hardware testing only.
+- **GPU I²C writes go only to the exact card.** The bus is opened only for the card whose chip and
+  subsystem ids match a device entry. Writes go only to the addresses listed in that entry, and the
+  controller is probed first where the protocol allows it. No other address is ever probed.
+- **Fans are controlled only when the user opts in per fan.** Fans are handed back to BIOS or hub
+  control on exit, crash, sign-out or when switched off. A fan goes to 100 % if its temperature
+  sensor is lost or reads 90 °C or more. After an unclean exit, the app refuses to control fans until
+  the user acknowledges a warning (see `docs/fans.md`).
 - **Dependencies** are audited on every build (NuGet audit fails the build on known-vulnerable
   packages) and kept current by Dependabot. CI actions are pinned to commit SHAs.
 - **Code scanning** with CodeQL runs on every pull request and weekly.
