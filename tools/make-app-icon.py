@@ -1,107 +1,150 @@
 """Builds src/ObsoHwAssistant/Assets/app.ico (exe, window and installer icon).
 
-The original CPU Mode bar chart, redrawn in the OBSO Digital style: a steel-dark
-tile like the knight's armour, a violet rim, and three rising bars in the OBSO
-violets with a soft neon glow. Sizes up to 24 px use a simpler drawing with
-fatter bars so they stay readable.
+The original CPU Mode bar chart in OBSO colours, drawn like a Windows 11 icon:
+a dark squircle tile, three flat bars and one lavender-to-violet gradient.
 
-    python tools/make-app-icon.py                       # writes the icon
-    python tools/make-app-icon.py <out.ico> <preview-dir> # also writes previews
-
-Needs Pillow. The tray icon is drawn live by Tray/IconArt.cs, not from this file.
+Every size is drawn on its own pixel grid (geometry rounded to whole pixels of that size,
+rendered 8x and box-filtered down), so small icons stay crisp instead of being blurry
+reductions of the 256 px art.
 """
 import sys
-from PIL import Image, ImageDraw, ImageFilter
+import numpy as np
+from PIL import Image, ImageFilter
 
-S = 1024  # master size; every icon size is downsampled from it
-
-
-def lerp(a, b, t):
-    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(len(a)))
+SS = 8  # supersampling factor
 
 
-def vgrad(w, h, top, bottom):
-    g = Image.new("RGBA", (w, h))
-    px = g.load()
-    for y in range(h):
-        c = lerp(top, bottom, y / max(1, h - 1))
-        for x in range(w):
-            px[x, y] = c
-    return g
+def hex_rgb(h):
+    h = h.lstrip("#")
+    return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], dtype=np.float64)
 
 
-def rounded_mask(w, h, r, box=None):
-    m = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(m).rounded_rectangle(box or (0, 0, w - 1, h - 1), r, fill=255)
-    return m
+TILE_TOP, TILE_BOTTOM = hex_rgb("2B2932"), hex_rgb("141317")
+BAR_A, BAR_B = hex_rgb("C9B8FF"), hex_rgb("7A35F0")  # lavender -> OBSO violet
 
 
-def master(small=False):
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    inset = 24
-    r = 230
-    tile_box = (inset, inset, S - 1 - inset, S - 1 - inset)
+def squircle_mask(n, x0, y0, x1, y1, exp=5.0):
+    """Superellipse |x|^e + |y|^e <= 1 inside the box, as a float mask on an n x n canvas."""
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float64) + 0.5
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    rx, ry = (x1 - x0) / 2, (y1 - y0) / 2
+    v = np.abs((xx - cx) / rx) ** exp + np.abs((yy - cy) / ry) ** exp
+    return (v <= 1.0).astype(np.float64)
 
-    # Steel-dark tile, like the knight's armour: a touch lighter at the top.
-    tile = vgrad(S, S, (44, 42, 50, 255), (16, 15, 19, 255))
-    img.paste(tile, (0, 0), rounded_mask(S, S, r, tile_box))
 
-    # Violet rim, brighter at the top-left like the logo's shield edge.
-    rim = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(rim)
-    d.rounded_rectangle(tile_box, r, outline=(139, 61, 255, 255), width=12 if not small else 28)
-    shade = vgrad(S, S, (255, 255, 255, 255), (255, 255, 255, 110))
-    rim.putalpha(Image.composite(rim.getchannel("A"), Image.new("L", (S, S), 0), shade.getchannel("A").point(lambda a: a)))
-    img = Image.alpha_composite(img, rim)
+def rrect_mask(n, x0, y0, x1, y1, r):
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float64) + 0.5
+    r = max(0.0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
+    qx = np.maximum(np.maximum(x0 + r - xx, xx - (x1 - r)), 0)
+    qy = np.maximum(np.maximum(y0 + r - yy, yy - (y1 - r)), 0)
+    inside = (xx >= x0) & (xx <= x1) & (yy >= y0) & (yy <= y1)
+    return (inside & (qx * qx + qy * qy <= r * r + 1e-9)).astype(np.float64)
 
-    # Three rising bars, violet neon: lavender -> violet -> deep violet glow.
-    bars = [
-        (230, 600, (201, 166, 255), (139, 92, 246)),
-        (430, 430, (181, 140, 255), (124, 58, 237)),
-        (630, 250, (167, 112, 255), (109, 40, 217)),
-    ]
-    bw, bottom, br = 170, 800, 52
-    if small:
-        # Fewer, fatter pixels at 16-24 px: wider, taller bars and less rounding.
-        bars = [(150, 560, *bars[0][2:]), (400, 360, *bars[1][2:]), (650, 160, *bars[2][2:])]
-        bw, bottom, br = 220, 870, 40
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    for x, top, c1, _ in bars:
-        gd.rounded_rectangle((x - 20, top - 20, x + bw + 20, bottom + 20), br + 20, fill=c1 + (150,))
-    glow = glow.filter(ImageFilter.GaussianBlur(46))
-    if not small:
-        img = Image.alpha_composite(img, glow)
 
-    for x, top, c1, c2 in bars:
-        h = bottom - top
-        bar = vgrad(bw, h, c1 + (255,), c2 + (255,))
-        layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        layer.paste(bar, (x, top), rounded_mask(bw, h, br))
-        img = Image.alpha_composite(img, layer)
-        # Glossy highlight down the left edge of each bar.
-        hl = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        ImageDraw.Draw(hl).rounded_rectangle((x + 22, top + 22, x + 48, bottom - 40), 13, fill=(255, 255, 255, 70))
-        if not small:
-            img = Image.alpha_composite(img, hl)
-    return img
+def over(dst_rgb, dst_a, src_rgb, src_a):
+    """Porter-Duff source-over with straight alpha (arrays HxWx3 and HxW)."""
+    out_a = src_a + dst_a * (1 - src_a)
+    safe = np.where(out_a > 0, out_a, 1)
+    out_rgb = (src_rgb * src_a[..., None] + dst_rgb * (dst_a * (1 - src_a))[..., None]) / safe[..., None]
+    return out_rgb, out_a
+
+
+def render(size):
+    n = size * SS
+    u = size / 256.0  # one design unit in target pixels
+
+    def px(v):  # design units -> whole target pixels -> supersampled pixels
+        return round(v * u) * SS
+
+    rgb = np.zeros((n, n, 3))
+    a = np.zeros((n, n))
+
+    # Tile: full bleed at tiny sizes, a small inset above.
+    inset = 0 if size <= 24 else max(SS, px(10))
+    tile = squircle_mask(n, inset, inset, n - inset, n - inset)
+    t = (np.mgrid[0:n, 0:n][0] / n)[..., None]
+    tile_rgb = TILE_TOP * (1 - t) + TILE_BOTTOM * t
+    rgb, a = over(rgb, a, tile_rgb, tile)
+
+    if size >= 32:
+        # Hairline edge: a quiet light rim at the top fading out, a dark one all round.
+        line = max(SS, px(1.5))
+        inner = squircle_mask(n, inset + line, inset + line, n - inset - line, n - inset - line)
+        rim = np.clip(tile - inner, 0, 1)
+        fade = np.clip(1 - t[..., 0] * 1.8, 0, 1)
+        rgb, a = over(rgb, a, np.ones((n, n, 3)) * 255, rim * 0.10 * fade)
+        rgb, a = over(rgb, a, np.zeros((n, n, 3)), rim * 0.35 * (1 - fade))
+
+    # Bars on a whole-pixel grid.
+    if size <= 16:
+        w, gap, base, hs = 3, 1, 13, (4, 7, 10)
+    elif size <= 20:
+        w, gap, base, hs = 4, 1, 16, (5, 9, 13)
+    elif size <= 24:
+        w, gap, base, hs = 4, 2, 19, (6, 10, 15)
+    else:
+        w = max(2, round(40 * u))
+        gap = max(1, round(20 * u))
+        base = round(198 * u)
+        hs = tuple(round(h * u) for h in (54, 94, 134))
+    total = 3 * w + 2 * gap
+    x0 = (size - total) // 2 + (1 if (size - total) % 2 and size >= 48 else 0)
+    r = 0 if size <= 20 else min(w / 2, 10 * u) * SS
+
+    bars = np.zeros((n, n))
+    for i, h in enumerate(hs):
+        bx = (x0 + i * (w + gap)) * SS
+        bars = np.maximum(bars, rrect_mask(n, bx, (base - h) * SS, bx + w * SS, base * SS, r))
+
+    if size >= 48:
+        # A soft contact shadow, barely there: depth without glow.
+        sh = Image.fromarray((bars * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(6 * u * SS))
+        sh = np.roll(np.asarray(sh, dtype=np.float64) / 255, int(4 * u * SS), axis=0)
+        rgb, a = over(rgb, a, np.zeros((n, n, 3)), sh * 0.45 * tile)
+
+    # One diagonal gradient across all bars (top-left lavender -> bottom-right violet).
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float64)
+    gx0, gx1 = x0 * SS, (x0 + total) * SS
+    gy0, gy1 = (base - max(hs)) * SS, base * SS
+    g = ((xx - gx0) / (gx1 - gx0) * 0.55 + (yy - gy0) / (gy1 - gy0) * 0.45)
+    g = np.clip(g, 0, 1)[..., None]
+    bar_rgb = BAR_A * (1 - g) + BAR_B * g
+    rgb, a = over(rgb, a, bar_rgb, bars)
+
+    # Box-filter down to the target size.
+    rgb_p = (rgb * a[..., None]).reshape(size, SS, size, SS, 3).mean(axis=(1, 3))
+    a_d = a.reshape(size, SS, size, SS).mean(axis=(1, 3))
+    rgb_d = np.where(a_d[..., None] > 0, rgb_p / np.maximum(a_d, 1e-9)[..., None], 0)
+    out = np.dstack([np.clip(rgb_d, 0, 255), np.clip(a_d * 255, 0, 255)]).round().astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
+SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 
 
 def build(out_ico, preview_dir=None):
-    big, small = master(False), master(True)
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    frames = [(small if s <= 24 else big).resize((s, s), Image.LANCZOS) for s in sizes]
-    frames[-1].save(out_ico, format="ICO", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
+    frames = [render(s) for s in SIZES]
+    frames[-1].save(out_ico, format="ICO", sizes=[(s, s) for s in SIZES], append_images=frames[:-1])
     if preview_dir:
-        sheet = Image.new("RGBA", (sum(sizes) + 20 * len(sizes) + 20, 300), (20, 20, 19, 255))
-        x = 20
-        for f in frames:
-            sheet.paste(f, (x, 280 - f.size[1]), f)
-            x += f.size[0] + 20
-        sheet.save(preview_dir + "/sheet.png")
-        big.resize((256, 256), Image.LANCZOS).save(preview_dir + "/new256.png")
+        for bg_name, bg in (("dark", (32, 32, 32, 255)), ("light", (243, 243, 243, 255))):
+            sheet = Image.new("RGBA", (sum(SIZES) + 24 * (len(SIZES) + 1), 300), bg)
+            x = 24
+            for f in frames:
+                sheet.alpha_composite(f, (x, 280 - f.size[1]))
+                x += f.size[0] + 24
+            sheet.save(f"{preview_dir}/sheet-{bg_name}.png")
+        # Small sizes enlarged with nearest-neighbour, to judge the pixels.
+        zoom = Image.new("RGBA", (16 * 8 + 24 * 8 + 32 * 8 + 4 * 24, 32 * 8 + 48), (32, 32, 32, 255))
+        x = 24
+        for f in frames[:1] + frames[2:4]:
+            z = f.resize((f.size[0] * 8, f.size[1] * 8), Image.NEAREST)
+            zoom.alpha_composite(z, (x, 24))
+            x += z.size[0] + 24
+        zoom.save(f"{preview_dir}/zoom-small.png")
+        frames[-1].save(f"{preview_dir}/icon-256.png")
 
 
 if __name__ == "__main__":
+    # python tools/make-app-icon.py [out.ico] [preview-dir]   (needs Pillow and NumPy)
     out = sys.argv[1] if len(sys.argv) > 1 else "src/ObsoHwAssistant/Assets/app.ico"
     build(out, sys.argv[2] if len(sys.argv) > 2 else None)
