@@ -42,6 +42,12 @@ Only the latest release gets security fixes.
   as its user agent.
 - **Downloads are https only** with a size cap, a timeout and a redirect limit, and they must stay on
   https after redirects.
+- **The update check is opt-in and never installs anything.** It is off by default. When the user
+  turns it on, the app sends at most one GET a day to a fixed address,
+  `https://api.github.com/repos/obsoHD/OBSO-HW-Assistant/releases/latest`, with only a
+  `User-Agent: OBSO-HW-Assistant/<version>` header: no redirects, 10 s timeout, 64 KiB response
+  limit. Only the version number is read from the answer. A newer version is announced with a link to
+  the fixed release page; the app never downloads or runs an update itself.
 - **Hardware access is read-only until a driver opts in.** Device detection only reads the Windows
   device list. Drivers will identify a device before writing to it and never probe unknown I²C
   addresses.
