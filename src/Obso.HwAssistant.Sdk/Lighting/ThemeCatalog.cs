@@ -126,7 +126,7 @@ public static partial class ThemeCatalog
         s = (s ?? "").Trim();
         if (required && s.Length == 0) throw new CatalogException($"Catalog entry '{id}' has no {field}.");
         if (s.Length > max) throw new CatalogException($"Catalog entry '{id}': {field} is too long.");
-        if (s.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)) throw new CatalogException($"Catalog entry '{id}': {field} has control or formatting characters.");
+        if (ThemeFile.FindForbiddenChar(s) is { } bad) throw new CatalogException($"Catalog entry '{id}': {field} contains {ThemeFile.Describe(bad)}, which isn't allowed.");
         return s;
     }
 

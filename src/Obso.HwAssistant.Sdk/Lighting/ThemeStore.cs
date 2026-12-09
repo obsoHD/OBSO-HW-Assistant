@@ -17,6 +17,7 @@ public static class ThemeStore
     {
         if (fileName.Contains('/') || fileName.Contains('\\') || fileName.Contains("..", StringComparison.Ordinal))
             throw new ThemeException("Invalid theme file name.");
+        if (string.IsNullOrWhiteSpace(stopAt)) throw new ThemeException("Windows didn't report where your AppData folder is, so no theme was saved.");
         folder = Path.GetFullPath(folder);
         stopAt = Path.GetFullPath(stopAt);
         if (!folder.StartsWith(stopAt.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
@@ -38,7 +39,8 @@ public static class ThemeStore
         }
         finally
         {
-            if (File.Exists(tmp)) File.Delete(tmp);
+            try { if (File.Exists(tmp)) File.Delete(tmp); }
+            catch (Exception) { /* cleanup must not hide the real error */ }
         }
     }
 
@@ -46,8 +48,12 @@ public static class ThemeStore
     {
         for (var dir = new DirectoryInfo(folder); dir is not null; dir = dir.Parent)
         {
-            if (IsLink(dir)) throw new ThemeException("The themes folder is a link to somewhere else, so nothing was saved.");
-            if (string.Equals(dir.FullName.TrimEnd(Path.DirectorySeparatorChar), stopAt.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)) break;
+            var isRoot = string.Equals(dir.FullName.TrimEnd(Path.DirectorySeparatorChar), stopAt.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
+            if (IsLink(dir))
+                throw new ThemeException(isRoot
+                    ? "Your AppData folder is a link to another location, so OBSO HW Assistant won't install themes into it. Copy the theme file into the themes folder yourself."
+                    : "The themes folder is a link to somewhere else, so nothing was saved.");
+            if (isRoot) break;
         }
     }
 

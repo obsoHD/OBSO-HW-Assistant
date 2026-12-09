@@ -175,6 +175,17 @@ public class ThemeCatalogTests
     }
 
     [Fact]
+    public void Allows_zero_width_joiner_but_names_the_bad_character()
+    {
+        var family = "\U0001F468\u200D\U0001F469";
+        Assert.Equal(family, ThemeFile.Parse($$"""{ "schema": 1, "id": "ok-id", "name": "{{family}}", "palette": ["#000000"], "effect": "static" }""").Name);
+        Assert.Contains("U+202E", Assert.Throws<ThemeException>(() => ThemeFile.Parse("{ \"schema\": 1, \"id\": \"ok-id\", \"name\": \"a\u202Eb\", \"palette\": [\"#000000\"], \"effect\": \"static\" }")).Message);
+        Assert.Throws<ThemeException>(() => ThemeFile.Parse("{ \"schema\": 1, \"id\": \"ok-id\", \"name\": \"soft\u00ADhyphen\", \"palette\": [\"#000000\"], \"effect\": \"static\" }"));
+        foreach (var c in new[] { '\u202A', '\u2066', '\u2069', '\u200E', '\u200F' })
+            Assert.NotNull(ThemeFile.FindForbiddenChar($"x{c}"));
+    }
+
+    [Fact]
     public void Verify_accepts_a_matching_file()
     {
         var data = Encoding.UTF8.GetBytes(ThemeJson);

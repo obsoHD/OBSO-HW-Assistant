@@ -68,6 +68,21 @@ public sealed class ThemeStoreTests : IDisposable
     }
 
     [Fact]
+    public void Says_so_when_the_root_itself_is_a_junction()
+    {
+        var outside = Path.Combine(_root, "outside");
+        Directory.CreateDirectory(outside);
+        var link = Path.Combine(_root, "appdata");
+        if (!TryJunction(link, outside)) return;
+        var ex = Assert.Throws<ThemeException>(() => ThemeStore.Write(Path.Combine(link, "themes"), link, "x.json", "x"));
+        Assert.Contains("AppData folder is a link", ex.Message);
+    }
+
+    [Fact]
+    public void Empty_root_is_a_clear_error() =>
+        Assert.Throws<ThemeException>(() => ThemeStore.Write(Path.Combine(_root, "themes"), "", "x.json", "x"));
+
+    [Fact]
     public void Refuses_a_parent_folder_that_is_a_junction()
     {
         var outside = Path.Combine(_root, "outside");
