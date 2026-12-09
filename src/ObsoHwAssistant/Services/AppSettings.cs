@@ -102,6 +102,8 @@ public sealed class LightingSettings
     public string DimUntil { get; set; } = "07:00";
     /// <summary>Brightness while dimmed, 0..100 %.</summary>
     public int DimPercent { get; set; } = 30;
+    /// <summary>Brightness per device, 0..100 %, by device database entry id. Missing = 100 %.</summary>
+    public Dictionary<string, int> DeviceBrightness { get; set; } = [];
     /// <summary>
     /// Device database ids the user has switched on. A driver never touches a device until it is in
     /// this list: the user decides when OBSO takes over a device from its own software.
@@ -247,6 +249,7 @@ public sealed class AppSettings
                 s.Fans ??= new(); s.Fans.Channels ??= [];
                 s.Fans.Channels.RemoveAll(c => c is null || string.IsNullOrEmpty(c.Id));
                 foreach (var c in s.Fans.Channels) { c.Custom ??= []; c.Source ??= "cpu.temp"; c.Custom.RemoveAll(p => p is null); }
+                s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= [];
                 // Upgrading from CPU Mode: keep the features those users already had, which are
                 // opt-in extras for everyone else
                 if (s.Modules.Count == 0 && File.Exists(LegacyFilePath))

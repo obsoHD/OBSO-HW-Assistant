@@ -235,7 +235,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         {
             _open[id] = device;
             _openEntries[id] = d.Entry;
-            engine.Attach(device); // cheap: allocates zone buffers and wakes the engine thread
+            engine.Attach(device, BrightnessOf(d) / 100.0); // cheap: allocates zone buffers and wakes the engine thread
         }
         PublishFanHubs();
         DevicesChanged?.Invoke();
@@ -342,6 +342,20 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         App.SettingsEdited();
         if (on) Connect();
         DevicesChanged?.Invoke();
+    }
+
+    /// <summary>The device's own brightness, 0..100 %.</summary>
+    public int BrightnessOf(FoundDevice d) =>
+        App.Settings.Lighting.DeviceBrightness.TryGetValue(d.Entry.Id, out var p) ? Math.Clamp(p, 0, 100) : 100;
+
+    /// <summary>Sets one device's brightness (UI thread). Applies to the next frame; saved a moment later.</summary>
+    public void SetBrightness(FoundDevice d, int percent)
+    {
+        percent = Math.Clamp(percent, 0, 100);
+        var map = App.Settings.Lighting.DeviceBrightness;
+        if (percent == 100) map.Remove(d.Entry.Id); else map[d.Entry.Id] = percent;
+        if (_open.TryGetValue(d.Entry.Id, out var device)) _engine?.SetDeviceBrightness(device, percent / 100.0);
+        App.SaveSoon();
     }
 
     void OnDeviceFailed(ILightingDevice device, Exception e) =>

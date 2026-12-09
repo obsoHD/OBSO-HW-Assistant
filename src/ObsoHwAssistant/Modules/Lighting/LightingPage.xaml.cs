@@ -277,6 +277,28 @@ public partial class LightingPage : UserControl
         Module.DarkSettingsChanged();
     }
 
+    /// <summary>A small per-device brightness slider with its percentage, for a device row (docked right).</summary>
+    StackPanel BrightnessSlider(FoundDevice d)
+    {
+        int now = Module.BrightnessOf(d);
+        var text = new TextBlock { Text = $"{now} %", Style = (Style)FindResource("Hint"), Width = 38, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
+        var slider = new Slider
+        {
+            Minimum = 0, Maximum = 100, Value = now, Width = 110, VerticalAlignment = VerticalAlignment.Center,
+            SmallChange = 5, LargeChange = 10, TickFrequency = 5, IsSnapToTickEnabled = true,
+            ToolTip = $"Brightness of {d.Entry.Vendor} {d.Entry.Product}",
+        };
+        slider.ValueChanged += (_, e) =>
+        {
+            int p = (int)Math.Round(e.NewValue);
+            text.Text = $"{p} %";
+            Module.SetBrightness(d, p);
+        };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center, Children = { slider, text } };
+        DockPanel.SetDock(panel, Dock.Right);
+        return panel;
+    }
+
     void OnDevicesChanged() => Dispatcher.BeginInvoke(BuildDevices);
 
     void BuildDevices()
@@ -326,6 +348,7 @@ public partial class LightingPage : UserControl
                 toggle.Click += (_, _) => Module.SetEnabled(device, toggle.IsChecked == true);
                 DockPanel.SetDock(toggle, Dock.Right);
                 row.Children.Add(toggle);
+                if (Module.IsEnabled(d)) row.Children.Add(BrightnessSlider(d));
             }
             row.Children.Add(new StackPanel
             {
