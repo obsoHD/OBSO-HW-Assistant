@@ -159,6 +159,12 @@ public static class BragiProtocol
 
     public static bool IsFan(byte type) => type is TypeQxFan or TypeLxFan or TypeRxFan;
 
+    /// <summary>
+    /// True for the child types we know (fans and the LS adapter). Anything else, a pump or AIO
+    /// included, makes the app refuse the hub (see <see cref="LinkHubDevice"/>).
+    /// </summary>
+    public static bool IsKnownType(byte type) => NameForType(type) is not null;
+
     /// <summary>Base name for a child type, or null for types we don't know.</summary>
     public static string? NameForType(byte type) => type switch
     {

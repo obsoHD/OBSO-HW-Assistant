@@ -48,3 +48,20 @@ row count in `devices/razer-blackwidow-v4.json`); the export has all 8, and the 
 `"rows": "8"` in a pull request before the 8th row can be used.
 
 Known limit: Windows opens the Start menu after the Win key, so click Win on the picture instead.
+
+## Corsair iCUE LINK System Hub
+
+Tested so far: identify, software mode, the child list, the lighting endpoint and lighting frames, on
+one QX fan (port 12, 34 LEDs; the colours showed), and handing the hub back to hardware mode on close.
+The hub is now `preview`. Still to check, with a **powered** fan and the hub lit from **Lighting**:
+
+1. Fan speeds keep following the hub's own curves while OBSO holds the hub in software mode (watch
+   them in **Fans**, or in a tool you trust). Fan and temperature readings were invalid on all 16
+   channels in the first test because the fan had no power.
+2. Whether the child list and fan speeds can be read in hardware mode (the cooling guard tries that
+   before switching; if the read fails it reads the child list and takes its baseline just after the
+   switch instead).
+3. Cooling guard: unplug a spinning fan's power while lit. Within a few seconds the hub should go back
+   to its own fan curves and Lighting should show the device as failed with a "Cooling guard" message.
+
+Don't connect a pump or AIO for this test: a hub with any device the driver doesn't know is refused.

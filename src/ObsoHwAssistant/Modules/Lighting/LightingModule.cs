@@ -43,7 +43,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     static readonly TimeSpan StopWait = TimeSpan.FromSeconds(3);
 
     LightingPage? _page;
-    readonly DriverRegistry _drivers = Obso.HwAssistant.Drivers.BuiltInDrivers.CreateRegistry();
+    readonly DriverRegistry _drivers = Obso.HwAssistant.Drivers.BuiltInDrivers.CreateRegistry(() => app.Settings.Lighting.AllowUntestedDrivers);
     readonly DeviceWorker _worker = new();
     // Read by the worker to notice that the module stopped while a device was opening.
     volatile LightingEngine? _engine;
@@ -331,9 +331,10 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     /// <summary>
     /// The driver for an entry, or null if there is none or it must not be used yet. An entry whose
     /// support is still "planned" is never opened, even when a driver exists and the user switched the
-    /// device on: its driver hasn't been tested on real hardware (for the Corsair LINK hub, taking over
-    /// the lighting may stop the hub's own fan curves). The hidden developer setting
-    /// <see cref="Services.LightingSettings.AllowUntestedDrivers"/> lifts this for hardware tests.
+    /// device on: its driver hasn't been tested on real hardware. The hidden developer setting
+    /// <see cref="Services.LightingSettings.AllowUntestedDrivers"/> lifts this for hardware tests (and
+    /// also lets the Corsair LINK hub driver keep a hub with children it doesn't know, which its cooling
+    /// guard otherwise refuses).
     /// </summary>
     IDeviceDriver? UsableDriver(DeviceEntry entry)
     {

@@ -8,7 +8,8 @@ The **Fans** page lists every fan the app can drive:
 - **Fan hubs** that implement `IFanController`, once the hub is switched on in **Lighting** (the
   lighting module owns the open device; Fans uses the same object). The Corsair iCUE LINK hub is listed
   but can't set speeds yet ([#23](https://github.com/obsoHD/OBSO-HW-Assistant/issues/23)): its channels
-  show "Not supported yet" and are never retried.
+  show "Not supported yet" and are never retried. While Lighting holds the hub, its cooling guard
+  watches the fan speeds and hands the hub back to its own curves if a fan slows down sharply.
 
 ## Opt-in
 

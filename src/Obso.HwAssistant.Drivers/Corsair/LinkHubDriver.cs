@@ -9,10 +9,21 @@ namespace Obso.HwAssistant.Drivers.Corsair;
 /// <c>interface</c> (USB interface, default 0), <c>deviceId</c> (default 0x01) and
 /// <c>lsAdapterLeds</c> (LEDs per LS adapter when the hub doesn't report them, default 0).
 /// </summary>
-public sealed class LinkHubDriver(IHidHost hid) : IDeviceDriver
+/// <param name="hid">USB HID devices.</param>
+/// <param name="allowUntested">
+/// Read at each open: true keeps a hub that has children we don't know (pumps, AIOs), which is
+/// otherwise refused by the cooling guard. The app wires it to <c>lighting.allowUntestedDrivers</c>.
+/// </param>
+public sealed class LinkHubDriver(IHidHost hid, Func<bool>? allowUntested = null) : IDeviceDriver
 {
     public string Protocol => "corsair-bragi";
     public string Name => "Corsair iCUE LINK";
+
+    /// <summary>How often the cooling guard reads fan speeds (tests shorten it).</summary>
+    internal TimeSpan CoolingCheckInterval { get; init; } = LinkHubDevice.DefaultCoolingCheckInterval;
+
+    /// <summary>Also run the cooling guard on a timer while no frames are sent (tests turn it off).</summary>
+    internal bool CoolingTimer { get; init; } = true;
 
     public ILightingDevice? Open(DeviceEntry entry, DetectedDevice device)
     {
@@ -38,19 +49,25 @@ public sealed class LinkHubDriver(IHidHost hid) : IDeviceDriver
             return null;
         }
 
-        var hub = new LinkHubDevice(h, $"{entry.Vendor} {entry.Product}", entry.Kind, deviceId, lsLeds);
+        var hub = new LinkHubDevice(h, $"{entry.Vendor} {entry.Product}", entry.Kind, deviceId, lsLeds, CoolingCheckInterval, CoolingTimer);
         // Nothing that changes the hub's state is sent until it has answered as a Bragi device.
         if (!hub.Identify())
         {
             hub.Dispose();
             return null;
         }
+        bool kept;
         try
         {
-            hub.Initialize();
+            kept = hub.Initialize(allowUnknownChildren: allowUntested?.Invoke() ?? false);
         }
         catch (IOException)
         {
+            kept = false;
+        }
+        if (!kept)
+        {
+            // Dispose hands the hub back to hardware mode.
             hub.Dispose();
             return null;
         }
