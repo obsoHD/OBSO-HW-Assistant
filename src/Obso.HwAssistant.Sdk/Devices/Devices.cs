@@ -45,6 +45,18 @@ public interface ILightingDevice : IDisposable
     void Flush();
 }
 
+/// <summary>
+/// Optional capability of a device that can stop itself for safety (the Corsair LINK hub's cooling
+/// guard, for example), including while no frames are sent. Once <see cref="TripReason"/> is set the
+/// device stays stopped until it is opened again: the host should detach it, show the reason and not
+/// reopen it on its own.
+/// </summary>
+public interface ISafetyTrip
+{
+    /// <summary>Why the device stopped itself, or null while it hasn't. Cheap and safe from any thread (never waits on the device).</summary>
+    string? TripReason { get; }
+}
+
 /// <summary>What a device answered to <see cref="IMatrixRowProbe.SendRow"/>.</summary>
 public enum RowProbeResult
 {
