@@ -101,6 +101,18 @@ notes for these devices, and why SignalRGB itself is so heavy.
 Want your device supported? Open a [hardware support request](https://github.com/obsoHD/OBSO-HW-Assistant/issues/new?template=hardware_support.yml)
 with its hardware ids.
 
+## Fans
+
+- **Fan curves** for motherboard fan headers (through LibreHardwareMonitor, e.g. Nuvoton NCT6798D)
+  and fan hubs, each following CPU, GPU, a motherboard probe or a hub (liquid) probe.
+- Silent, Balanced and Performance presets, or your own curve of 2 to 8 points with a live chart.
+- **Opt-in and safe**: every fan stays on its BIOS or hub curve until you switch it to OBSO. Never
+  below 20 %, 100 % if its sensor stops reporting or reaches 90 °C, and back to BIOS or hub control
+  on exit, sleep, a crash or when you switch it off. See [docs/fans.md](docs/fans.md).
+
+> **Status:** preview. Motherboard headers work through LibreHardwareMonitor; Corsair iCUE LINK hub
+> fan speeds are [not supported yet](https://github.com/obsoHD/OBSO-HW-Assistant/issues/23).
+
 ## Extras
 
 Turn these on in **Settings → Features** if they fit your setup. They're off by default.
@@ -155,6 +167,7 @@ dotnet test ObsoHwAssistant.slnx
 - [docs/architecture.md](docs/architecture.md): modules, the main loop, the lighting SDK, how to add
   a feature or a driver.
 - [docs/themes.md](docs/themes.md): the theme file format.
+- [docs/fans.md](docs/fans.md): fan curves and the safety rules.
 - [CONTRIBUTING.md](CONTRIBUTING.md): workflow and project rules.
 - `Obso.HwAssistant.Sdk` is a plain .NET library with no UI, so effects, themes and drivers can be
   built and unit-tested on their own.
