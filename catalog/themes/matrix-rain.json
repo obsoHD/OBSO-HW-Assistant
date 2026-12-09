@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "matrix-rain",
+  "name": "Matrix Rain",
+  "author": "OBSO Community",
+  "description": "Green code streaming down a black screen. Fast and sharp.",
+  "category": "neon",
+  "palette": ["#000A03", "#00FF55", "#B8FFCF"],
+  "effect": "rain",
+  "speed": 0.7,
+  "brightness": 1,
+  "intensity": 0.65
+}

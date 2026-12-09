@@ -149,6 +149,12 @@ public partial class LightingPage : UserControl
         Try(() => Module.Library.ImportFile(dlg.FileName));
     }
 
+    void Catalog_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new ThemeCatalogWindow(Module.Library, BuildGallery) { Owner = Window.GetWindow(this) };
+        window.ShowDialog();
+    }
+
     async void Download_Click(object sender, RoutedEventArgs e)
     {
         DownloadButton.IsEnabled = false;

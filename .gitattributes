@@ -1,3 +1,5 @@
 * text=auto
 *.ico binary
 *.png binary
+# Catalog files are hashed byte for byte: keep LF endings on every platform
+catalog/** text eol=lf

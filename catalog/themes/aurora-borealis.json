@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "aurora-borealis",
+  "name": "Aurora Borealis",
+  "author": "OBSO Community",
+  "description": "Slow green and magenta curtains over a dark sky. Keyboard glows steady teal, fans drift like ribbons.",
+  "category": "nature",
+  "palette": ["#0B3D2E", "#27F0A0", "#2FB4FF", "#B04DFF"],
+  "effect": "aurora",
+  "speed": 0.3,
+  "brightness": 0.9,
+  "intensity": 0.7,
+  "parts": {
+    "keyboard": { "palette": ["#14B8A6", "#6D28D9"], "effect": "wave", "speed": 0.15 },
+    "fans": { "effect": "aurora", "intensity": 0.9 }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "synthwave-sunset",
+  "name": "Synthwave Sunset",
+  "author": "OBSO Community",
+  "description": "A neon sun sinking behind a purple horizon. Fans sweep like a scanner, the keyboard holds the sunset.",
+  "category": "neon",
+  "palette": ["#2B0A57", "#FF2E97", "#FF8A3D", "#FFD23F"],
+  "effect": "sunrise",
+  "speed": 0.25,
+  "brightness": 1,
+  "intensity": 0.6,
+  "parts": {
+    "keyboard": { "palette": ["#FF2E97", "#7A1CFF"], "effect": "wave", "speed": 0.2 },
+    "fans": { "palette": ["#FF2E97", "#00E5FF"], "effect": "scanner", "speed": 0.45 }
+  }
+}

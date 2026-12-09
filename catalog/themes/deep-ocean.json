@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "deep-ocean",
+  "name": "Deep Ocean",
+  "author": "OBSO Community",
+  "description": "Slow dark-blue swells with the occasional glint of light from far above.",
+  "category": "nature",
+  "palette": ["#02122B", "#04346B", "#0A74B8", "#7FD6F5"],
+  "effect": "ocean",
+  "speed": 0.2,
+  "brightness": 0.85,
+  "intensity": 0.55,
+  "parts": {
+    "gpu": { "palette": ["#0A74B8"], "effect": "breathing", "speed": 0.15 },
+    "memory": { "palette": ["#04346B", "#7FD6F5"], "effect": "twinkle", "speed": 0.2 }
+  }
+}
