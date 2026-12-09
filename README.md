@@ -120,7 +120,12 @@ Turn these on in **Settings → Features** if they fit your setup. They're off b
 
 ## Install
 
-Ready-made releases start with v0.2. Until then, build from source:
+Releases come as a Windows installer on [GitHub Releases](https://github.com/obsoHD/OBSO-HW-Assistant/releases)
+(`ObsoHwAssistant-Setup-<version>.exe`, with a portable zip and a `SHA256SUMS.txt` next to it). The
+installer puts the app in `C:\Program Files\OBSO HW Assistant`, which matters because the app runs with
+admin rights (see [Security](#security)). Check the download against `SHA256SUMS.txt` if you like.
+
+To build from source instead:
 
 ```powershell
 git clone https://github.com/obsoHD/OBSO-HW-Assistant.git

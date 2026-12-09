@@ -2,6 +2,7 @@
 bin/
 obj/
 publish/
+installer/Output/
 artifacts/
 TestResults/
 *.user
