@@ -1,98 +1,111 @@
 <UserControl x:Class="ObsoHwAssistant.Modules.Lighting.LightingPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <ScrollViewer>
-        <StackPanel Margin="28,22,28,28">
+    <ScrollViewer Style="{StaticResource PageScroll}">
+        <StackPanel Style="{StaticResource PageBody}">
             <TextBlock Text="Lighting" Style="{StaticResource H1}"/>
-            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
-                       Text="Themes and effects for your RGB. Native device drivers are in development; until they land, previews run here and your current RGB software keeps driving the hardware."/>
+            <TextBlock Style="{StaticResource PageIntro}"
+                       Text="Themes and effects for your RGB devices. Devices you switch on under Devices are lit from here; everything else keeps following its own RGB software."/>
 
             <!-- Active theme -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,16,0,0">
+            <Border Style="{StaticResource CardBorder}">
                 <StackPanel>
                     <DockPanel>
-                        <TextBlock x:Name="ActiveEffect" DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Bottom"/>
+                        <TextBlock x:Name="ActiveEffect" DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Bottom" Margin="12,0,0,4" TextWrapping="NoWrap"/>
                         <StackPanel>
-                            <TextBlock Text="ACTIVE THEME" Style="{StaticResource Hint}" FontWeight="SemiBold"/>
-                            <TextBlock x:Name="ActiveName" FontSize="22" FontWeight="SemiBold" FontFamily="{StaticResource DisplayFont}" Margin="0,2,0,0"/>
+                            <TextBlock Text="ACTIVE THEME" Style="{StaticResource Caption}"/>
+                            <TextBlock x:Name="ActiveName" FontSize="{StaticResource FontFeature}" FontWeight="SemiBold" FontFamily="{StaticResource DisplayFont}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </DockPanel>
-                    <TextBlock x:Name="ActiveDescription" Style="{StaticResource Hint}" Margin="0,2,0,12" TextWrapping="Wrap"/>
-                    <Border x:Name="ActiveStripHost" CornerRadius="8" Background="#0c0c0b" Padding="10,12"/>
-                    <TextBlock x:Name="SensorNote" Style="{StaticResource Hint}" Margin="0,8,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="ActiveDescription" Style="{StaticResource Hint}" Margin="0,2,0,12"/>
+                    <Border x:Name="ActiveStripHost" CornerRadius="8" Background="#0c0c0b" Padding="10,12" AutomationProperties.Name="Preview of the active theme"/>
+                    <TextBlock x:Name="SensorNote" Style="{StaticResource Hint}" Margin="0,8,0,0" Visibility="Collapsed"/>
                 </StackPanel>
             </Border>
 
             <!-- Theme gallery -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border Style="{StaticResource Section}">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,10">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button Style="{StaticResource GhostButton}" Content="Get more themes…" Click="Catalog_Click" Margin="0,0,8,0" ToolTip="Browse community themes. Connects to GitHub only while that window is open."/>
-                            <Button Style="{StaticResource GhostButton}" Content="Import file…" Click="Import_Click" Margin="0,0,8,0"/>
-                            <Button Style="{StaticResource GhostButton}" Content="Open themes folder" Click="OpenFolder_Click"/>
-                        </StackPanel>
+                        <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Style="{StaticResource GhostButton}" Content="Get more themes…" Click="Catalog_Click" Margin="0,0,8,0"
+                                    ToolTip="Browse community themes. Connects to GitHub only while that window is open."/>
+                            <Button Style="{StaticResource GhostButton}" Content="Import file…" Click="Import_Click" Margin="0,0,8,0"
+                                    ToolTip="Add a theme from a .json file on this PC"/>
+                            <Button Style="{StaticResource GhostButton}" Content="Open themes folder" Click="OpenFolder_Click"
+                                    ToolTip="Themes you import or download are saved here"/>
+                        </WrapPanel>
                         <TextBlock Text="Themes" Style="{StaticResource H2}" Margin="0" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <Border Style="{StaticResource SegGroup}" HorizontalAlignment="Left" Margin="0,0,0,14">
+                    <Border Style="{StaticResource SegGroup}" Background="{StaticResource Field}" Margin="0,0,0,14" AutomationProperties.Name="Theme category">
                         <WrapPanel x:Name="Categories"/>
                     </Border>
-                    <WrapPanel x:Name="Gallery"/>
-                    <TextBlock Text="Download a theme (https link to a .json file)" Style="{StaticResource Label}"/>
+                    <WrapPanel x:Name="Gallery" AutomationProperties.Name="Themes"/>
+                    <TextBlock x:Name="DownloadLabel" Text="Download a theme from a link (https, to a .json file)" Style="{StaticResource Label}"/>
                     <DockPanel>
                         <Button DockPanel.Dock="Right" x:Name="DownloadButton" Style="{StaticResource GhostButton}" Content="Download" Click="Download_Click" Margin="8,0,0,0"/>
-                        <TextBox x:Name="DownloadUrl"/>
+                        <TextBox x:Name="DownloadUrl" AutomationProperties.LabeledBy="{Binding ElementName=DownloadLabel}"/>
                     </DockPanel>
-                    <TextBlock x:Name="ThemeStatus" Style="{StaticResource Hint}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                    <TextBlock x:Name="ThemeStatus" Style="{StaticResource Hint}" Margin="0,8,0,0" Visibility="Collapsed"/>
                 </StackPanel>
             </Border>
 
             <!-- Devices -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border Style="{StaticResource Section}">
                 <StackPanel>
-                    <DockPanel Margin="0,0,0,8">
-                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Rescan" Click="Rescan_Click"/>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Request a device…" Click="RequestDevice_Click" Margin="0,0,8,0" ToolTip="Copies a hardware report (ids only, no serial numbers) and opens the request form"/>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Copy hardware report" Click="CopyReport_Click" Margin="0,0,8,0"/>
+                    <DockPanel Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Rescan" Click="Rescan_Click" ToolTip="Look for devices again"/>
                         <TextBlock Text="Devices" Style="{StaticResource H2}" Margin="0" VerticalAlignment="Center"/>
                     </DockPanel>
                     <StackPanel x:Name="DeviceList"/>
+                    <WrapPanel Margin="0,4,0,0">
+                        <TextBlock Text="Device missing?" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <Button Style="{StaticResource LinkButton}" Content="Copy hardware report" Click="CopyReport_Click" FontSize="{StaticResource FontCaption}" VerticalAlignment="Center" Margin="0,0,12,0"
+                                ToolTip="Copies the ids and names of your devices to the clipboard. No serial numbers, user or PC names."/>
+                        <Button Style="{StaticResource LinkButton}" Content="Request a device ↗" Click="RequestDevice_Click" FontSize="{StaticResource FontCaption}" VerticalAlignment="Center"
+                                AutomationProperties.Name="Request a device (opens GitHub)"
+                                ToolTip="Copies the hardware report and opens the request form on GitHub, where you paste it"/>
+                    </WrapPanel>
                 </StackPanel>
             </Border>
 
             <!-- Per-game themes -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border Style="{StaticResource Section}">
                 <StackPanel>
                     <TextBlock Text="Game themes" Style="{StaticResource H2}"/>
-                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="Give a game its own theme. It's used while the game runs, and your theme comes back when it closes. Games are remembered by their exe name only."/>
-                    <TextBlock x:Name="GameNow" Style="{StaticResource Hint}" Margin="0,10,0,0" TextWrapping="Wrap"/>
-                    <DockPanel Margin="0,8,0,0">
-                        <Button DockPanel.Dock="Right" x:Name="AddGameButton" Style="{StaticResource GhostButton}" Content="Add" Click="AddGame_Click" Margin="8,0,0,0"/>
-                        <TextBox x:Name="AddGameExe" ToolTip="The game's exe name, e.g. eldenring.exe"/>
+                    <TextBlock Style="{StaticResource Hint}" MaxWidth="{StaticResource ReadableWidth}" HorizontalAlignment="Left"
+                               Text="Give a game its own theme. It's used while the game runs, and your theme comes back when it closes. Games are remembered by their exe name only."/>
+                    <TextBlock x:Name="GameNow" Style="{StaticResource Hint}" Foreground="{StaticResource Text2}" Margin="0,10,0,0"/>
+                    <TextBlock x:Name="AddGameLabel" Text="Game exe name" Style="{StaticResource Label}"/>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" x:Name="AddGameButton" Style="{StaticResource GhostButton}" Content="Add game" Click="AddGame_Click" Margin="8,0,0,0"
+                                ToolTip="Gives the game the active theme; change it in the list below"/>
+                        <TextBox x:Name="AddGameExe" AutomationProperties.LabeledBy="{Binding ElementName=AddGameLabel}" ToolTip="For example eldenring.exe"/>
                     </DockPanel>
                     <StackPanel x:Name="GameList" Margin="0,6,0,0"/>
                 </StackPanel>
             </Border>
 
             <!-- When the lights go off or dim -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+            <Border Style="{StaticResource Section}">
                 <StackPanel x:Name="AutoPanel">
                     <TextBlock Text="Lights off and dimming" Style="{StaticResource H2}"/>
-                    <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="The lights always go off while the PC sleeps and come back when it wakes."/>
-                    <CheckBox x:Name="LightsOnToggle" Style="{StaticResource Toggle}" Margin="0,10,0,0" Content="Lights on" Click="Auto_Click" ToolTip="Also in the tray menu under Lighting"/>
-                    <CheckBox x:Name="OffScreen" Style="{StaticResource Toggle}" Margin="0,10,0,0" Content="Turn off when the screen turns off" Click="Auto_Click"/>
-                    <CheckBox x:Name="OffLocked" Style="{StaticResource Toggle}" Margin="0,10,0,0" Content="Turn off while Windows is locked" Click="Auto_Click"/>
-                    <CheckBox x:Name="DimOn" Style="{StaticResource Toggle}" Margin="0,10,0,0" Content="Dim on a schedule" Click="Dim_Changed"/>
-                    <StackPanel x:Name="DimRow" Orientation="Horizontal" Margin="52,8,0,0">
+                    <TextBlock Style="{StaticResource Hint}" Text="The lights always go off while the PC sleeps and come back when it wakes."/>
+                    <CheckBox x:Name="LightsOnToggle" Style="{StaticResource Toggle}" Margin="{StaticResource RowGap}" Content="Lights on" Click="Auto_Click" ToolTip="Also in the tray menu and on a hotkey (Settings → Hotkeys)"/>
+                    <CheckBox x:Name="OffScreen" Style="{StaticResource Toggle}" Margin="{StaticResource RowGap}" Content="Turn off when the screen turns off" Click="Auto_Click"/>
+                    <CheckBox x:Name="OffLocked" Style="{StaticResource Toggle}" Margin="{StaticResource RowGap}" Content="Turn off while Windows is locked" Click="Auto_Click"/>
+                    <CheckBox x:Name="DimOn" Style="{StaticResource Toggle}" Margin="{StaticResource RowGap}" Content="Dim on a schedule" Click="Dim_Changed"/>
+                    <WrapPanel x:Name="DimRow" Orientation="Horizontal" Margin="52,8,0,0">
                         <TextBlock Text="From" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
-                        <TextBox x:Name="DimFrom" Width="80" Margin="8,0" TextChanged="Dim_Changed" ToolTip="24-hour time, e.g. 23:00"/>
+                        <TextBox x:Name="DimFrom" Width="80" Margin="8,0" TextChanged="Dim_Changed" ToolTip="24-hour time, e.g. 23:00" AutomationProperties.Name="Dim from (24-hour time)"/>
                         <TextBlock Text="until" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
-                        <TextBox x:Name="DimUntil" Width="80" Margin="8,0" TextChanged="Dim_Changed" ToolTip="24-hour time, e.g. 07:00"/>
-                        <TextBlock Text="brightness" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="8,0,8,0"/>
-                        <Slider x:Name="DimPercent" Width="140" Minimum="0" Maximum="100" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center" ValueChanged="Dim_Changed"/>
-                        <TextBlock x:Name="DimPercentText" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="8,0,0,0" Width="40"/>
-                    </StackPanel>
-                    <TextBlock x:Name="DimStatus" Style="{StaticResource Hint}" Margin="52,6,0,0" TextWrapping="Wrap"/>
+                        <TextBox x:Name="DimUntil" Width="80" Margin="8,0" TextChanged="Dim_Changed" ToolTip="24-hour time, e.g. 07:00" AutomationProperties.Name="Dim until (24-hour time)"/>
+                        <TextBlock Text="at" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <Slider x:Name="DimPercent" Width="140" Minimum="0" Maximum="100" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center" ValueChanged="Dim_Changed"
+                                AutomationProperties.Name="Brightness while dimmed"/>
+                        <TextBlock x:Name="DimPercentText" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="DimStatus" Style="{StaticResource Hint}" Margin="52,6,0,0"/>
                 </StackPanel>
             </Border>
         </StackPanel>
