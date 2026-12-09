@@ -23,6 +23,22 @@ public static class ThemeComposer
     /// <summary>Id of the theme the gallery writes to: one file, overwritten on each apply.</summary>
     public const string LiveId = "my-lighting";
     public const string LiveName = "My lighting";
+    /// <summary>Author written into themes the gallery composes, so it never overwrites a theme it didn't write.</summary>
+    public const string LiveAuthor = "OBSO effect gallery";
+
+    /// <summary>
+    /// The id to save the gallery's theme under: <see cref="LiveId"/>, unless a theme the gallery
+    /// didn't write already has it; then my-lighting-2, -3… (the first one that is free or the gallery's).
+    /// </summary>
+    public static string PickLiveId(Func<string, LightingTheme?> find)
+    {
+        ArgumentNullException.ThrowIfNull(find);
+        for (int n = 1; ; n++)
+        {
+            var id = n == 1 ? LiveId : $"{LiveId}-{n}";
+            if (find(id) is not { } existing || existing.Author == LiveAuthor) return id;
+        }
+    }
 
     /// <summary>Key groups offered by "Apply to", in display order, with their names.</summary>
     public static IReadOnlyList<(string Mask, string Label)> KeyGroups { get; } =
@@ -75,7 +91,12 @@ public static class ThemeComposer
         ArgumentNullException.ThrowIfNull(choice);
         var target = NormalizeMask(mask);
         double brightness = current?.Brightness ?? 1;
-        if (target.Count == 0) return Everywhere(choice, id, name, brightness);
+        if (target.Count == 0)
+        {
+            var plain = Everywhere(choice, id, name, brightness);
+            plain.Author = LiveAuthor;
+            return plain;
+        }
 
         // A deep copy of what shows now (or darkness), so the caller's theme is never changed.
         var t = current is null
@@ -98,7 +119,7 @@ public static class ThemeComposer
 
         t.Id = id;
         t.Name = name;
-        t.Author = "";
+        t.Author = LiveAuthor;
         t.Category = null;
         SetSensor(t, choice, current);
         if (t.Sensor is null && layers.Any(l => IsSensor(l.Effect ?? t.Effect))) t.Sensor = "cpu.temp";

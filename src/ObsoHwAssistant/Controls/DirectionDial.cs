@@ -22,6 +22,7 @@ public sealed class DirectionDial : RangeBase
         SmallChange = 15;
         LargeChange = 45;
         Focusable = true;
+        FocusVisualStyle = (Style)Application.Current.FindResource("FocusRing");
         Cursor = Cursors.Hand;
         Width = Height = 76;
     }
