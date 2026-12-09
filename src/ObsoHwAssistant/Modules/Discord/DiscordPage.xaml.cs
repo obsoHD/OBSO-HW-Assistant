@@ -50,6 +50,24 @@ public partial class DiscordPage : UserControl
         };
     }
 
+    /// <summary>Below this width the preview moves under the editor, so the editor never gets squeezed.</summary>
+    const double TwoColumnWidth = 860;
+    bool? _twoColumns;
+
+    void Layout_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        bool two = e.NewSize.Width >= TwoColumnWidth;
+        if (_twoColumns == two) return;
+        _twoColumns = two;
+        GapColumn.Width = new GridLength(two ? 24 : 0);
+        PreviewColumn.Width = new GridLength(two ? 330 : 0);
+        Grid.SetColumn(Preview, two ? 2 : 0);
+        Grid.SetRow(Preview, two ? 0 : 1);
+        Preview.Margin = two ? new Thickness(0, 60, 0, 0) : new Thickness(0, 24, 0, 0);
+        Preview.MaxWidth = two ? double.PositiveInfinity : 420;
+        Preview.HorizontalAlignment = two ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+    }
+
     void LoadSettingsIntoControls()
     {
         _loading = true;
@@ -87,19 +105,21 @@ public partial class DiscordPage : UserControl
         StatusList.Children.Clear();
         foreach (var st in D.Statuses)
         {
-            var title = new TextBlock { Text = st.Title, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+            var title = new TextBlock { Text = st.Title, Style = (Style)FindResource("ItemTitle") };
             var panel = new StackPanel { Children = { title } };
             if (!string.IsNullOrWhiteSpace(st.Message))
                 panel.Children.Add(new TextBlock { Text = st.Message, Style = (Style)FindResource("Hint"), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Margin = new Thickness(0, 2, 0, 0) });
             var row = new RadioButton { Style = (Style)FindResource("StatusRow"), GroupName = "status", Content = panel, Tag = st.Id, IsChecked = D.ActiveId == st.Id };
+            System.Windows.Automation.AutomationProperties.SetName(row, st.Title);
             row.Click += StatusRow_Click;
             StatusList.Children.Add(row);
         }
         var none = new RadioButton
         {
             Style = (Style)FindResource("StatusRow"), GroupName = "status", Tag = null, IsChecked = D.ActiveId == null,
-            Content = new TextBlock { Text = "Show nothing (except games)", Foreground = (Brush)FindResource("Text2"), FontSize = 13.5 },
+            Content = new TextBlock { Text = "Show nothing (except games)", Foreground = (Brush)FindResource("Text2"), FontSize = (double)FindResource("FontBody") },
         };
+        System.Windows.Automation.AutomationProperties.SetName(none, "Show nothing (except games)");
         none.Click += StatusRow_Click;
         StatusList.Children.Add(none);
     }
