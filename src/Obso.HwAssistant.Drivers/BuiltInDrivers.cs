@@ -11,7 +11,7 @@ public static class BuiltInDrivers
 {
     public static IReadOnlyList<IDeviceDriver> Create(IHidHost hid, II2cHost? i2c) =>
     [
-        // Drivers are added here as their protocols land.
+        new Razer.RazerDriver(hid),
     ];
 
     public static DriverRegistry CreateRegistry() => new(Create(new HidSharpHost(), null));
