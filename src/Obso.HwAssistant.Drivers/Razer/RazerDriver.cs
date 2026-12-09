@@ -43,14 +43,7 @@ public sealed class RazerDriver : IDeviceDriver
         if (device.Id.Bus != Bus.Usb) return null;
         var layout = Layout(entry);
         if (layout is null) return null;
-        int iface = entry.Param("interface") ?? DefaultInterface;
-
-        var endpoints = _hid.Find(device.Id.VendorId, device.Id.ProductId)
-            .Where(e => e.Interface == iface)
-            .OrderBy(e => e.UsagePage is 0x0001 or 0x000C ? 0 : 1)
-            .ToList();
-
-        foreach (var endpoint in endpoints)
+        foreach (var endpoint in Candidates(entry, _hid.Find(device.Id.VendorId, device.Id.ProductId)))
         {
             IHidDevice hid;
             try { hid = _hid.Open(endpoint); }
@@ -59,6 +52,20 @@ public sealed class RazerDriver : IDeviceDriver
             if (opened is not null) return opened;
         }
         return null;
+    }
+
+    /// <summary>
+    /// The endpoints <see cref="Open"/> tries, in order: the entry's interface, generic desktop and
+    /// consumer collections first. The first one with a feature report of
+    /// <see cref="RazerProtocol.ReportLength"/> bytes that answers is used.
+    /// </summary>
+    internal static List<HidEndpoint> Candidates(DeviceEntry entry, IEnumerable<HidEndpoint> endpoints)
+    {
+        int iface = entry.Param("interface") ?? DefaultInterface;
+        return endpoints
+            .Where(e => e.Interface == iface)
+            .OrderBy(e => e.UsagePage is 0x0001 or 0x000C ? 0 : 1)
+            .ToList();
     }
 
     internal static RazerLayout? Layout(DeviceEntry entry)

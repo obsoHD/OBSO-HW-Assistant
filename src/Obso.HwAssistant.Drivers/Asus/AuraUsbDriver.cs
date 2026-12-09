@@ -25,14 +25,7 @@ public sealed class AuraUsbDriver(IHidHost hid) : IDeviceDriver
 
     public ILightingDevice? Open(DeviceEntry entry, DetectedDevice device)
     {
-        int iface = entry.Param("interface") ?? DefaultInterface;
-        var endpoints = hid.Find(device.Id.VendorId, device.Id.ProductId)
-            .Where(e => e.Interface == iface)
-            // Vendor-defined collections first: that is where the LED commands go.
-            .OrderBy(e => e.UsagePage >= 0xFF00 ? 0 : 1)
-            .ToList();
-
-        foreach (var ep in endpoints)
+        foreach (var ep in Candidates(entry, hid.Find(device.Id.VendorId, device.Id.ProductId)))
         {
             // An endpoint that can't be opened (in use, gone, access denied) is skipped; the next one may work.
             IHidDevice dev;
@@ -52,6 +45,20 @@ public sealed class AuraUsbDriver(IHidHost hid) : IDeviceDriver
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// The endpoints <see cref="Open"/> tries, in order: the entry's interface, vendor-defined
+    /// collections first (that is where the LED commands go). One is used only if its input and output
+    /// reports are both <see cref="AuraUsbProtocol.ReportLength"/> bytes and it answers as AULA firmware.
+    /// </summary>
+    internal static List<HidEndpoint> Candidates(DeviceEntry entry, IEnumerable<HidEndpoint> endpoints)
+    {
+        int iface = entry.Param("interface") ?? DefaultInterface;
+        return endpoints
+            .Where(e => e.Interface == iface)
+            .OrderBy(e => e.UsagePage >= 0xFF00 ? 0 : 1)
+            .ToList();
     }
 
     static AuraUsbDevice? TryOpen(DeviceEntry entry, IHidDevice dev)

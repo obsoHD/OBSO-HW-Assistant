@@ -32,15 +32,10 @@ public sealed class NvApiI2cHost : II2cHost
         {
             var handles = new IntPtr[NvApiNative.MaxPhysicalGpus];
             if (api.Enum(handles, out uint count) != NvApiNative.Ok) return null;
-            uint wantDevice = ((uint)deviceId << 16) | vendorId;
-            uint wantSubsystem = ((uint)subsystemDeviceId << 16) | subsystemVendorId;
-            var matches = new List<int>();
-            for (int i = 0; i < Math.Min(count, (uint)handles.Length); i++)
-            {
-                if (api.Pci(handles[i], out uint dev, out uint sub, out _, out _) != NvApiNative.Ok) continue;
-                if (dev == wantDevice && sub == wantSubsystem) matches.Add(i);
-            }
-            int pick = PickSingle(matches);
+            var ids = new NvGpuPciIds?[Math.Min(count, (uint)handles.Length)];
+            for (int i = 0; i < ids.Length; i++)
+                ids[i] = api.Pci(handles[i], out uint dev, out uint sub, out uint rev, out uint ext) == NvApiNative.Ok ? new NvGpuPciIds(dev, sub, rev, ext) : null;
+            int pick = Select(ids, vendorId, deviceId, subsystemVendorId, subsystemDeviceId);
             if (pick >= 0)
                 return new NvApiI2cBus(handles[pick], api.Write, api.Read, $"NVAPI GPU {vendorId:X4}:{deviceId:X4} {subsystemVendorId:X4}:{subsystemDeviceId:X4}");
         }
@@ -58,6 +53,21 @@ public sealed class NvApiI2cHost : II2cHost
     /// TODO: tell identical cards apart by PCI location (NvAPI_GPU_GetBusId against the device's
     /// location info from the scan) and open the right one.
     /// </summary>
+    /// <summary>
+    /// The index of the one GPU whose NVAPI ids match the scan's PCI ids, or -1. NVAPI packs each pair
+    /// as <c>(device &lt;&lt; 16) | vendor</c>, so 10DE:2C02 with subsystem 10B0:F323 is device id
+    /// 0x2C0210DE and subsystem id 0xF32310B0. A null entry is a GPU whose ids couldn't be read.
+    /// </summary>
+    internal static int Select(IReadOnlyList<NvGpuPciIds?> gpus, ushort vendorId, ushort deviceId, ushort subsystemVendorId, ushort subsystemDeviceId)
+    {
+        uint wantDevice = ((uint)deviceId << 16) | vendorId;
+        uint wantSubsystem = ((uint)subsystemDeviceId << 16) | subsystemVendorId;
+        var matches = new List<int>();
+        for (int i = 0; i < gpus.Count; i++)
+            if (gpus[i] is { } g && g.DeviceId == wantDevice && g.SubSystemId == wantSubsystem) matches.Add(i);
+        return PickSingle(matches);
+    }
+
     internal static int PickSingle(IReadOnlyList<int> matches) => matches.Count == 1 ? matches[0] : -1;
 
     Api? Load()

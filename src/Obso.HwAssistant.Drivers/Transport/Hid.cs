@@ -25,3 +25,27 @@ public interface IHidHost
     IReadOnlyList<HidEndpoint> Find(ushort vendorId, ushort productId);
     IHidDevice Open(HidEndpoint endpoint);
 }
+
+/// <summary>
+/// Facts about one HID endpoint that Windows already holds (lengths from the HID class driver's
+/// parsed descriptor). Reading them sends nothing to the device.
+/// </summary>
+/// <param name="Usages">Usage of every top-level collection, as (page &lt;&lt; 16) | usage.</param>
+/// <param name="InputReportIds">Report ids of input reports; a single 0 means the device doesn't number its reports.</param>
+/// <param name="MaxInputReportLength">Longest input report in bytes, including the report id byte (Windows always counts it).</param>
+public sealed record HidEndpointDetails(
+    HidEndpoint Endpoint,
+    int MaxInputReportLength,
+    int MaxOutputReportLength,
+    int MaxFeatureReportLength,
+    IReadOnlyList<uint> Usages,
+    IReadOnlyList<byte> InputReportIds,
+    IReadOnlyList<byte> OutputReportIds,
+    IReadOnlyList<byte> FeatureReportIds,
+    string? Problem = null);
+
+/// <summary>Enumerates HID endpoints without opening them. Used by the read-only hardware probe.</summary>
+public interface IHidInspector
+{
+    IReadOnlyList<HidEndpointDetails> Describe(ushort vendorId, ushort productId);
+}

@@ -20,13 +20,11 @@ public sealed class LinkHubDriver(IHidHost hid) : IDeviceDriver
         ArgumentNullException.ThrowIfNull(device);
         if (device.Id.Bus != Bus.Usb) return null;
 
-        int iface = entry.Param("interface") ?? DefaultInterface;
         byte deviceId = (byte)(entry.Param("deviceId") ?? DefaultDeviceId);
         int lsLeds = Math.Clamp(entry.Param("lsAdapterLeds") ?? 0, 0, 1024);
 
         // TODO: with two hubs on one PC this takes the first; match on device.InstancePath when that matters.
-        var endpoint = hid.Find(device.Id.VendorId, device.Id.ProductId)
-            .FirstOrDefault(e => e.UsagePage == UsagePage && (e.Interface == iface || e.Interface == -1));
+        var endpoint = Candidate(entry, hid.Find(device.Id.VendorId, device.Id.ProductId));
         if (endpoint is null) return null;
 
         IHidDevice h;
@@ -57,5 +55,15 @@ public sealed class LinkHubDriver(IHidHost hid) : IDeviceDriver
             return null;
         }
         return hub;
+    }
+
+    /// <summary>
+    /// The endpoint <see cref="Open"/> uses: the first collection with usage page <see cref="UsagePage"/>
+    /// on the entry's interface. Its input and output reports must be at least <see cref="MinReportLength"/> bytes.
+    /// </summary>
+    internal static HidEndpoint? Candidate(DeviceEntry entry, IEnumerable<HidEndpoint> endpoints)
+    {
+        int iface = entry.Param("interface") ?? DefaultInterface;
+        return endpoints.FirstOrDefault(e => e.UsagePage == UsagePage && (e.Interface == iface || e.Interface == -1));
     }
 }

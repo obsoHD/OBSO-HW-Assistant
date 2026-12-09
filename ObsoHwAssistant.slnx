@@ -4,6 +4,9 @@
     <Project Path="src/Obso.HwAssistant.Sdk/Obso.HwAssistant.Sdk.csproj" />
     <Project Path="src/ObsoHwAssistant/ObsoHwAssistant.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/HwProbe/HwProbe.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Obso.HwAssistant.Drivers.Tests/Obso.HwAssistant.Drivers.Tests.csproj" />
     <Project Path="tests/Obso.HwAssistant.Sdk.Tests/Obso.HwAssistant.Sdk.Tests.csproj" />
