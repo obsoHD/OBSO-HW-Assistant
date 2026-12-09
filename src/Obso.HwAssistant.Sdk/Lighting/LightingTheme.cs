@@ -133,6 +133,9 @@ public static partial class ThemeFile
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{1,47}$")]
     private static partial Regex IdPattern();
 
+    /// <summary>True when <paramref name="id"/> is a legal theme id (also used for file names).</summary>
+    public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
+
     public static LightingTheme Parse(byte[] utf8)
     {
         if (utf8.Length > MaxBytes) throw new ThemeException($"Theme file is too large ({utf8.Length / 1024} KB, limit {MaxBytes / 1024} KB).");

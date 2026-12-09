@@ -62,6 +62,9 @@ so most CPUs, GPUs and motherboards work out of the box.
   follows a reading, e.g. blue when the CPU is cool, red when it's hot.
 - **Light on your PC**: every effect is a pure function that allocates no memory while it runs; the
   test suite checks this for each one.
+- **Community catalog**: **Get more themes** lists reviewed community themes with a live preview and
+  one-click install. Files are checked against a SHA-256 before saving, and the app only goes online
+  while that window is open. Share yours with a pull request ([docs/themes.md](docs/themes.md)).
 - **Bring your own**: import a theme file or download one from a link. Themes are plain data, so a
   theme can't run anything on your PC. Make your own with [docs/themes.md](docs/themes.md).
 - **One light engine**: a single background thread paints every device, at 30 fps for animations

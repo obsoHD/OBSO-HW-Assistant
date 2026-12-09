@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "cherry-blossom-rain",
+  "name": "Cherry Blossom Rain",
+  "author": "OBSO Community",
+  "description": "Soft pink petals falling through a pale evening haze.",
+  "category": "seasonal",
+  "palette": ["#2A1020", "#FFB7D5", "#FF8FBF", "#FFE3EE"],
+  "effect": "rain",
+  "speed": 0.25,
+  "brightness": 0.9,
+  "intensity": 0.45,
+  "parts": {
+    "keyboard": { "palette": ["#FF8FBF", "#FFE3EE"], "effect": "breathing", "speed": 0.15 }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "toxic-waste",
+  "name": "Toxic Waste",
+  "author": "OBSO Community",
+  "description": "Glowing green sludge that drifts, merges and splits. Do not touch.",
+  "category": "ambient",
+  "palette": ["#0A1A00", "#7CFF00", "#C6FF3D"],
+  "effect": "lava",
+  "speed": 0.35,
+  "brightness": 1,
+  "intensity": 0.5,
+  "parts": {
+    "fans": { "palette": ["#7CFF00", "#C6FF3D"], "effect": "comet", "speed": 0.5 }
+  }
+}

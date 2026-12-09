@@ -31,6 +31,15 @@ Only the latest release gets security fixes.
   (`ThemeFile.Parse`): 64 KB limit, schema version, id pattern, at most 16 colours, known effects
   only. Imported and downloaded themes are re-serialised and saved under a name derived from their
   validated id, so a file can't escape the themes folder.
+- **The theme catalog is fixed, verified and size-limited.** "Get more themes" reads one hard-coded
+  https address (this repository's `catalog/` folder on `main`); it is not a setting, redirects are
+  refused, and index entries can only name `themes/<id>.json` under that address. The index is capped
+  at 256 KB and 500 entries, a theme at 64 KB, with a 10 second timeout and no cookies. Each theme's
+  SHA-256 and size must match the index before the file is parsed or saved, and then it goes through
+  the same strict theme validation as any import. Themes are data only, nothing in the catalog is
+  code, and everything in it was reviewed in a pull request. The app contacts the catalog only while
+  the window is open; no background requests, and the request carries just `OBSO-HW-Assistant/<version>`
+  as its user agent.
 - **Downloads are https only** with a size cap, a timeout and a redirect limit, and they must stay on
   https after redirects.
 - **Hardware access is read-only until a driver opts in.** Device detection only reads the Windows

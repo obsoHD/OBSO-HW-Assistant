@@ -18,6 +18,8 @@
   <ItemGroup>
     <!-- Every theme shipped in the repo must pass validation -->
     <None Include="..\..\themes\*.json" LinkBase="themes" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\catalog\index.json" LinkBase="catalog" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\catalog\themes\*.json" LinkBase="catalog\themes" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\devices\*.json" LinkBase="devices" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
