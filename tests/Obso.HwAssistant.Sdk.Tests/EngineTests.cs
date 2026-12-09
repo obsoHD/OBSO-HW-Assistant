@@ -16,6 +16,19 @@ sealed class FakeDevice(DeviceKind kind, params int[] zones) : ILightingDevice
     public void Dispose() { }
 }
 
+/// <summary>A device that stops itself for safety, like the LINK hub's cooling guard.</summary>
+sealed class TrippingDevice : ILightingDevice, ISafetyTrip
+{
+    public string Name => "Tripping";
+    public DeviceKind Kind => DeviceKind.FanHub;
+    public IReadOnlyList<LightingZone> Zones { get; } = [new("z0", 4)];
+    public string? TripReason { get; set; }
+    public bool Broken;
+    public void SetZone(int zone, ReadOnlySpan<Rgb> leds) { }
+    public void Flush() { if (TripReason is { } r) throw new IOException(r); if (Broken) throw new IOException("busy"); }
+    public void Dispose() { }
+}
+
 /// <summary>A device whose first Flush blocks until the test releases it, like a stuck USB write.</summary>
 sealed class StuckDevice : ILightingDevice
 {
@@ -68,6 +81,29 @@ public class EngineTests
         Assert.Same(bad, reported);
         Assert.Equal([good], engine.Devices);
         Assert.Equal(LightingEngine.MaxFailures, good.Flushes);
+    }
+
+    [Fact]
+    public void A_device_that_tripped_for_safety_is_dropped_on_its_first_failure()
+    {
+        using var engine = new LightingEngine();
+        engine.Pause(false);
+        var hub = new TrippingDevice { Broken = true };
+        engine.Attach(hub);
+        Exception? reported = null;
+        engine.DeviceFailed += (_, e) => reported = e;
+
+        // Ordinary failures still get the usual grace...
+        engine.RenderFrame(0);
+        engine.RenderFrame(1);
+        Assert.Equal([hub], engine.Devices);
+        Assert.Null(reported);
+
+        // ...but a safety trip drops it at once.
+        hub.TripReason = "Cooling guard: test";
+        engine.RenderFrame(2);
+        Assert.Empty(engine.Devices);
+        Assert.Equal("Cooling guard: test", reported?.Message);
     }
 
     const string StaticRed = """{ "schema": 1, "id": "red", "name": "Red", "palette": ["#FF0000"], "effect": "static" }""";

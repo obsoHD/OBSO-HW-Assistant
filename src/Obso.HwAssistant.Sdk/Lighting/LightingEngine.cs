@@ -15,7 +15,8 @@ public readonly record struct EngineStats(long Frames, double LastFrameMs, doubl
 /// <item>No thread until the first device is attached. After that the thread sleeps while there is
 /// nothing to paint and ends on <see cref="Dispose"/>.</item>
 /// <item>A device that keeps failing is dropped and reported through <see cref="DeviceFailed"/>
-/// (raised on the engine thread) instead of stalling the others.</item>
+/// (raised on the engine thread) instead of stalling the others. A device that stopped itself for
+/// safety (<see cref="ISafetyTrip"/>) is dropped on its first failed frame.</item>
 /// </list>
 /// Devices are disposed by whoever opened them, not by the engine: once <see cref="Detach"/> has
 /// returned (or <see cref="Remove"/> and then <see cref="WaitForFrame"/>, or <see cref="Dispose"/> has returned with <see cref="Stopped"/> true) the engine no
@@ -511,7 +512,9 @@ public sealed class LightingEngine : IDisposable
                 }
                 catch (Exception e)
                 {
-                    if (++slot.Failures >= MaxFailures && Detach(slot.Device)) (dropped ??= []).Add((slot.Device, e));
+                    // A device that stopped itself for safety won't recover: drop it on its first failure.
+                    bool tripped = slot.Device is ISafetyTrip { TripReason: not null };
+                    if ((tripped || ++slot.Failures >= MaxFailures) && Detach(slot.Device)) (dropped ??= []).Add((slot.Device, e));
                 }
             }
         }
