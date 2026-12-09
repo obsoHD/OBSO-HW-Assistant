@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using Obso.HwAssistant.Sdk.Lighting;
@@ -57,6 +58,11 @@ public static class CatalogClient
         var uri = new Uri(new Uri(BaseUrl), relative);
         if (uri.Scheme != Uri.UriSchemeHttps || !uri.AbsoluteUri.StartsWith(BaseUrl, StringComparison.Ordinal))
             throw new CatalogException("The catalog address was rejected.");
+        // One overall deadline for connecting, headers and the whole body, so a server that trickles
+        // bytes can't hold the window open; the caller's token (window closed) still cancels at once.
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(15));
+        ct = cts.Token;
         try
         {
             using var resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -69,7 +75,7 @@ public static class CatalogClient
             if (total > max) throw new CatalogException("The catalog sent a file that is too large.");
             return buffer[..total];
         }
-        catch (HttpRequestException)
+        catch (Exception e) when (e is HttpRequestException or IOException)
         {
             throw new CatalogException("Couldn't reach the theme catalog. Check your internet connection and try again.");
         }

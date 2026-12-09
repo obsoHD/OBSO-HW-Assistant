@@ -162,6 +162,18 @@ public class ThemeCatalogTests
     public void Rejects_control_characters() =>
         Assert.Throws<CatalogException>(() => ThemeCatalog.Parse(Index(e => e["description"] = "line1\nline2")));
 
+    [Theory]
+    [InlineData("evil‮txt.exe")] // right-to-left override
+    [InlineData("zero​width")]
+    [InlineData("isolate⁦x")]
+    public void Rejects_unicode_formatting_characters(string text)
+    {
+        Assert.Throws<CatalogException>(() => ThemeCatalog.Parse(Index(e => e["name"] = text)));
+        Assert.Throws<CatalogException>(() => ThemeCatalog.Parse(Index(e => e["author"] = text)));
+        Assert.Throws<CatalogException>(() => ThemeCatalog.Parse(Index(e => e["description"] = text)));
+        Assert.Throws<ThemeException>(() => ThemeFile.Parse($$"""{ "schema": 1, "id": "ok-id", "name": "{{text}}", "palette": ["#000000"], "effect": "static" }"""));
+    }
+
     [Fact]
     public void Verify_accepts_a_matching_file()
     {
