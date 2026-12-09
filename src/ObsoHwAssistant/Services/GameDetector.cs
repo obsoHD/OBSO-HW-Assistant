@@ -33,6 +33,19 @@ public sealed class GameDetector
     static readonly HashSet<string> IgnoreExe = new(StringComparer.OrdinalIgnoreCase)
         { "UnityCrashHandler64", "UnityCrashHandler32", "CrashReportClient", "EpicWebHelper", "steamwebhelper" };
 
+    /// <summary>
+    /// Steam's and Epic's manifests can be changed by programs running as the user: read-only, size-capped,
+    /// and only used to name game folders.
+    /// </summary>
+    static string ReadSmall(string path)
+    {
+        const long MaxBytes = 1024 * 1024;
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (fs.Length > MaxBytes) throw new IOException($"{Path.GetFileName(path)} is too large.");
+        using var r = new StreamReader(fs);
+        return r.ReadToEnd();
+    }
+
     public void RefreshRoots()
     {
         var installs = new Dictionary<string, GameInfo>(StringComparer.OrdinalIgnoreCase);
@@ -45,7 +58,7 @@ public sealed class GameDetector
                 var libs = new List<string> { steam };
                 var vdf = Path.Combine(steam, @"steamapps\libraryfolders.vdf");
                 if (File.Exists(vdf))
-                    foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
+                    foreach (Match m in Regex.Matches(ReadSmall(vdf), "\"path\"\\s+\"([^\"]+)\""))
                         libs.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
                 foreach (var lib in libs.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
@@ -57,7 +70,7 @@ public sealed class GameDetector
                     {
                         try
                         {
-                            var text = File.ReadAllText(acf);
+                            var text = ReadSmall(acf);
                             string? Field(string key) => Regex.Match(text, $"\"{key}\"\\s+\"([^\"]*)\"") is { Success: true } m ? m.Groups[1].Value : null;
                             if (Field("installdir") is { Length: > 0 } dir && Field("name") is { Length: > 0 } name)
                                 installs[Path.Combine(Path.GetFullPath(common), dir).TrimEnd('\\') + '\\'] =
@@ -77,7 +90,7 @@ public sealed class GameDetector
                 {
                     try
                     {
-                        using var doc = JsonDocument.Parse(File.ReadAllText(item));
+                        using var doc = JsonDocument.Parse(ReadSmall(item));
                         var r = doc.RootElement;
                         if (r.TryGetProperty("InstallLocation", out var loc) && loc.GetString() is { } dir && Directory.Exists(dir))
                         {

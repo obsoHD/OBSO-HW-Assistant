@@ -151,7 +151,8 @@ public partial class LightingPage : UserControl
     void DeleteTheme(LightingTheme t)
     {
         if (MessageBox.Show(Window.GetWindow(this), $"Delete the theme \"{t.Name}\"?", "OBSO HW Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        Module.Library.Delete(t.Id);
+        try { Module.Library.Delete(t.Id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowStatus(Reason(ex), error: true); }
         BuildGallery();
     }
 
@@ -206,7 +207,9 @@ public partial class LightingPage : UserControl
 
     void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
-        Directory.CreateDirectory(ThemeLibrary.Folder);
+        // Created like any other elevated write: never through a link in the folder path
+        try { Obso.HwAssistant.Sdk.IO.SafeFile.CreateDirectory(Services.AppSettings.Root, ThemeLibrary.Folder); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowStatus(Reason(ex), error: true); return; }
         Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { ThemeLibrary.Folder }, UseShellExecute = false });
     }
 

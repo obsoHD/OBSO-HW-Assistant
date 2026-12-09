@@ -71,6 +71,18 @@ Only the latest release gets security fixes.
   the user confirmed, so a reused process id can't redirect it. A closed program is started again
   only from a plain path to its own exe under Program Files (never ProgramData), with no links along the
   way, through Explorer, without admin rights.
+- **Files in user-writable folders are handled as hostile.** Settings and user themes are per-user
+  state and stay in `%APPDATA%\ObsoHwAssistant`, which any program running as the user can change
+  while the app runs elevated. Every read, write, rename and delete there goes through `SafeFile`: no
+  junction or symbolic link anywhere from `%APPDATA%` (and above it) down to the file, folders held
+  open against renaming during the operation, no writing over a link or a hard-linked file, writes
+  through a new random temp file that is flushed and then moved into place, and size-capped reads.
+  `settings.json` is read up to 1 MB with a limited JSON depth; a file that can't be used is renamed
+  aside, never deleted, and defaults are used. Machine-wide state the app writes (the fan-control
+  marker, the startup task's XML while it is registered) lives in `%ProgramData%\ObsoHwAssistant`
+  with an explicit admin-only ACL, and a folder of that name created by another account is refused.
+  See `docs/architecture.md`, "Where files live", including the known limit that the user can
+  redirect `%APPDATA%` itself.
 - **Dependencies** are audited on every build (NuGet audit fails the build on known-vulnerable
   packages) and kept current by Dependabot. CI actions are pinned to commit SHAs.
 - **Code scanning** with CodeQL runs on every pull request and weekly.
