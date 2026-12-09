@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Security;
 using System.Text;
+using Obso.HwAssistant.Sdk.IO;
 
 namespace ObsoHwAssistant.Services;
 
@@ -24,10 +25,22 @@ public static class StartupTask
     public static bool SetEnabled(bool on)
     {
         if (!on) return Run(out _, "/Delete", "/TN", TaskName, "/F") == 0;
-        var xmlPath = Path.Combine(Path.GetTempPath(), "ObsoHwAssistant-task.xml");
-        File.WriteAllText(xmlPath, TaskXml(), Encoding.Unicode); // schtasks expects UTF-16
+        // Not %TEMP%: a program running as the user could plant a link at a fixed name there, or swap the
+        // XML before schtasks reads it and register its own elevated task. The admin-only machine folder
+        // can't be changed by non-admins, and the name is random besides.
+        string xmlPath;
+        try
+        {
+            xmlPath = Path.Combine(MachineState.EnsureFolder(), $"task-{Path.GetRandomFileName()}.xml");
+            SafeFile.WriteAllTextAtomic(MachineState.Root, xmlPath, TaskXml(), Encoding.Unicode); // schtasks expects UTF-16
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceError("Couldn't write the startup task definition: {0}", e.Message);
+            return false;
+        }
         try { return Run(out _, "/Create", "/TN", TaskName, "/XML", xmlPath, "/F") == 0; }
-        finally { File.Delete(xmlPath); }
+        finally { SafeFile.Delete(MachineState.Root, xmlPath); }
     }
 
     /// <summary>
