@@ -14,6 +14,12 @@ public enum DeviceState { NoDriver, Off, Blocked, Lit, Failed }
 /// RGB lighting: themes, effects, the lighting engine and device drivers. Devices with a driver are
 /// opened and painted by <see cref="LightingEngine"/>; devices another RGB program is using are left
 /// alone and the user is told which program to close.
+/// <para>
+/// Threading: all of this class's state (<c>_open</c>, <c>_openEntries</c>, <c>_opening</c>,
+/// <c>_failed</c>, <see cref="Devices"/>) lives on the UI thread. Opening and disposing devices talks
+/// to hardware and can take a second or more, so that work runs on one background worker
+/// (<see cref="DeviceWorker"/>) one job at a time, and its results are handed back to the UI thread.
+/// </para>
 /// </summary>
 public sealed class LightingModule(AppController app) : AppModule(app)
 {
@@ -22,12 +28,19 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     public override string Name => "Lighting";
     public override string Description => "RGB themes and effects for keyboard, mouse, fans, GPU and case lights, without a heavyweight RGB suite.";
 
+    /// <summary>How long stopping the module waits for opens and closes still in progress.</summary>
+    static readonly TimeSpan StopWait = TimeSpan.FromSeconds(3);
+
     LightingPage? _page;
     readonly DriverRegistry _drivers = Obso.HwAssistant.Drivers.BuiltInDrivers.CreateRegistry();
-    LightingEngine? _engine;
+    readonly DeviceWorker _worker = new();
+    // Read by the worker to notice that the module stopped while a device was opening.
+    volatile LightingEngine? _engine;
     readonly Dictionary<string, ILightingDevice> _open = [];
     readonly Dictionary<string, string> _failed = [];
     readonly Dictionary<string, DeviceEntry> _openEntries = [];
+    /// <summary>Devices whose open is queued or running, so a second Connect doesn't open them again.</summary>
+    readonly HashSet<string> _opening = new(StringComparer.Ordinal);
     volatile IReadOnlyList<RgbApp> _conflicts = [];
     IReadOnlyList<RgbApp> _shownConflicts = [];
     int _ticks;
@@ -62,18 +75,25 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         var engine = _engine;
-        _engine = null;
+        _engine = null; // opens that finish from now on see this and dispose their device
         engine?.Dispose(); // stops the thread before the devices go away
-        if (engine is null || engine.Stopped) CloseAll();
+        if (engine is null || engine.Stopped)
+        {
+            foreach (var d in _open.Values) _worker.Post(() => DisposeQuietly(d));
+        }
         else
         {
             // A device is stuck in a write and the thread is still in it: disposing now would pull
             // the device out from under it. Leave them; the process is going away anyway.
             Trace.TraceWarning("Lighting engine didn't stop in time; leaving {0} device(s) open.", _open.Count);
-            _open.Clear();
-            _openEntries.Clear();
         }
+        _open.Clear();
+        _openEntries.Clear();
+        _opening.Clear();
         Devices = [];
+        // Give queued opens and closes a moment to finish, so devices are handed back to their own mode.
+        if (!_worker.WaitIdle(StopWait))
+            Trace.TraceWarning("Lighting devices were still opening or closing after {0} s.", StopWait.TotalSeconds);
     }
 
     public async Task RescanAsync()
@@ -92,22 +112,74 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         DevicesChanged?.Invoke();
     }
 
-    /// <summary>Opens every detected device that has a driver and isn't in use by another RGB program.</summary>
+    /// <summary>
+    /// True if this device should be opened right now: it has a usable driver, the user switched it
+    /// on, no other RGB program wants it, and the module is running.
+    /// </summary>
+    bool Wanted(FoundDevice d) =>
+        _engine is not null && UsableDriver(d.Entry) is not null && IsEnabled(d) && RgbConflicts.For(d.Entry, _conflicts).Count == 0;
+
+    /// <summary>
+    /// The driver for an entry, or null if there is none or it must not be used yet. An entry whose
+    /// support is still "planned" is never opened, even when a driver exists and the user switched the
+    /// device on: its driver hasn't been tested on real hardware (for the Corsair LINK hub, taking over
+    /// the lighting may stop the hub's own fan curves). The hidden developer setting
+    /// <see cref="Services.LightingSettings.AllowUntestedDrivers"/> lifts this for hardware tests.
+    /// </summary>
+    IDeviceDriver? UsableDriver(DeviceEntry entry)
+    {
+        if (entry.Support == SupportLevel.Planned && !App.Settings.Lighting.AllowUntestedDrivers) return null;
+        return _drivers.For(entry);
+    }
+
+    /// <summary>
+    /// Queues an open for every detected device that is wanted and isn't open, opening or failed.
+    /// Returns at once; each device is attached when its open finishes (see <see cref="Opened"/>).
+    /// </summary>
     void Connect()
     {
         if (_engine is null) return;
         foreach (var d in Devices)
         {
             var id = d.Entry.Id;
-            if (_open.ContainsKey(id) || _failed.ContainsKey(id) || _drivers.For(d.Entry) is not { } driver) continue;
-            if (!IsEnabled(d)) continue;
-            if (RgbConflicts.For(d.Entry, _conflicts).Count > 0) continue;
-            try
+            if (_open.ContainsKey(id) || _opening.Contains(id) || _failed.ContainsKey(id)) continue;
+            if (!Wanted(d) || UsableDriver(d.Entry) is not { } driver) continue;
+
+            _opening.Add(id);
+            var found = d;
+            var engine = _engine;
+            _worker.Post(() =>
             {
-                if (driver.Open(d.Entry, d.Device) is { } device) { _open[id] = device; _openEntries[id] = d.Entry; _engine.Attach(device); }
-            }
-            catch (Exception e) { _failed[id] = e.Message; }
+                // Worker thread: talk to the hardware, then hand the result to the UI thread.
+                ILightingDevice? device = null;
+                string? error = null;
+                if (!ReferenceEquals(engine, _engine)) { OnUi(() => _opening.Remove(id)); return; } // stopped meanwhile
+                try { device = driver.Open(found.Entry, found.Device); }
+                catch (Exception e) { error = e.Message; }
+                OnUi(() => Opened(found, engine, device, error), orElse: () => { if (device is not null) DisposeQuietly(device); });
+            });
         }
+    }
+
+    /// <summary>UI thread: an open finished. Keeps the device if it is still wanted, else lets it go.</summary>
+    void Opened(FoundDevice d, LightingEngine engine, ILightingDevice? device, string? error)
+    {
+        var id = d.Entry.Id;
+        _opening.Remove(id);
+        if (error is not null) _failed[id] = error;
+        else if (device is not null)
+        {
+            // The user may have switched it off, another RGB program may have started, or the module
+            // may have stopped while the open was running.
+            if (ReferenceEquals(engine, _engine) && Wanted(d))
+            {
+                _open[id] = device;
+                _openEntries[id] = d.Entry;
+                engine.Attach(device); // cheap: allocates zone buffers and wakes the engine thread
+            }
+            else _worker.Post(() => DisposeQuietly(device));
+        }
+        DevicesChanged?.Invoke();
     }
 
     /// <summary>
@@ -128,20 +200,33 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         foreach (var id in _open.Keys.Where(id => !present.Contains(id)).ToList()) Close(id);
     }
 
+    /// <summary>
+    /// Forgets the device now (UI thread) and detaches and disposes it on the worker. Detach waits out
+    /// a frame in progress, so disposing right after it is safe; neither blocks the UI.
+    /// </summary>
     void Close(string id)
     {
         if (!_open.Remove(id, out var device)) return;
         _openEntries.Remove(id);
-        _engine?.Detach(device); // waits out a frame in progress, so disposing next is safe
-        try { device.Dispose(); } catch (Exception) { /* closing is best effort */ }
+        var engine = _engine;
+        _worker.Post(() =>
+        {
+            engine?.Detach(device);
+            DisposeQuietly(device);
+        });
     }
 
-    void CloseAll()
+    static void DisposeQuietly(ILightingDevice device)
     {
-        foreach (var d in _open.Values)
-            try { d.Dispose(); } catch (Exception) { /* closing is best effort; the driver returns the device to its own mode */ }
-        _open.Clear();
-        _openEntries.Clear();
+        try { device.Dispose(); } catch (Exception) { /* closing is best effort; the driver returns the device to its own mode */ }
+    }
+
+    /// <summary>Runs <paramref name="action"/> on the UI thread, or <paramref name="orElse"/> here if the app is shutting down.</summary>
+    static void OnUi(Action action, Action? orElse = null)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.HasShutdownStarted) { orElse?.Invoke(); return; }
+        dispatcher.BeginInvoke(action);
     }
 
     public DeviceState StateOf(FoundDevice d, out string detail)
@@ -149,19 +234,28 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         var id = d.Entry.Id;
         if (_open.ContainsKey(id)) { detail = "Lit by OBSO HW Assistant."; return DeviceState.Lit; }
         if (_failed.TryGetValue(id, out var err)) { detail = $"Stopped after errors: {err}"; return DeviceState.Failed; }
-        if (_drivers.For(d.Entry) is null) { detail = d.Entry.Notes; return DeviceState.NoDriver; }
+        if (_drivers.For(d.Entry) is not null && UsableDriver(d.Entry) is null)
+        {
+            detail = d.Entry.Kind == DeviceKind.FanHub
+                ? "Driver written, waiting for a hardware test (#23). Not used yet because it could change fan control."
+                : "Driver written, waiting for a hardware test. Not used yet.";
+            return DeviceState.NoDriver;
+        }
+        if (UsableDriver(d.Entry) is null) { detail = d.Entry.Notes; return DeviceState.NoDriver; }
         var blocking = RgbConflicts.For(d.Entry, _conflicts);
         if (blocking.Count > 0) { detail = $"{string.Join(" and ", blocking.Select(b => b.Name))} is using it. {blocking[0].Advice}"; return DeviceState.Blocked; }
         if (!IsEnabled(d)) { detail = "Driver ready. Switch it on to let OBSO HW Assistant control this device."; return DeviceState.Off; }
+        if (_opening.Contains(id)) { detail = "Connecting…"; return DeviceState.Off; }
         detail = d.Entry.Notes;
         return DeviceState.NoDriver;
     }
 
-    public bool HasDriver(FoundDevice d) => _drivers.For(d.Entry) is not null;
+    /// <summary>True if the device has a driver the app may use (so the page offers an on/off switch).</summary>
+    public bool HasDriver(FoundDevice d) => UsableDriver(d.Entry) is not null;
 
     public bool IsEnabled(FoundDevice d) => App.Settings.Lighting.EnabledDevices.Contains(d.Entry.Id);
 
-    /// <summary>Switches OBSO's control of one device on or off.</summary>
+    /// <summary>Switches OBSO's control of one device on or off. Returns at once; the device opens or closes in the background.</summary>
     public void SetEnabled(FoundDevice d, bool on)
     {
         var list = App.Settings.Lighting.EnabledDevices;
@@ -169,7 +263,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         if (!on)
         {
             list.Remove(d.Entry.Id);
-            Close(d.Entry.Id);
+            Close(d.Entry.Id); // an open still running is dropped when it finishes (see Opened)
         }
         _failed.Remove(d.Entry.Id);
         App.SettingsEdited();
@@ -180,12 +274,13 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     void OnDeviceFailed(ILightingDevice device, Exception e) =>
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
+            // The engine already detached it.
             foreach (var (id, d) in _open.Where(p => ReferenceEquals(p.Value, device)).ToList())
             {
                 _open.Remove(id);
                 _openEntries.Remove(id);
                 _failed[id] = e.Message;
-                try { d.Dispose(); } catch (Exception) { /* already broken */ }
+                _worker.Post(() => DisposeQuietly(d));
             }
             DevicesChanged?.Invoke();
         });
@@ -266,4 +361,42 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     }
 
     public override FrameworkElement CreatePage() => _page ??= new LightingPage(App);
+
+    /// <summary>
+    /// Runs device opens and closes one at a time, in the order they were posted, on a pool thread:
+    /// each job is chained after the previous one. One at a time keeps a close and a later re-open of
+    /// the same device from overlapping, and stops two drivers talking to hardware at once. Jobs never
+    /// throw out of here.
+    /// </summary>
+    sealed class DeviceWorker
+    {
+        readonly Lock _gate = new();
+        Task _last = Task.CompletedTask;
+
+        public void Post(Action job)
+        {
+            lock (_gate)
+            {
+                _last = _last.ContinueWith(_ =>
+                {
+                    try { job(); }
+                    catch (Exception e) { Trace.TraceError("Lighting device job failed: {0}", e); }
+                }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            }
+        }
+
+        /// <summary>Waits until every job posted so far has finished, or the timeout passes. Returns true if idle.</summary>
+        public bool WaitIdle(TimeSpan timeout)
+        {
+            var deadline = DateTime.UtcNow + timeout;
+            while (true)
+            {
+                Task last;
+                lock (_gate) last = _last;
+                var left = deadline - DateTime.UtcNow;
+                if (left <= TimeSpan.Zero || !last.Wait(left)) return false;
+                lock (_gate) if (ReferenceEquals(last, _last)) return true; // nothing new was posted meanwhile
+            }
+        }
+    }
 }

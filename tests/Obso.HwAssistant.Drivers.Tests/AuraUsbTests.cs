@@ -65,6 +65,18 @@ public class AuraUsbTests
     }
 
     [Fact]
+    public void An_endpoint_that_fails_to_open_is_skipped()
+    {
+        var host = new FakeHidHost();
+        var broken = host.Add(Vid, Pid, 2, usagePage: 0xFF72); // tried first (vendor page), throws on open
+        broken.FailOpen = true;
+        Controller(host);
+        using var dev = Open(host);
+        Assert.Equal("AULA3-AR42-0222", dev.Firmware);
+        Assert.Empty(broken.Writes);
+    }
+
+    [Fact]
     public void Config_reply_becomes_zones()
     {
         var host = new FakeHidHost();

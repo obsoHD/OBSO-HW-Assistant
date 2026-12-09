@@ -34,12 +34,15 @@ public sealed class NvApiI2cHost : II2cHost
             if (api.Enum(handles, out uint count) != NvApiNative.Ok) return null;
             uint wantDevice = ((uint)deviceId << 16) | vendorId;
             uint wantSubsystem = ((uint)subsystemDeviceId << 16) | subsystemVendorId;
+            var matches = new List<int>();
             for (int i = 0; i < Math.Min(count, (uint)handles.Length); i++)
             {
                 if (api.Pci(handles[i], out uint dev, out uint sub, out _, out _) != NvApiNative.Ok) continue;
-                if (dev == wantDevice && sub == wantSubsystem)
-                    return new NvApiI2cBus(handles[i], api.Write, api.Read, $"NVAPI GPU {vendorId:X4}:{deviceId:X4} {subsystemVendorId:X4}:{subsystemDeviceId:X4}");
+                if (dev == wantDevice && sub == wantSubsystem) matches.Add(i);
             }
+            int pick = PickSingle(matches);
+            if (pick >= 0)
+                return new NvApiI2cBus(handles[pick], api.Write, api.Read, $"NVAPI GPU {vendorId:X4}:{deviceId:X4} {subsystemVendorId:X4}:{subsystemDeviceId:X4}");
         }
         catch (Exception ex) when (ex is ExternalException or MarshalDirectiveException)
         {
@@ -47,6 +50,15 @@ public sealed class NvApiI2cHost : II2cHost
         }
         return null;
     }
+
+    /// <summary>
+    /// The one GPU that matched, or -1 if none or more than one did. With two identical cards (same
+    /// device and subsystem ids) we can't tell which of them the scan found, and the lighting
+    /// addresses differ between card revisions, so we refuse rather than guess.
+    /// TODO: tell identical cards apart by PCI location (NvAPI_GPU_GetBusId against the device's
+    /// location info from the scan) and open the right one.
+    /// </summary>
+    internal static int PickSingle(IReadOnlyList<int> matches) => matches.Count == 1 ? matches[0] : -1;
 
     Api? Load()
     {

@@ -18,6 +18,6 @@
     "i2cAddresses": "0x66",
     "probe": "true"
   },
-  "notes": "Up to 8 zones. Matched by exact subsystem id; the controller is probed before any write.",
+  "notes": "Four zones (the driver's default, as the entry lists none). Matched by exact subsystem id; the controller is probed before any write.",
   "source": "https://github.com/obsoHD/OBSO-HW-Assistant/issues/30"
 }

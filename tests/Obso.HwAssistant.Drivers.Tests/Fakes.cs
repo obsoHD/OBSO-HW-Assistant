@@ -17,11 +17,21 @@ public sealed class FakeHid(int output = 65, int input = 65, int feature = 91) :
     /// <summary>Answers for Read, given the last report written; null = timeout.</summary>
     public Func<byte[]?, byte[]?>? OnRead { get; set; }
     public bool Disposed { get; private set; }
+    /// <summary>Makes <see cref="FakeHidHost.Open"/> throw for this endpoint (in use, unplugged…).</summary>
+    public bool FailOpen { get; set; }
+    /// <summary>
+    /// Like a real device: at most one input report per output report, so a read with nothing new
+    /// written times out. Off by default (then every read is answered from the last write).
+    /// </summary>
+    public bool ReplyOncePerWrite { get; set; }
+    bool _answered;
 
-    public void Write(ReadOnlySpan<byte> report) => Writes.Add(report.ToArray());
+    public void Write(ReadOnlySpan<byte> report) { Writes.Add(report.ToArray()); _answered = false; }
 
     public int Read(Span<byte> report, int timeoutMs)
     {
+        if (ReplyOncePerWrite && (_answered || Writes.Count == 0)) return 0;
+        _answered = true;
         var answer = OnRead?.Invoke(Writes.LastOrDefault());
         if (answer is null) return 0;
         int n = Math.Min(answer.Length, report.Length);
@@ -57,7 +67,11 @@ public sealed class FakeHidHost : IHidHost
     public IReadOnlyList<HidEndpoint> Find(ushort vendorId, ushort productId) =>
         Devices.Where(d => d.Endpoint.VendorId == vendorId && d.Endpoint.ProductId == productId).Select(d => d.Endpoint).ToList();
 
-    public IHidDevice Open(HidEndpoint endpoint) => Devices.First(d => d.Endpoint == endpoint).Device;
+    public IHidDevice Open(HidEndpoint endpoint)
+    {
+        var d = Devices.First(d => d.Endpoint == endpoint).Device;
+        return d.FailOpen ? throw new IOException("The device is in use.") : d;
+    }
 }
 
 /// <summary>A fake I²C bus with programmable devices at addresses.</summary>

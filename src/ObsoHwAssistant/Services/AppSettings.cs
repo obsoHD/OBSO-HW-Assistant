@@ -98,6 +98,13 @@ public sealed class LightingSettings
     public List<string> EnabledDevices { get; set; } = [];
     /// <summary>Animation frame rate, 10..60.</summary>
     public int Fps { get; set; } = 30;
+    /// <summary>
+    /// Developer override, for hardware testing only: also open devices whose database entry is still
+    /// "planned" (driver written, not yet tested on real hardware). Not shown in the UI; set it by hand
+    /// in settings.json as <c>"lighting": { "allowUntestedDrivers": true }</c>. Default false.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AllowUntestedDrivers { get; set; }
 }
 
 public sealed class AppSettings

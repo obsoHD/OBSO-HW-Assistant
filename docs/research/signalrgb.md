@@ -92,42 +92,138 @@ Source: `Razer/Razer_Modern_Keyboard.js`, `Razer/Razer_Modern_Mouse.js`.
 
 ### Corsair iCUE LINK System Hub (USB 1B1C:0C3F)
 
-Source: `Corsair/Modern_Corsair/Corsair_ICUE_Link_Hub.js` ("Bragi" protocol).
+**Status: planned.** The driver exists but the app does not open the hub until a hardware test
+(#23); see "Cooling risk" below.
 
-- **Transport**: HID interface 0, usage page 0xFF42, packet size taken from the HID descriptor
-  (512 + report id). The hub's device id is 0x01.
-- **Commands**:
+Sources, checked December 2026:
 
-  | Command | Id |
-  |---|---|
-  | set property | 0x01 |
-  | get property | 0x02 |
-  | close handle | 0x05 |
-  | write endpoint | 0x06 |
-  | stream endpoint (continuation) | 0x07 |
-  | read endpoint | 0x08 |
-  | open endpoint | 0x0D |
-  | ping | 0x12 |
+- **[S]** SignalRGB 2.5.86 plugin `Corsair/Modern_Corsair/Corsair_ICUE_Link_Hub.js` ("Bragi"
+  protocol). The areas cited are its `ModernCorsairProtocol` class (command, property, handle,
+  endpoint and data-type tables; the `SetProperty`, `OpenHandle`, `CloseHandle`, `ReadFromEndpoint`,
+  `ReadFromEndpointMultiple`, `WriteToEndpoint`, `SendRGBData`, `WriteLighting`, `StreamLighting`,
+  `CheckError`, `FetchFanRPM`, `FetchTemperatures` and `SetFanSpeeds` methods) and the plugin's own
+  `Validate`, `Initialize`, `Shutdown`, `fetchLinkDevices` and `findLinkAdapterStrips` functions.
+- **[O]** OpenRGB, `Controllers/CorsairICueLinkController/` on gitlab.com/CalcProgrammer1/OpenRGB:
+  `CorsairICueLinkProtocol.h` (command bytes, data types, buffer sizes, device table) and
+  `CorsairICueLinkController.cpp` (how requests are built and replies parsed).
 
-- **Mode**: property 0x03 (1 = hardware, 2 = software).
-- **Endpoints**:
+Every constant the driver uses (`BragiProtocol.cs`, `LinkHubDevice.cs`, `LinkHubDriver.cs`):
 
-  | Endpoint | Id |
-  |---|---|
-  | Lighting | 0x22 |
-  | Fan RPM | 0x17 |
-  | Fan speeds | 0x18 |
-  | Temperatures | 0x21 |
-  | LED count of 3-pin adapters | 0x20 |
-  | Child devices | 0x36 |
+| Fact | Value we use | Source |
+|---|---|---|
+| USB vendor / product | 1B1C / 0C3F | [S] plugin vendor id and product list |
+| HID collection | interface 0, usage page 0xFF42, usage 0x01 | [S] `Validate` |
+| Report size | from the HID descriptor (512 + report id) | [S] `FindBufferLengths`; [O] 513-byte write buffer |
+| Smallest report we accept | 64 | ours (a safety floor, not a protocol fact) |
+| Hub device id | 0x01 | [S] every call in `Initialize` passes 0x01; [O] byte 2 of every request is 0x01 |
+| Request header | byte 0 report id 0, byte 1 zero, byte 2 device id, byte 3 command, arguments from byte 4 | [S] all request builders; [O] request builder |
+| Commands | set property 0x01, get property 0x02, close handle 0x05, write endpoint 0x06, stream (continuation) 0x07, read endpoint 0x08, check handle 0x09, open endpoint 0x0D, ping 0x12 | [S] command table; [O] protocol header (all but 0x09 and 0x12) |
+| Mode property | 0x03; 1 = hardware, 2 = software | [S] property and mode tables; [O] software/hardware mode commands |
+| Set property arguments | property, 0x00, value as 3 bytes little-endian | [S] `SetProperty`; [O] mode commands |
+| Get property arguments | property as 2 bytes little-endian | [S] `ReadProperty` |
+| Handles | 0 lighting, 1 background, 2 auxiliary | [S] handle table |
+| Open endpoint arguments | handle, endpoint | [S] `OpenHandle`; [O] open commands |
+| Close handle arguments | 0x01, then the handle | [S] `CloseHandle`; [O] close command |
+| Read endpoint argument | handle | [S] `ReadFromEndpoint`; [O] read command |
+| Endpoints | fan RPM 0x17, fan speeds 0x18, LEDs on 3-pin adapters 0x20, temperatures 0x21, lighting 0x22, child devices 0x36 | [S] endpoint table; [O] all but 0x20 |
+| Write endpoint layout | handle, length (4 bytes LE), data type (2 bytes LE), data | [S] `WriteToEndpoint`, `WriteLighting` (9-byte header); [O] same order |
+| Length counts the data type bytes | yes (+2) | [S] the data type is inserted before the length is taken; [O] length is data + 2 |
+| Stream (continuation) layout | handle, then data (5-byte header) | [S] `StreamLighting`, `SendRGBData` |
+| Data type of a lighting frame | 0x0012 | [S] data-type table, `SendRGBData`; [O] set-colour data type |
+| Data type of a fan speed write | 0x0007 | [S] `SetFanSpeeds`; [O] set-speed data type |
+| Lighting frame | open endpoint 0x22 on handle 0 and leave it open; RGB triples for every lit child in hub order | [S] `SendRGBData`; [O] |
+| Lighting flag | device id OR 0x08 on the **first** packet of a frame only | [S] `WriteLighting`. [O] never sets it. **Unconfirmed whether it is needed — verify in #23** (code TODO) |
+| Continuation packets | plain device id | [S] `StreamLighting`; [O] |
+| Reply after a continuation | we wait for one | [O] reads a reply after every packet; [S] doesn't read. **Unconfirmed — verify in #23** (code TODO) |
+| Status "ok" | 0 | [S] `CheckError` treats 0 as no error |
+| LEDs per child | QX fan (type 0x01) 34, LX fan (0x02) 18, RX RGB MAX (0x03) 8 | [O] device table |
+| LS adapter | type 0x05; its LED count comes from endpoint 0x20, not the type | [O] device table (type 5, adapter model, 0 LEDs); [S] `fetchLinkDevices` treats type 5 as the ARGB adapter |
+| Child record | 8 bytes, type at +2, model at +3, id length at +7, then the id; id length 0 = empty port | [O] child list parser |
+| Readings (0x17, 0x21) | count, then per channel 3 bytes with the value (16-bit LE) in bytes 1–2; temperature in tenths of °C | [S] `FetchFanRPM`, `FetchTemperatures` |
+| Fan speed record | channel, 0x00, percent, 0x00 after the data type and a count | [S] `SetFanSpeeds`. **Not sent by us yet** (`SetDuty` refuses until #23) |
+| Timeouts | 500 ms per reply, 100 ms when closing handles that may not be open | ours |
 
-- **Lighting frame**: open the lighting endpoint on handle 0, write a length-prefixed payload of
-  RGB for every child device's LEDs in order, then continue in more packets about 1 ms apart.
-- **LEDs per child**: QX fan 34, LX 18, RX 8.
+**Unconfirmed — verify in #23** (each has a TODO in the code; behaviour not changed on guesses):
+
+- **Reply layout.** Our parser expects the command echo at byte 2, status at 3, data type at 4–5
+  and payload from 6. No source checks a command echo at all, so its position is a guess. Both
+  sources put status, data type and payload **one byte later**: [S] reads the status at index 4,
+  the data type at 5–6 and the count at 7 of a 513-byte read (the report id is at index 0: it strips
+  4 bytes at index 513 when joining two reads), and [O] reads the data type at 4 and the count at 6
+  of a 512-byte read that has no report id. If a real hub confirms this, the reply offsets move by
+  one. Until then the device entry stays planned. A wrong guess fails safely: the hub doesn't open.
+- **Child list header.** [O] has the records straight after the count; we expect a count and a
+  reserved byte. [S] scans the reply for records instead of parsing it.
+- **Second read of a long child list.** We take its payload from byte 4; [S] drops the first 4 bytes
+  of the second read too.
+- **Reading status byte.** We treat a non-zero first byte of a reading as "no reading"; [S] ignores it.
+- **3-pin adapter LEDs (0x20).** We read a count and 16-bit LED counts; [S] scans for
+  "sections, 0, LED count" groups instead.
+- **Plain RX RGB fans.** [O] lists them as type 0x0F (8 LEDs); we don't know that type yet, so they
+  get no zone (and the TODO notes that unknown lit types would shift later children).
+- **Handle 2 for reads.** [S] reads endpoints on handles 0 and 1 and names 2 "auxiliary"; [O] uses 1.
+- **Mutex.** [S] says it uses Corsair's shared mutex; its name is not in the plugin.
+
+**Cooling risk.** In software mode the hub may stop running its stored fan and pump curves. [S]
+keeps writing fan speeds the whole time it holds the hub in software mode (a state machine that sets
+speeds, polls temperatures and polls RPM), lets the fans spin up in hardware mode before taking over,
+and hands back hardware mode on shutdown. That is why the entry stays planned until #23 shows what
+the fans do in software mode without speed writes.
+
+- **Hand back on exit**: hardware mode ([S] `Shutdown`; [O] on close).
 - **On our PC**: the hub reports one LS adapter (22 LEDs, 2 sections).
-- **Startup**: close stale handles first. Respect Corsair's shared mutex so iCUE and we don't
-  collide.
-- **Hand back on exit**: hardware mode.
+
+### GPU: Gigabyte RTX 3060 Ti cards (PCI 10DE:2486 / 2489 / 24C9, subsystem 1458:xxxx)
+
+Sources, checked December 2026:
+
+- **[S1]** SignalRGB 2.5.86 plugin `GigaByte/Gigabyte_Gen1_GPU.js` ("Gigabyte Vision GPU",
+  single zone): its probe function `GigabyteVisionGpuCheck`, the register and mode tables, the
+  `determineWriteLength`, `setMode` and `WriteRGB` methods, and the card list (PCI and subsystem ids
+  with the controller address).
+- **[S2]** SignalRGB 2.5.86 plugin `GigaByte/Gigabyte_Gen2_GPU.js` ("Gigabyte Master GPU",
+  multi-zone): its probe function and `Scan`, `setMode`, `UpdateStandardLED`, `BuildLEDs`,
+  `WriteBlockSafe`, the per-LED card library and the card list.
+- **[O]** OpenRGB `Controllers/GigabyteRGBFusionGPUController/GigabyteRGBFusionGPUController.cpp`
+  (single zone) and `Controllers/GigabyteRGBFusion2GPUController/GigabyteRGBFusion2GPUController.cpp`
+  (multi-zone).
+
+| Fact | Value we use | Source |
+|---|---|---|
+| Transport | block writes with no register byte, over the card's I²C (NvAPI) | [S1], [S2] (writes "without register") |
+| Probe | write 0xAB padded to the packet length, read 4 bytes; valid if byte 0 is 0xAB and byte 1 is 0x10, 0x11, 0x12 or 0x14 | [S1], [S2] `GigabyteVisionGpuCheck`. [O] has no probe |
+| Probe on every listed address | yes, no exceptions | ours. [S2] skips the probe for address 0x50; none of our entries lists 0x50, and we don't skip it |
+| Mode command | 0x88 | [S1], [S2] register tables |
+| Colour command | 0x40 | [S1], [S2] register tables |
+| Static mode | 0x01 | [S1], [S2] mode tables |
+| Single zone: mode packet | 0x88, 0x01, speed 0x05, brightness 0x63 | [S1] `setMode`; [O] same order (mode, speed, brightness) |
+| Single zone: colour packet | 0x40, R, G, B | [S1] `WriteRGB`; [O] |
+| Single zone: packet length | 8 bytes at addresses 0x32 and 0x62, else 4, zero padded | [S1] `determineWriteLength`; [O] pads to 8 at 0x62 |
+| Multi zone: mode packet | 0x88, 0x01, speed 0x06, brightness 0x63, 0x08, zone number counted **from 1** | [S2] `setMode` called with the LED index + 1 from `UpdateStandardLED`; [O] zone + 1 in byte 5 |
+| Multi zone: flag 0x08 in the mode packet | sent | [S2]. [O] sends 0 for static mode. **Unconfirmed which the card needs — verify on hardware** (#30) |
+| Multi zone: colour packet | 0x40, R, G, B, zone counted **from 0** | [S2] `UpdateStandardLED`. [O] uses other registers for zones 0–2 and a 1-based zone in this packet. **Unconfirmed — verify on hardware** (#30) |
+| Multi zone: packet length | always 8 | [S2] `WriteBlockSafe`; [O] |
+| Multi zone: zones without a list | 4 ("Zone 1" … "Zone 4") | [S2] `BuildLEDs` for cards without a per-LED layout |
+| Multi zone: at most 8 zones | 8 | ours (a sanity cap) |
+
+Cards and addresses (all from the card lists in [S1] and [S2]):
+
+| Card | PCI device | Subsystem | Address(es) | Probe |
+|---|---|---|---|---|
+| RTX 3060 Ti Eagle OC | 2486 | 405B | 0x32, 0x63 | yes |
+| RTX 3060 Ti Eagle OC LHR | 2489 | 405B | 0x32, 0x63 | yes |
+| RTX 3060 Ti Eagle OC Rev 2.0 LHR | 2489 | 4060 | 0x63 | yes |
+| RTX 3060 Ti Gaming OC | 2486 | 405A | 0x62 | yes |
+| RTX 3060 Ti Gaming OC Rev 2.0 | 2489 | 405A | 0x32, 0x62 | yes |
+| RTX 3060 Ti Gaming OC D6X | 24C9 | 40CD | 0x62 | yes |
+| RTX 3060 Ti Gaming OC Pro (Rev 1.0) | 2486 | 405E | 0x62 | **no** — [S1] notes this card fails the probe at both packet lengths and skips it, so our entry is **planned** (never written to unidentified) |
+| RTX 3060 Ti Gaming OC Pro Rev 3.0 | 2489 | 405E | 0x62 | yes ([S1] only skips the probe for device 2486) |
+| RTX 3060 Ti Vision OC LHR | 2489 | 4077 | 0x63 | yes |
+| AORUS RTX 3060 Ti Master | 2486 | 4051 | 0x66 | yes |
+| AORUS RTX 3060 Ti Elite Rev 2 LHR | 2489 | 4076 | 0x70 | yes |
+
+**Unconfirmed — verify on hardware (#30):** [S2] drives the AORUS 3060 Ti Elite Rev 2 (4076) with its
+per-LED method, not the zone packets above, so whether our 4-zone packets light it is untested.
 
 ### ASUS Aura USB controller (USB 0B05:1939, "AULA3")
 

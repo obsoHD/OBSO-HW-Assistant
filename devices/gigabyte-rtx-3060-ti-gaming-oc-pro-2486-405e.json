@@ -4,7 +4,7 @@
   "vendor": "Gigabyte",
   "product": "GeForce RTX 3060 Ti Gaming OC Pro",
   "kind": "gpu",
-  "support": "preview",
+  "support": "planned",
   "protocol": "gpu-i2c-gigabyte-vision",
   "match": {
     "pci": [
@@ -24,6 +24,6 @@
       "leds": 1
     }
   ],
-  "notes": "One zone. Matched by exact subsystem id; the controller is probed before any write.",
+  "notes": "One zone. This card's controller does not answer the identification probe, so it is not used until it has been tested on real hardware (we never write to an unidentified I2C device).",
   "source": "https://github.com/obsoHD/OBSO-HW-Assistant/issues/30"
 }

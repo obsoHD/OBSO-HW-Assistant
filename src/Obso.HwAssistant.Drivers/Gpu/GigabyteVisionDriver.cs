@@ -27,7 +27,7 @@ public sealed class GigabyteVisionDriver(II2cHost? i2c) : IDeviceDriver
         if (bus is null) return null;
         try
         {
-            if (GigabyteGpu.Select(bus, addresses, probe, PacketLength, static _ => false) is not { } address) { bus.Dispose(); return null; }
+            if (GigabyteGpu.Select(bus, addresses, probe, PacketLength) is not { } address) { bus.Dispose(); return null; }
             var d = new Device(bus, address, PacketLength(address), $"{entry.Vendor} {entry.Product}",
                 [new LightingZone(entry.Zones is [{ Name: { Length: > 0 } n }, ..] ? n : "Card", 1)]);
             if (!d.Init()) { bus.Dispose(); return null; }

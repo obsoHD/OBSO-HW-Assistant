@@ -18,8 +18,6 @@ public sealed class GigabyteMasterDriver(II2cHost? i2c) : IDeviceDriver
     internal const byte ModeSpeed = 0x06;
     internal const byte Brightness = 0x63;
     internal const byte ModeFlags = 0x08;
-    /// <summary>The controller at this address doesn't answer the probe; see <see cref="GigabyteGpu.Select"/>.</summary>
-    internal const byte UnprobeableAddress = 0x50;
 
     public string Protocol => "gpu-i2c-gigabyte-master";
     public string Name => "Gigabyte AORUS GPU (I²C)";
@@ -36,7 +34,7 @@ public sealed class GigabyteMasterDriver(II2cHost? i2c) : IDeviceDriver
         if (bus is null) return null;
         try
         {
-            if (GigabyteGpu.Select(bus, addresses, probe, static _ => PacketLength, static a => a == UnprobeableAddress) is not { } address)
+            if (GigabyteGpu.Select(bus, addresses, probe, static _ => PacketLength) is not { } address)
             { bus.Dispose(); return null; }
             var d = new Device(bus, address, $"{entry.Vendor} {entry.Product}", zones);
             if (!d.Init()) { bus.Dispose(); return null; }
@@ -67,7 +65,9 @@ public sealed class GigabyteMasterDriver(II2cHost? i2c) : IDeviceDriver
                 _packet[2] = ModeSpeed;
                 _packet[3] = Brightness;
                 _packet[4] = ModeFlags;
-                _packet[5] = (byte)z;
+                // The mode packet numbers zones from 1 (SignalRGB and OpenRGB agree); the colour
+                // packet below uses the 0-based index, as SignalRGB does. See docs/research/signalrgb.md.
+                _packet[5] = (byte)(z + 1);
                 if (!Bus.WriteBlock(address, _packet)) return false;
             }
             return true;

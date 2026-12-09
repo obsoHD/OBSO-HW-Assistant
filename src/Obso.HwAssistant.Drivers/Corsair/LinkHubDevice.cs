@@ -7,10 +7,16 @@ namespace Obso.HwAssistant.Drivers.Corsair;
 
 /// <summary>
 /// An open iCUE LINK System Hub: one lighting zone per lit child device (fans, LS adapter) and
-/// fan speed / temperature access for the fan-control feature.
+/// fan speed / temperature readings for the fan-control feature. Setting fan speeds is not
+/// supported yet (see <see cref="SetDuty"/>).
+/// <para>
+/// The device entry is "planned" until #23 (hardware test): the app does not open this hub unless
+/// the developer setting <c>lighting.allowUntestedDrivers</c> is on.
+/// </para>
 /// <para>
 /// Every request is answered by one input report; a missing or failed answer is an
-/// <see cref="IOException"/>. All buffers are allocated once, so <see cref="SetZone"/> and
+/// <see cref="IOException"/>. A reply that arrives late (after its request timed out) is drained or
+/// skipped, so it is never taken as the answer to a later request (see <see cref="Exchange"/>). All buffers are allocated once, so <see cref="SetZone"/> and
 /// <see cref="Flush"/> don't allocate. Calls are serialised with a lock because lighting and fan
 /// control may run on different threads.
 /// </para>
@@ -21,6 +27,10 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     internal const int ReplyTimeoutMs = 500;
     /// <summary>Shorter wait when closing handles that may not be open; failures there are ignored.</summary>
     internal const int QuietTimeoutMs = 100;
+    /// <summary>Most stale input reports thrown away before a request (see <see cref="DrainStale"/>).</summary>
+    internal const int MaxDrainReads = 16;
+    /// <summary>Most replies to other commands skipped while waiting for the answer to a request.</summary>
+    internal const int MaxSkippedReplies = 8;
     /// <summary>Child list can span two reads (research), so room for two payloads.</summary>
     const int MaxEndpointReads = 2;
     const int MaxChannels = 32;
@@ -32,6 +42,7 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     readonly byte[] _in;
     readonly byte[] _payload;
     readonly int[] _readings = new int[MaxChannels];
+    readonly byte[] _drain;
     readonly object _gate = new();
 
     LightingZone[] _zones = [];
@@ -39,10 +50,6 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     byte[] _rgb = [];
     FanChannel[] _fans = [];
     int[] _fanReadingIndex = [];
-    byte[] _dutyChannels = [];
-    byte[] _dutyPercents = [];
-    bool[] _hasDuty = [];
-    byte[] _fanPayload = [];
 
     bool _identified;
     bool _software;
@@ -59,6 +66,7 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         _out = new byte[hid.OutputReportLength];
         _in = new byte[Math.Max(hid.InputReportLength, MinReportLength)];
         _payload = new byte[_in.Length * MaxEndpointReads];
+        _drain = new byte[_in.Length];
     }
 
     public string Name { get; }
@@ -115,6 +123,14 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
             CloseQuiet(HandleBackground);
             CloseQuiet(HandleAuxiliary);
 
+            // COOLING RISK (#23): in software mode the hub may stop running its stored fan and pump
+            // curves and wait for the host to send speeds. SignalRGB's plugin keeps writing fan speeds
+            // the whole time it holds the hub in software mode, which suggests it does. We don't send
+            // speeds (SetDuty is not supported yet), so until a hardware test shows the fans keep
+            // following their curves in software mode, the device entry stays "planned" and the app
+            // never opens this hub (see LightingModule.UsableDriver).
+            // TODO verify on hardware (#23): fan and pump speeds after entering software mode with no
+            // speed writes; if they stop following the curves, lighting needs fan control first.
             SetMode(ModeSoftware);
             // TODO verify on hardware: whether the hub needs a moment after entering software mode before
             // the child list is complete. We deliberately don't copy SignalRGB's fixed long wait.
@@ -193,10 +209,6 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         _rgb = new byte[total * 3];
         _fans = fans.ToArray();
         _fanReadingIndex = fans.Select(f => f.Channel).ToArray();
-        _dutyChannels = fans.Select(f => (byte)f.Channel).ToArray();
-        _dutyPercents = new byte[fans.Count];
-        _hasDuty = new bool[fans.Count];
-        _fanPayload = new byte[1 + fans.Count * 4];
     }
 
     static int[] SplitSections(List<int> sections, int adapters, int fallback)
@@ -238,6 +250,8 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     /// Sends the frame: a write-endpoint packet with the length and data type, then stream packets
     /// with the rest, each answered by the hub. Skipped while the hub is in hardware mode (after
     /// <see cref="RestoreAuto"/>).
+    /// TODO verify on hardware (#23): SignalRGB doesn't read a reply after stream packets, OpenRGB does;
+    /// we wait for one (a late or missing one is handled by <see cref="Exchange"/>).
     /// </summary>
     public void Flush()
     {
@@ -300,51 +314,22 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         finally { CloseQuiet(HandleAuxiliary); }
     }
 
+    /// <summary>
+    /// Not supported yet: the fan speed write (endpoint 0x18) has not been tested on a real hub, and a
+    /// wrong packet could stop fans or the pump. <see cref="BragiProtocol.FanSpeedPayload"/> is kept,
+    /// with its tests, for when #23 verifies it.
+    /// </summary>
+    /// <exception cref="NotSupportedException">Always.</exception>
     public void SetDuty(int fan, int percent)
     {
-        lock (_gate)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            ArgumentOutOfRangeException.ThrowIfNegative(fan);
-            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(fan, _fans.Length);
-            _dutyPercents[fan] = (byte)Math.Clamp(percent, IFanController.MinimumDutyPercent, 100);
-            _hasDuty[fan] = true;
-            if (!_software)
-            {
-                SetMode(ModeSoftware);
-                // TODO verify on hardware: whether hardware mode drops the lighting handle.
-                if (_lightingOpen) Command(b => OpenEndpoint(b, _deviceId, HandleLighting, EndpointLighting), CmdOpenEndpoint);
-            }
-            SendDuties();
-        }
-    }
-
-    void SendDuties()
-    {
-        int n = 0;
-        Span<byte> channels = stackalloc byte[_fans.Length];
-        Span<byte> percents = stackalloc byte[_fans.Length];
-        for (int i = 0; i < _fans.Length; i++)
-        {
-            if (!_hasDuty[i]) continue;
-            channels[n] = _dutyChannels[i];
-            percents[n] = _dutyPercents[i];
-            n++;
-        }
-        int len = FanSpeedPayload(_fanPayload, channels[..n], percents[..n]);
-        Command(b => OpenEndpoint(b, _deviceId, HandleAuxiliary, EndpointFanSpeeds), CmdOpenEndpoint);
-        try
-        {
-            WriteFirst(_out, _deviceId, HandleAuxiliary, DataTypeFanSpeeds, _fanPayload.AsSpan(0, len));
-            Exchange(CmdWriteEndpoint, ReplyTimeoutMs);
-        }
-        finally { CloseQuiet(HandleAuxiliary); }
+        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
+        throw new NotSupportedException("Fan speed control on the iCUE LINK hub is not verified yet (#23).");
     }
 
     /// <summary>
-    /// Forgets our duties and puts the hub in hardware mode, where its stored fan curves (and stored
-    /// lighting) run. Lighting frames are skipped until the next <see cref="SetDuty"/>.
-    /// TODO verify on hardware: whether software mode without speed writes already follows the
+    /// Puts the hub in hardware mode, where its stored fan curves (and stored lighting) run. Lighting
+    /// frames are skipped from then on, until the device is opened again.
+    /// TODO verify on hardware (#23): whether software mode without speed writes already follows the
     /// stored curves, which would let us keep lighting while fans run on auto.
     /// </summary>
     public void RestoreAuto()
@@ -352,7 +337,6 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            Array.Clear(_hasDuty);
             if (_software) SetMode(ModeHardware);
         }
     }
@@ -425,24 +409,48 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         return len;
     }
 
-    /// <summary>Sends <see cref="_out"/> and reads the answer. Throws <see cref="IOException"/> on any failure.</summary>
+    /// <summary>
+    /// Sends <see cref="_out"/> and reads the answer. Throws <see cref="IOException"/> on any failure.
+    /// <para>
+    /// A request that timed out may still be answered later (closing a handle that isn't open, for
+    /// example, is only waited on briefly). So that such a late reply is never taken as the answer to
+    /// the next request: input reports already waiting are drained before the write, and replies whose
+    /// command echo isn't <paramref name="command"/> are skipped. Both loops are bounded.
+    /// </para>
+    /// </summary>
     int Exchange(byte command, int timeoutMs)
     {
         int n;
         try
         {
+            DrainStale();
             _hid.Write(_out);
-            n = _hid.Read(_in, timeoutMs);
+            int skipped = 0;
+            while (true)
+            {
+                n = _hid.Read(_in, timeoutMs);
+                if (n <= 0) throw new IOException($"Corsair hub did not answer command 0x{command:X2}.");
+                if (n > ReplyCommandOffset && _in[ReplyCommandOffset] == command) break;
+                // A late answer to an earlier request: not ours, wait for the next one.
+                if (++skipped > MaxSkippedReplies)
+                    throw new IOException($"Corsair hub sent no reply matching command 0x{command:X2}.");
+            }
         }
         catch (IOException) { throw; }
         catch (Exception ex) when (ex is TimeoutException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
         {
             throw new IOException($"Corsair hub transport failed on command 0x{command:X2}.", ex);
         }
-        if (n <= 0) throw new IOException($"Corsair hub did not answer command 0x{command:X2}.");
         if (!IsOk(_in.AsSpan(0, n), command))
             throw new IOException($"Corsair hub refused command 0x{command:X2} (status 0x{_in[ReplyStatusOffset]:X2}).");
         return n;
+    }
+
+    /// <summary>Throws away input reports already waiting (late replies), reading without waiting, at most <see cref="MaxDrainReads"/>.</summary>
+    void DrainStale()
+    {
+        for (int i = 0; i < MaxDrainReads; i++)
+            if (_hid.Read(_drain, 0) <= 0) return;
     }
 
     bool TrySendQuiet(byte command, int timeoutMs)
