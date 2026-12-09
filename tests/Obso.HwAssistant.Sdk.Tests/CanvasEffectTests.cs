@@ -184,10 +184,11 @@ public class CanvasEffectTests
         var leds = new Rgb[zones[0].Length];
         IReadOnlyList<Rgb> pal = Palette3;
         e.Render(new EffectFrame(0, pal, 0.5, 1, 0.5, 0.5, 30), zones[0], leds);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 200; i++)
-            e.Render(new EffectFrame(i / 60.0, pal, 0.5, 1, 0.5, 0.5, 30), zones[0], leds);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.Measure(() =>
+        {
+            for (int i = 0; i < 200; i++)
+                e.Render(new EffectFrame(i / 60.0, pal, 0.5, 1, 0.5, 0.5, 30), zones[0], leds);
+        }));
     }
 
     [Theory]

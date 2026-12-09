@@ -101,9 +101,10 @@ public class MoreEffectsTests
             for (int z = 0; z < zones.Length; z++) e.Render(frame, zones[z], buffers[z]);
         }
         Frame(0); // JIT
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 1; i <= 120; i++) Frame(i / 30.0);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.Measure(() =>
+        {
+            for (int i = 1; i <= 120; i++) Frame(i / 30.0);
+        }));
     }
 
     [Theory]
@@ -275,9 +276,10 @@ public class MoreEffectsTests
         Assert.Equal(new Rgb(255, 255, 255), kb.Sent[0][caps]);
         int white = kb.Sent[0].Count(c => c == new Rgb(255, 255, 255));
         Assert.Equal(1, white);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 3; i < 60; i++) engine.RenderFrame(i);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.Measure(() =>
+        {
+            for (int i = 3; i < 60; i++) engine.RenderFrame(i);
+        }));
     }
 
     [Theory]
