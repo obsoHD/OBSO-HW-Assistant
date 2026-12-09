@@ -75,10 +75,12 @@ Only the latest release gets security fixes.
   state and stay in `%APPDATA%\ObsoHwAssistant`, which any program running as the user can change
   while the app runs elevated. Every read, write, rename and delete there goes through `SafeFile`: no
   junction or symbolic link anywhere from `%APPDATA%` down to the file, the root's real location
-  checked on its handle (a `%APPDATA%` that really is somewhere else, such as a moved `C:\Users`, is
-  used only if that folder is owned by the user, writable by the user, and outside Windows, Program
-  Files and ProgramData, since a program running as the user could already write there; the decision
-  is pinned at start, so re-pointing the link while the app runs is refused), folders held open against renaming during the operation, and
+  checked on its handle. `%APPDATA%` comes from HKCU, so its path is not trusted either: its real
+  location must be on a local fixed drive (no UNC or device paths), outside Windows, Program Files and
+  ProgramData, and either inside the user's own profile folder (from HKLM `ProfileList`) or a folder
+  the user owns, with no integrity label above Medium, that the user can write to (deny entries and
+  OWNER RIGHTS honoured), since a program running as the user could already write there. The decision
+  is pinned at start, so re-pointing a link while the app runs is refused. folders held open against renaming during the operation, and
   every file created, opened, renamed and deleted relative to the held folder's handle rather than
   by path, so a folder turned into a junction mid-operation redirects nothing. No writing over a link
   or a hard-linked file, writes through a new random temp file that is flushed and then renamed into
