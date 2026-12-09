@@ -53,6 +53,8 @@ public sealed class LightingStage : FrameworkElement
     WriteableBitmap? _bitmap;
     int[] _pixels = [];
     DrawingGroup? _below, _above;
+    // Key caps as drawn, for HitTest: item, zone, LED index and rectangle in DIPs
+    List<(int Item, int Zone, int Led, Rect Rect)> _hits = [];
 
     public LightingStage()
     {
@@ -93,6 +95,17 @@ public sealed class LightingStage : FrameworkElement
 
     /// <summary>Every LED of every device, in item and zone order.</summary>
     public Span<Rgb> All => _colors;
+
+    /// <summary>
+    /// The key cap (or matrix cell) under <paramref name="point"/> (in this control's DIPs), as item,
+    /// zone and LED index, or null. Only caps are hit, not underglow or fan LEDs.
+    /// </summary>
+    public (int Item, int Zone, int Led)? HitTest(Point point)
+    {
+        foreach (var (item, zone, led, rect) in _hits)
+            if (rect.Contains(point)) return (item, zone, led);
+        return null;
+    }
 
     /// <summary>Shows the colours filled in since the last call. Cheap when nothing changed.</summary>
     public void Present()
@@ -149,7 +162,7 @@ public sealed class LightingStage : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         if (w < 4 || h < 4 || _items.Count == 0)
         {
-            _raster = null; _bitmap = null; _below = _above = null;
+            _raster = null; _bitmap = null; _below = _above = null; _hits = [];
             InvalidateVisual();
             return;
         }
@@ -179,9 +192,10 @@ public sealed class LightingStage : FrameworkElement
         var above = new DrawingGroup();
         var sprites = new List<LedSprite>(_colors.Length);
         double ls = Math.Clamp(LightScale, 0.25, 2);
+        _hits = [];
         using (var bg = below.Open())
         using (var fg = above.Open())
-            foreach (var it in _items) DrawItem(it, fit, bg, fg, sprites, ls, dip);
+            for (int i = 0; i < _items.Count; i++) DrawItem(i, _items[i], fit, bg, fg, sprites, ls, dip);
         below.Freeze();
         above.Freeze();
         _below = below;
@@ -196,7 +210,7 @@ public sealed class LightingStage : FrameworkElement
     }
 
     /// <summary>Draws one device's silhouette and adds a light sprite for each of its LEDs (in zone order).</summary>
-    void DrawItem(StageItem it, Fit fit, DrawingContext bg, DrawingContext fg, List<LedSprite> sprites, double ls, double dip)
+    void DrawItem(int index, StageItem it, Fit fit, DrawingContext bg, DrawingContext fg, List<LedSprite> sprites, double ls, double dip)
     {
         // Colours are laid out by point counts: a geometry that doesn't match them isn't drawn, but its
         // LEDs still get (empty) sprites so every later LED keeps its place.
@@ -309,6 +323,7 @@ public sealed class LightingStage : FrameworkElement
                 double wPx = Math.Max(2, wMm * s), hPx = Math.Max(2, hMm * s), cPx = Math.Min(cornerMm * s, Math.Min(wPx, hPx) / 2);
                 var rect = new Rect(at.X - wPx / 2, at.Y - hPx / 2, wPx, hPx);
                 bg.DrawRoundedRectangle(cap ? CapFill : DotFill, null, rect, cPx, cPx);
+                if (cap) _hits.Add((index, z, i, rect));
                 if (cap && wPx >= 6) fg.DrawRoundedRectangle(null, CapEdge, rect, cPx, cPx);
                 if (legend is { Length: > 0 } && wPx >= 16 && ShowNames)
                 {
