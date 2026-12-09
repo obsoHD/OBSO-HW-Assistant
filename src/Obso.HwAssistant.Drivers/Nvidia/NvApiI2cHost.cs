@@ -26,6 +26,13 @@ public sealed class NvApiI2cHost : II2cHost
     public II2cBus? OpenForPci(ushort vendorId, ushort deviceId, ushort subsystemVendorId, ushort subsystemDeviceId)
     {
         if (vendorId != NvidiaVendorId) return null;
+        lock (NvApiNative.Gate)
+            return Find(vendorId, deviceId, subsystemVendorId, subsystemDeviceId);
+    }
+
+    /// <summary>Caller holds <see cref="NvApiNative.Gate"/>.</summary>
+    NvApiI2cBus? Find(ushort vendorId, ushort deviceId, ushort subsystemVendorId, ushort subsystemDeviceId)
+    {
         var api = Load();
         if (api is null) return null;
         try
@@ -47,13 +54,6 @@ public sealed class NvApiI2cHost : II2cHost
     }
 
     /// <summary>
-    /// The one GPU that matched, or -1 if none or more than one did. With two identical cards (same
-    /// device and subsystem ids) we can't tell which of them the scan found, and the lighting
-    /// addresses differ between card revisions, so we refuse rather than guess.
-    /// TODO: tell identical cards apart by PCI location (NvAPI_GPU_GetBusId against the device's
-    /// location info from the scan) and open the right one.
-    /// </summary>
-    /// <summary>
     /// The index of the one GPU whose NVAPI ids match the scan's PCI ids, or -1. NVAPI packs each pair
     /// as <c>(device &lt;&lt; 16) | vendor</c>, so 10DE:2C02 with subsystem 10B0:F323 is device id
     /// 0x2C0210DE and subsystem id 0xF32310B0. A null entry is a GPU whose ids couldn't be read.
@@ -68,6 +68,13 @@ public sealed class NvApiI2cHost : II2cHost
         return PickSingle(matches);
     }
 
+    /// <summary>
+    /// The one GPU that matched, or -1 if none or more than one did. With two identical cards (same
+    /// device and subsystem ids) we can't tell which of them the scan found, and the lighting
+    /// addresses differ between card revisions, so we refuse rather than guess.
+    /// TODO: tell identical cards apart by PCI location (NvAPI_GPU_GetBusId against the device's
+    /// location info from the scan) and open the right one.
+    /// </summary>
     internal static int PickSingle(IReadOnlyList<int> matches) => matches.Count == 1 ? matches[0] : -1;
 
     Api? Load()
@@ -161,7 +168,9 @@ internal sealed class NvApiI2cBus : II2cBus
         _extra.AsSpan().Clear();
         try
         {
-            int status = write ? _write(_gpu, ref info, _extraPin.AddrOfPinnedObject()) : _read(_gpu, ref info, _extraPin.AddrOfPinnedObject());
+            int status;
+            lock (NvApiNative.Gate)
+                status = write ? _write(_gpu, ref info, _extraPin.AddrOfPinnedObject()) : _read(_gpu, ref info, _extraPin.AddrOfPinnedObject());
             return status == NvApiNative.Ok;
         }
         catch (SEHException)

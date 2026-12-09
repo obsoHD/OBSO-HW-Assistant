@@ -219,19 +219,28 @@ public partial class LightingPage : UserControl
         _ => $"USB {d.Device.Id.VendorId:X4}:{d.Device.Id.ProductId:X4}",
     };
 
-    void CopyReport_Click(object sender, RoutedEventArgs e)
+    async void CopyReport_Click(object sender, RoutedEventArgs e) => await CopyReportAsync(sender as UIElement);
+
+    /// <summary>Builds the report off the UI thread (HID enumeration and NVAPI can take a moment), then copies it here.</summary>
+    async Task CopyReportAsync(UIElement? button)
     {
+        if (button is not null) button.IsEnabled = false;
         try
         {
-            Clipboard.SetText(Module.HardwareReportText());
-            ShowStatus("Hardware report copied. It lists device ids and names only: no serial numbers, user or PC names.", error: false);
+            var text = await Module.HardwareReportTextAsync();
+            Clipboard.SetText(text); // back on the UI thread: the clipboard needs it
+            ShowStatus("Hardware report copied. It lists device ids, names and report sizes only: no serial numbers, user or PC names.", error: false);
         }
         catch (Exception ex) { ShowStatus($"Couldn't copy: {ex.Message}", error: true); }
+        finally
+        {
+            if (button is not null) button.IsEnabled = true;
+        }
     }
 
-    void RequestDevice_Click(object sender, RoutedEventArgs e)
+    async void RequestDevice_Click(object sender, RoutedEventArgs e)
     {
-        CopyReport_Click(sender, e);
+        await CopyReportAsync(sender as UIElement);
         // The report is pasted by the user; nothing is sent in the link itself.
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/obsoHD/OBSO-HW-Assistant/issues/new?template=hardware_support.yml") { UseShellExecute = true }); }
         catch (Exception ex) { ShowStatus($"Couldn't open the browser: {ex.Message}", error: true); }

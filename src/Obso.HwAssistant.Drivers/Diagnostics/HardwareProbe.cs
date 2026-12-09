@@ -13,7 +13,8 @@ namespace Obso.HwAssistant.Drivers.Diagnostics;
 /// <summary>
 /// Read-only "driver details" for the devices the database recognised: which HID endpoints a USB
 /// device has (interface, usage, report lengths) and which one our driver would pick, and for NVIDIA
-/// cards what NVAPI reports and whether the I²C host would select the card. Nothing is opened or sent:
+/// cards what NVAPI reports and whether the I²C host would select the card. Nothing is opened for
+/// reading or writing, nothing is sent to any device:
 /// HID facts come from Windows' cached descriptor data, NVAPI is only asked for GPU ids.
 /// <para>
 /// The text is meant to be pasted into a public issue, so it holds ids and lengths only: never
@@ -54,7 +55,7 @@ public static partial class HardwareProbe
         ArgumentNullException.ThrowIfNull(hid);
         ArgumentNullException.ThrowIfNull(nvapi);
         var sb = new StringBuilder();
-        sb.AppendLine("**Driver details** (read-only probe: nothing was sent to any device)");
+        sb.AppendLine("**Driver details** (read-only probe: nothing opened for reading or writing, nothing sent to any device)");
         var list = matched.ToList();
         if (list.Count == 0) sb.AppendLine("- no recognised devices");
         NvApiGpuList? gpus = null;

@@ -607,14 +607,24 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         return t.Normalize(s.Values.TryGetValue(t.Sensor, out var v) ? v : null);
     }
 
-    /// <summary>A privacy-safe hardware summary to paste into a support request.</summary>
-    public string HardwareReportText()
+    /// <summary>
+    /// A privacy-safe hardware summary to paste into a support request. Call on the UI thread: it
+    /// snapshots the module's state there, then builds the report (HID enumeration, NVAPI) on a worker.
+    /// </summary>
+    public Task<string> HardwareReportTextAsync()
     {
         var inv = Inventory ?? new SystemInventory([], null, null);
-        var version = typeof(LightingModule).Assembly.GetName().Version?.ToString(3) ?? "?";
         var matched = Devices.Select(d => (d.Entry, d.Device)).ToList();
-        var report = HardwareReport.Build(inv, matched, _conflicts, $"{Environment.OSVersion.Version}", version);
-        // Read-only: lists HID endpoints and NVAPI's GPU ids; nothing is opened or sent to any device.
+        var conflicts = _conflicts;
+        return Task.Run(() => BuildHardwareReport(inv, matched, conflicts));
+    }
+
+    static string BuildHardwareReport(SystemInventory inv, List<(DeviceEntry Entry, DetectedDevice Device)> matched, IReadOnlyList<RgbApp> conflicts)
+    {
+        var version = typeof(LightingModule).Assembly.GetName().Version?.ToString(3) ?? "?";
+        var report = HardwareReport.Build(inv, matched, conflicts, $"{Environment.OSVersion.Version}", version);
+        // Read-only: lists HID endpoints and NVAPI's GPU ids; nothing is opened for reading or writing,
+        // nothing is sent to any device.
         string details;
         try { details = HardwareProbe.Run(matched, new HidSharpHost(), new NvApiGpuInfo()); }
         catch (Exception ex) { details = $"**Driver details:** probe failed ({ex.GetType().Name})"; }
