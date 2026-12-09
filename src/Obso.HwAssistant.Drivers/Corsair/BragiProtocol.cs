@@ -13,7 +13,7 @@ public readonly record struct BragiChild(int Channel, byte Type, byte Model);
 /// System Hub. No I/O here, so every byte layout can be unit-tested.
 /// <para>
 /// Report layout (byte 0 is the HID report id, always 0): <c>00 00 &lt;device id&gt; &lt;command&gt; &lt;args…&gt;</c>.
-/// Every request is answered by one input report: <c>00 00 &lt;command echo&gt; &lt;status&gt; &lt;data…&gt;</c>.
+/// Every request is answered by one input report: <c>00 ?? ?? &lt;command echo&gt; &lt;status&gt; &lt;data…&gt;</c>.
 /// </para>
 /// Facts come from docs/research/signalrgb.md. Offsets marked "verify on hardware" are our best
 /// reading of the research and have not been checked against a real hub yet.
@@ -103,18 +103,27 @@ public static class BragiProtocol
     public const byte CloseHandleSubcommand = 0x01;
 
     // ---- Reply layout ---------------------------------------------------------------------
-    // TODO verify on hardware (#23): all reply offsets below. They are unconfirmed: both SignalRGB and
-    // OpenRGB read the status, data type and payload ONE byte later than these offsets in a buffer that
-    // starts with the report id (docs/research/signalrgb.md, "Reply layout"). Not changed until a real
-    // hub shows which is right; the entry stays "planned" meanwhile.
-    public const int ReplyCommandOffset = 2;
-    public const int ReplyStatusOffset = 3;
+    // Offsets count from the report id byte. The read-only probe of our hub (docs/research/probe-our-rig.md)
+    // shows its collection uses unnumbered reports and 513-byte input/output reports: 512 bytes plus the
+    // report id byte, which our HID buffers always include at index 0. SignalRGB reads 513 bytes with the
+    // id at index 0 and finds the status at 4, the data type at 5–6 and the payload from 7; OpenRGB reads
+    // 512 bytes with the id stripped (hidapi drops report id 0) and finds the data type at 4 and the
+    // payload from 6, i.e. the same positions. So status, data type and payload are at 4, 5 and 7.
+    // TODO verify on hardware (#23): the command echo position (no source checks an echo; 3 mirrors
+    // the request's command byte) and the continuation payload offset. A wrong guess fails safely
+    // (the hub doesn't open); the entry stays "planned" until a live test.
+    public const int ReplyCommandOffset = 3;
+    public const int ReplyStatusOffset = 4;
     public const byte StatusOk = 0x00;
     /// <summary>First read of an endpoint: data type (u16 LE) then payload.</summary>
-    public const int ReplyDataTypeOffset = 4;
-    public const int ReplyPayloadOffset = 6;
-    /// <summary>Further reads of a long endpoint carry payload straight after the status byte.</summary>
-    public const int ReplyContinuationPayloadOffset = 4;
+    public const int ReplyDataTypeOffset = 5;
+    public const int ReplyPayloadOffset = 7;
+    /// <summary>
+    /// Further reads of a long endpoint: we take the payload straight after the status byte.
+    /// SignalRGB drops only the first 4 bytes of a second read (payload from 4), which would overlap
+    /// the status byte; unconfirmed until #23.
+    /// </summary>
+    public const int ReplyContinuationPayloadOffset = 5;
 
     // ---- Child list (endpoint 0x36) payload ------------------------------------------------
     // Per channel an 8-byte record [?, ?, type, model, ?, ?, ?, idLength] followed by idLength bytes of
