@@ -143,7 +143,7 @@ public sealed class HotkeyManager
                 case "shift": modifiers |= MOD_SHIFT; break;
                 case "win" or "windows": modifiers |= MOD_WIN; break;
                 default:
-                    if (key is not null || char.IsDigit(raw[0]) || !Enum.TryParse<Key>(raw, ignoreCase: true, out var k) || IsModifier(k) || k == Key.None) return false;
+                    if (key is not null || char.IsDigit(raw[0]) || !Enum.TryParse<Key>(raw, ignoreCase: true, out var k) || !Enum.IsDefined(k) || IsModifier(k) || k == Key.None) return false;
                     key = k;
                     break;
             }

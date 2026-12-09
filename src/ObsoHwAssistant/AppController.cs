@@ -151,10 +151,10 @@ public sealed class AppController : IDisposable
         var since = DateTime.UtcNow - (u.LastCheckUtc ?? DateTime.MinValue);
         if (!now && since >= TimeSpan.Zero && since < UpdateCheck.Interval) return;
         CheckingForUpdates = true;
-        u.LastCheckUtc = DateTime.UtcNow; // counts even if it fails: at most one try a day
-        Changed?.Invoke();
         try
         {
+            u.LastCheckUtc = DateTime.UtcNow; // counts even if it fails: at most one try a day
+            Changed?.Invoke();
             var latest = await UpdateCheck.FetchLatestAsync();
             UpdateCheckError = null;
             if (latest is null) return;
