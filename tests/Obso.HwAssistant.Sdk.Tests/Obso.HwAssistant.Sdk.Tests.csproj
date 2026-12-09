@@ -21,6 +21,7 @@
     <None Include="..\..\catalog\index.json" LinkBase="catalog" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\catalog\themes\*.json" LinkBase="catalog\themes" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\devices\*.json" LinkBase="devices" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\devices\layouts\*.json" LinkBase="devices\layouts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
