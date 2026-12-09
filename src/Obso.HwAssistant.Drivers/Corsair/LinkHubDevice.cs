@@ -394,11 +394,17 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         return CopyPayload(ReplyPayloadOffset, n, dest);
     }
 
-    /// <summary>Second read of a long endpoint. TODO verify on hardware: payload offset of follow-up reads.</summary>
+    /// <summary>
+    /// Second read of a long endpoint. A follow-up reply has no status byte: its payload starts where
+    /// a first reply has the status (SignalRGB and OpenRGB check no status there), so the status is
+    /// not checked; the reply must still answer the read and carry at least one payload byte.
+    /// TODO verify on hardware (#23): payload offset of follow-up reads.
+    /// </summary>
     int ReadMore(Span<byte> dest)
     {
         ReadEndpoint(_out, _deviceId, HandleAuxiliary);
-        int n = Exchange(CmdReadEndpoint, ReplyTimeoutMs);
+        int n = Exchange(CmdReadEndpoint, ReplyTimeoutMs, checkStatus: false);
+        if (n <= ReplyContinuationPayloadOffset) throw new IOException("The hub's follow-up read was too short.");
         return CopyPayload(ReplyContinuationPayloadOffset, n, dest);
     }
 
@@ -417,8 +423,12 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     /// the next request: input reports already waiting are drained before the write, and replies whose
     /// command echo isn't <paramref name="command"/> are skipped. Both loops are bounded.
     /// </para>
+    /// <para>
+    /// <paramref name="checkStatus"/> is false only for follow-up reads of a long endpoint, whose
+    /// payload starts at the byte a first reply uses for its status.
+    /// </para>
     /// </summary>
-    int Exchange(byte command, int timeoutMs)
+    int Exchange(byte command, int timeoutMs, bool checkStatus = true)
     {
         int n;
         try
@@ -441,7 +451,7 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
         {
             throw new IOException($"Corsair hub transport failed on command 0x{command:X2}.", ex);
         }
-        if (!IsOk(_in.AsSpan(0, n), command))
+        if (checkStatus && !IsOk(_in.AsSpan(0, n), command))
             throw new IOException($"Corsair hub refused command 0x{command:X2} (status 0x{_in[ReplyStatusOffset]:X2}).");
         return n;
     }

@@ -120,8 +120,9 @@ public static class BragiProtocol
     public const int ReplyPayloadOffset = 7;
     /// <summary>
     /// Further reads of a long endpoint: payload from byte 4, as SignalRGB (the only source) reads it:
-    /// it drops the first 4 bytes of a second read. TODO verify on hardware (#23): that position
-    /// overlaps where a first read has its status byte.
+    /// it drops the first 4 bytes of a second read. That is where a first read has its status byte,
+    /// so follow-up reads carry no status and the driver doesn't check one (neither SignalRGB nor
+    /// OpenRGB does). TODO verify on hardware (#23).
     /// </summary>
     public const int ReplyContinuationPayloadOffset = 4;
 
