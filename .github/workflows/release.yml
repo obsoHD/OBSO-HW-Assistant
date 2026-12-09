@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+# Least privilege by default; the release job raises contents to write.
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Resolve version
+        shell: pwsh
+        run: |
+          # Tag vX.Y.Z -> X.Y.Z. A manual run on a branch has no tag: build with a dev version and skip the release step.
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $v = $env:GITHUB_REF_NAME -replace '^v', '' } else { $v = '0.0.0-dev' }
+          if ($v -notmatch '^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$') { throw "Bad version '$v'" }
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # Inno's numeric version info needs plain X.Y.Z, so also keep it without any suffix.
+          $num = ($v -split '[-+]')[0]
+          "VERSION_NUM=$num" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Test
+        run: dotnet test ObsoHwAssistant.slnx -c Release
+
+      - name: Publish
+        shell: pwsh
+        run: dotnet publish src/ObsoHwAssistant -c Release -o publish "-p:Version=$env:VERSION"
+
+      - name: Zip publish folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Compress-Archive -Path publish/* -DestinationPath "release/ObsoHwAssistant-$env:VERSION-win-x64.zip"
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw 'ISCC.exe not found' }
+          & $iscc "/DAppVersion=$env:VERSION" "/DPublishDir=$PWD\publish" installer\ObsoHwAssistant.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+          Copy-Item "installer\Output\ObsoHwAssistant-Setup-$env:VERSION.exe" release
+
+      - name: Checksums
+        shell: pwsh
+        working-directory: release
+        run: |
+          Get-ChildItem -File | Where-Object Name -ne 'SHA256SUMS.txt' | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Out-File -FilePath SHA256SUMS.txt -Encoding ascii
+          Get-Content SHA256SUMS.txt
+
+      - name: Create GitHub release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $flags = @()
+          if ($env:VERSION -match '-') { $flags += '--prerelease' }
+          $files = Get-ChildItem release -File | ForEach-Object FullName
+          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --title $env:TAG --generate-notes @flags @files
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
