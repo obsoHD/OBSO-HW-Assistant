@@ -1,4 +1,5 @@
 using System.Windows.Threading;
+using Obso.HwAssistant.Sdk.IO;
 using ObsoHwAssistant.Core;
 using ObsoHwAssistant.Modules.Cpu;
 using ObsoHwAssistant.Modules.Discord;
@@ -247,6 +248,10 @@ public sealed class AppController : IDisposable
     void SaveSettings()
     {
         try { Settings.Save(); }
+        catch (SafeFileException e) when (e.Problem is SafeFileProblem.RootUntrusted or SafeFileProblem.RootIsLink)
+        {
+            Notify($"Couldn't save settings: the settings folder is redirected to a location OBSO can't trust: {e.ActualPath ?? AppSettings.Root}. See README → Troubleshooting.");
+        }
         catch (Exception e) { Notify($"Couldn't save settings: {e.Message}"); }
     }
 

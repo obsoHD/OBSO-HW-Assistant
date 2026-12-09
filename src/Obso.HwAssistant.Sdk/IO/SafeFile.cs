@@ -23,12 +23,21 @@ public enum SafeFileProblem
     InUse,
     /// <summary>A folder that should be writable by administrators only is not.</summary>
     NotAdminOnly,
+    /// <summary>
+    /// A root allowed to be redirected (<see cref="SafeFile.AllowRedirectedRoot"/>) really is a folder that can't
+    /// be trusted: one in a system folder, or one the current user doesn't own and can't write to.
+    /// <see cref="SafeFileException.ActualPath"/> says where it really is.
+    /// </summary>
+    RootUntrusted,
 }
 
 /// <summary>A file operation was refused because the path is not safe for an elevated process to use.</summary>
 public sealed class SafeFileException(SafeFileProblem problem, string message, Exception? inner = null) : IOException(message, inner)
 {
     public SafeFileProblem Problem { get; } = problem;
+
+    /// <summary>For <see cref="SafeFileProblem.RootUntrusted"/> and a moved root: where the root really is.</summary>
+    public string? ActualPath { get; init; }
 }
 
 /// <summary>
@@ -36,7 +45,8 @@ public sealed class SafeFileException(SafeFileProblem problem, string message, E
 /// Every operation names a trusted <c>root</c> and a path inside it, and:
 /// <list type="bullet">
 /// <item>refuses if the root, any folder above it, or any folder from the root down to the file is a
-/// junction, symbolic link or other reparse point, or if the root isn't really where its path says;</item>
+/// junction, symbolic link or other reparse point, or if the root isn't really where its path says
+/// (unless the root was allowed to be redirected, <see cref="AllowRedirectedRoot"/>);</item>
 /// <item>on Windows, holds every folder from the root down for the whole operation (no delete sharing,
 /// each opened relative to its held parent without following links), and creates, opens, renames and
 /// deletes files relative to the held folder's handle, never by path, so even a held folder turned into
@@ -54,6 +64,17 @@ public static class SafeFile
 {
     /// <summary>Default read limit for small settings-style files: 1 MiB.</summary>
     public const long DefaultMaxBytes = 1024 * 1024;
+
+    /// <summary>
+    /// Lets <paramref name="root"/> (a per-user folder such as %APPDATA%) sit behind a junction, a moved
+    /// profile folder or a <c>subst</c> / mapped drive. Without this, a root whose real location differs
+    /// from its path is refused. With it, the real location is accepted only if it is not in a system
+    /// folder and is a folder the current user owns and can write to (so a program running as the user
+    /// could write there anyway); otherwise operations fail with <see cref="SafeFileProblem.RootUntrusted"/>.
+    /// Decided on the first operation under the root and pinned for the rest of the process: if the root
+    /// later resolves anywhere else, it is refused. Call before the first operation; calling again does nothing.
+    /// </summary>
+    public static void AllowRedirectedRoot(string root) => RedirectedRoots.Allow(CheckRoot(root));
 
     static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
