@@ -60,11 +60,9 @@ public sealed class ThemeLibrary
         var t = ThemeFile.Parse(data);
         if (Find(t.Id) is { BuiltIn: true })
             throw new ThemeException($"'{t.Id}' is a built-in theme id. Give the theme its own id.");
-        Directory.CreateDirectory(Folder);
-        var path = Path.Combine(Folder, t.Id + ".json"); // id is [a-z0-9-] only: no path traversal
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, ThemeFile.Serialize(t)); // re-serialised: unknown fields and comments are dropped
-        File.Move(tmp, path, overwrite: true);
+        // id is [a-z0-9-] only: no path traversal. ThemeStore also refuses links in the folder path
+        // (the app runs elevated) and never opens an existing file. Re-serialised: unknown fields and comments are dropped.
+        ThemeStore.Write(Folder, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), t.Id + ".json", ThemeFile.Serialize(t));
         Load();
         return t;
     }
