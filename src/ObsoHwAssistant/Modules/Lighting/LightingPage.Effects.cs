@@ -97,8 +97,13 @@ public partial class LightingPage
 
     void EffectsLoaded()
     {
+        if (_window is not null) _window.StateChanged -= OnWindowState;
         _window = Window.GetWindow(this);
-        if (_window is not null) _window.StateChanged += OnWindowState;
+        if (_window is not null)
+        {
+            _window.StateChanged -= OnWindowState; // Loaded fires each time the page is shown
+            _window.StateChanged += OnWindowState;
+        }
         BuildPresets();
         BuildStage();
         RefreshFavourites();
@@ -363,7 +368,8 @@ public partial class LightingPage
             Margin = new Thickness(0, 4, 4, 0), ToolTip = "Favourite: keep it under Favourites",
         };
         AutomationProperties.SetName(star, $"Favourite {info.Name}");
-        star.Click += (_, _) => ToggleFavourite(info);
+        // Click bubbles: handled here, so starring (mouse or Space) never reaches the card and applies the effect
+        star.Click += (_, e) => { e.Handled = true; ToggleFavourite(info); };
 
         var chip = new Border
         {
@@ -397,7 +403,7 @@ public partial class LightingPage
         AutomationProperties.SetName(card, $"{info.Name} effect, {info.Category}");
         AutomationProperties.SetHelpText(card, $"{info.Effect.Description} Click to light your devices with it.");
         var view = new CardView(info, card, thumb, star);
-        card.Click += (_, _) => SelectEffect(info, apply: true);
+        card.Click += (_, e) => { if (ReferenceEquals(e.OriginalSource, card)) SelectEffect(info, apply: true); };
         card.MouseEnter += (_, _) => Hover(view, true);
         card.MouseLeave += (_, _) => Hover(view, card.IsKeyboardFocusWithin);
         card.IsKeyboardFocusWithinChanged += (_, e) => Hover(view, (bool)e.NewValue || card.IsMouseOver);
@@ -451,6 +457,7 @@ public partial class LightingPage
         _thumbsDirty = false;
         foreach (var card in _cards.Values)
         {
+            if (card.Card.Visibility != Visibility.Visible) continue; // filtered out: drawn when shown again
             var theme = ThemeFor(card.Info);
             if (card == _hovered) { _thumbTheme = theme; continue; }
             _stillTime[card.Info.Id] = BrightestMoment(card.Info, theme);
@@ -525,6 +532,9 @@ public partial class LightingPage
             if (show) shown++;
         }
         EffectsEmpty.Visibility = shown == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Cards that just came back into view may have missed a palette change while hidden
+        _thumbsDirty = true;
+        _thumbsDirtyAt = _clock.Elapsed.TotalSeconds;
         (EffectsEmptyTitle.Text, EffectsEmptyText.Text) = _filter == "favourites" && string.IsNullOrWhiteSpace(search)
             ? ("No favourites yet", "Star an effect (top right of its card) to keep it here.")
             : ("No effects match", "Try another word, or pick All.");
@@ -725,7 +735,8 @@ public partial class LightingPage
         var mask = SelectedMask();
         try
         {
-            var t = ThemeComposer.Apply(Module.EffectiveTheme, ChoiceFor(_selected.Id), mask is null ? null : [mask], label: LabelOf);
+            var id = ThemeComposer.PickLiveId(i => Module.Library.Find(i)?.Theme);
+            var t = ThemeComposer.Apply(Module.EffectiveTheme, ChoiceFor(_selected.Id), mask is null ? null : [mask], id, label: LabelOf);
             _ownThemeId = t.Id;
             _lastSeenTheme = t;
             Module.ShowComposed(t);

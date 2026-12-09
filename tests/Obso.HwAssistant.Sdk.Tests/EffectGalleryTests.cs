@@ -156,6 +156,21 @@ public class EffectGalleryTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void The_gallery_marks_its_themes_and_never_takes_over_another_themes_id()
+    {
+        var mine = ThemeComposer.Apply(null, Choice("fire"), null);
+        Assert.Equal(ThemeComposer.LiveAuthor, mine.Author);
+        Assert.Equal(ThemeComposer.LiveAuthor, ThemeComposer.Apply(mine, Choice("static"), ["@wasd"]).Author);
+
+        Assert.Equal("my-lighting", ThemeComposer.PickLiveId(_ => null));
+        Assert.Equal("my-lighting", ThemeComposer.PickLiveId(id => id == "my-lighting" ? mine : null));
+        var foreign = ThemeFile.Parse("""{ "schema": 1, "id": "my-lighting", "name": "Someone's", "palette": ["#FF0000"] }""");
+        var foreign2 = ThemeFile.Parse("""{ "schema": 1, "id": "my-lighting-2", "name": "Also", "author": "Bob", "palette": ["#FF0000"] }""");
+        Assert.Equal("my-lighting-3", ThemeComposer.PickLiveId(id => id switch { "my-lighting" => foreign, "my-lighting-2" => foreign2, _ => null }));
+        Assert.Equal("my-lighting-2", ThemeComposer.PickLiveId(id => id == "my-lighting" ? foreign : id == "my-lighting-2" ? mine : null));
+    }
+
+    [Fact]
     public void Apply_keeps_at_most_eight_layers_and_the_bottom_one()
     {
         var t = ThemeFile.Parse(Violet);
