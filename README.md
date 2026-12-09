@@ -79,8 +79,10 @@ so most CPUs, GPUs and motherboards work out of the box.
   <sub>Every built-in theme on a 48-LED strip, with time running downwards.</sub>
 </p>
 
-> **Status:** themes, effects and previews work today. Native device drivers are the next milestone;
-> until they land, your current RGB software keeps driving the hardware.
+> **Status:** themes, effects and previews work today. Native drivers are in **preview**: they are
+> tested against simulated devices only, and nothing is sent to a device until you switch it on in
+> the device list. Drivers whose protocol isn't confirmed yet stay off entirely until they pass a
+> hardware test ([#23](https://github.com/obsoHD/OBSO-HW-Assistant/issues/23)).
 
 ### Supported RGB hardware
 
@@ -88,12 +90,14 @@ First wave of native drivers:
 
 | Device | Connection | Status |
 |---|---|---|
-| Corsair iCUE LINK System Hub (LINK fans, ARGB adapters) | USB `1B1C:0C3F` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9) |
+| Corsair iCUE LINK System Hub (LINK fans, ARGB adapters) | USB `1B1C:0C3F` | ⏳ [Planned: driver written, held back until hardware-tested](https://github.com/obsoHD/OBSO-HW-Assistant/issues/9) because it could change fan behaviour |
 | ASUS Aura USB controller (AULA3: board LEDs, ARGB and 12 V headers) | USB `0B05:1939` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/10) |
 | Razer BlackWidow V4 keyboard | USB `1532:0287` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/11) |
 | Razer Basilisk V3 mouse | USB `1532:0099` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/12) |
 | Gainward GeForce RTX 5080 Phoenix card lighting | GPU I²C `0x49` | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/13) |
-| Gigabyte GeForce RTX 3060 Ti (Gaming OC, Eagle, Vision, Aorus families) | GPU I²C | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/30) |
+| Gigabyte GeForce RTX 3060 Ti (Gaming OC, Eagle, Vision families) | GPU I²C | 🧪 [Preview, needs testing](https://github.com/obsoHD/OBSO-HW-Assistant/issues/30) |
+| Gigabyte RTX 3060 Ti AORUS Master / Elite, and Gaming OC Pro Rev 1.0 (`2486:405E`) | GPU I²C | ⏳ [Planned: held back until hardware-tested](https://github.com/obsoHD/OBSO-HW-Assistant/issues/30) |
+| ASRock B450 Gaming K4 (Polychrome) | SMBus | ⏳ [Planned: protocol not confirmed](https://github.com/obsoHD/OBSO-HW-Assistant/issues/29) |
 
 How we know what to send: [docs/research/signalrgb.md](docs/research/signalrgb.md) has the protocol
 notes for these devices, and why SignalRGB itself is so heavy.
