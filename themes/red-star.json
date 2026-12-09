@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": "red-star",
+  "name": "Red Star",
+  "author": "OBSO Digital",
+  "description": "Communist red and gold: a waving red banner with golden stars. Keyboard in solid red, fans as gold comets, the GPU beating red.",
+  "category": "ambient",
+  "palette": ["#B00000", "#E00000", "#FFC400", "#E00000"],
+  "effect": "wave",
+  "speed": 0.3,
+  "brightness": 1,
+  "intensity": 0.5,
+  "parts": {
+    "keyboard": {
+      "palette": ["#D00000"],
+      "effect": "static"
+    },
+    "fans": {
+      "palette": ["#FFC400", "#FFD54F", "#B00000"],
+      "effect": "comet",
+      "intensity": 0.4
+    },
+    "gpu": {
+      "palette": ["#D00000"],
+      "effect": "heartbeat",
+      "speed": 0.25
+    },
+    "memory": {
+      "palette": ["#FFC400"],
+      "effect": "static"
+    }
+  }
+}
