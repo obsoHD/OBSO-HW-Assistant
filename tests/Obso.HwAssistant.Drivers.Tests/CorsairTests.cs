@@ -33,8 +33,19 @@ sealed class HubSim : IHidDevice
     public bool Record { get; set; } = true;
     public bool Silent { get; set; }
     public bool ThrowOnWrite { get; set; }
+    /// <summary>Throws on writes of this command only (0 = none).</summary>
+    public byte ThrowOnWriteOf { get; set; }
     public bool Disposed { get; private set; }
     public List<byte[]> Writes { get; } = [];
+    /// <summary>
+    /// Fan speed payload, served for reads of the RPM endpoint instead of <see cref="Serve"/>. Safe to
+    /// swap from the test thread while the driver's guard timer reads it.
+    /// </summary>
+    public volatile byte[]? Rpm;
+    /// <summary>The next this many fan speed reads answer with an error status.</summary>
+    public int FailRpmReads;
+    /// <summary>Every fan speed read answers with an error status.</summary>
+    public volatile bool RpmUnreadable;
     /// <summary>Answers handed out to reads that didn't wait (timeout 0): stale reports drained by the driver.</summary>
     public int Drained { get; private set; }
     /// <summary>Answers handed out whose command echo wasn't the last command written.</summary>
@@ -70,7 +81,7 @@ sealed class HubSim : IHidDevice
 
     public void Write(ReadOnlySpan<byte> report)
     {
-        if (ThrowOnWrite) throw new IOException("unplugged");
+        if (ThrowOnWrite || (ThrowOnWriteOf != 0 && report[CommandOffset] == ThrowOnWriteOf)) throw new IOException("unplugged");
         if (Record) Writes.Add(report.ToArray());
         byte cmd = report[CommandOffset];
         _lastCommand = cmd;
@@ -95,10 +106,15 @@ sealed class HubSim : IHidDevice
         if (timeoutMs == 0) Drained++;
         if (cmd != _lastCommand) LateAnswers++;
         report.Clear();
-        if (cmd == CmdReadEndpoint && _replies.TryGetValue(endpoint, out var r))
+        bool fail = false;
+        if (cmd == CmdReadEndpoint && endpoint == EndpointFanRpm && (RpmUnreadable || (Volatile.Read(ref FailRpmReads) > 0 && Interlocked.Decrement(ref FailRpmReads) >= 0)))
+            fail = true;
+        else if (cmd == CmdReadEndpoint && endpoint == EndpointFanRpm && Rpm is { } rpm)
+            rpm.CopyTo(report[ReplyPayloadOffset..]);
+        else if (cmd == CmdReadEndpoint && _replies.TryGetValue(endpoint, out var r))
             r.AsSpan(0, Math.Min(r.Length, report.Length)).CopyTo(report);
         report[ReplyCommandOffset] = cmd;
-        report[ReplyStatusOffset] = StatusOk;
+        report[ReplyStatusOffset] = fail ? (byte)0x05 : StatusOk;
         return report.Length;
     }
 
@@ -651,14 +667,15 @@ public class CorsairTests
     [Theory]
     [InlineData((byte)0x07)] // a pump / AIO type we don't know
     [InlineData((byte)0x0F)] // plain RX RGB: unknown to us so far
-    public void Hub_with_an_unknown_child_is_refused_before_the_mode_changes(byte type)
+    public void Hub_with_an_unknown_child_is_refused_and_left_untouched(byte type)
     {
         var sim = new HubSim();
         sim.Serve(EndpointChildren, Children((TypeQxFan, 0), (type, 0)));
-        Assert.Null(OpenGuarded(sim));
+        var e = Assert.Throws<DeviceRefusedException>(() => OpenGuarded(sim));
+        Assert.Contains("possibly a pump", e.Message, StringComparison.Ordinal);
 
-        // The child list answered in hardware mode, so the hub was never switched to software mode.
-        Assert.DoesNotContain(sim.Commands(CmdSetProperty), w => w[ArgsOffset + 2] == ModeSoftware);
+        // The child list answered in hardware mode, so the mode was never touched, not even on dispose.
+        Assert.Empty(sim.Commands(CmdSetProperty));
         Assert.DoesNotContain(sim.Writes, w => w[CommandOffset] == CmdOpenEndpoint && w[ArgsOffset] == HandleLighting);
         Assert.True(sim.Disposed);
     }
@@ -685,9 +702,9 @@ public class CorsairTests
                 return r;
             },
         };
-        var dev = new LinkHubDriver(new SimHost(fake)) { CoolingTimer = false }.Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        var driver = new LinkHubDriver(new SimHost(fake)) { CoolingTimer = false };
+        Assert.Throws<DeviceRefusedException>(() => driver.Open(TestDevices.Entry("corsair-icue-link-hub"), Detected));
 
-        Assert.Null(dev);
         Assert.False(software);
         Assert.Equal(ModeHardware, fake.Writes.Last(w => w[CommandOffset] == CmdSetProperty)[ArgsOffset + 2]);
         Assert.DoesNotContain(fake.Writes, w => w[CommandOffset] == CmdOpenEndpoint && w[ArgsOffset] == HandleLighting);
@@ -705,10 +722,41 @@ public class CorsairTests
     }
 
     [Fact]
-    public void Fan_slowing_down_hands_the_hub_back_and_stops_frames()
+    public void Hub_whose_fan_speeds_cannot_be_read_is_refused()
+    {
+        // Fail closed: a guard that can't read speeds before or after the switch can't watch anything.
+        var sim = TypicalHub();
+        sim.RpmUnreadable = true;
+        var e = Assert.Throws<DeviceRefusedException>(() => OpenGuarded(sim));
+        Assert.Contains("fan speeds", e.Message, StringComparison.Ordinal);
+        Assert.Equal(ModeHardware, sim.Commands(CmdSetProperty).Last()[ArgsOffset + 2]);
+        Assert.DoesNotContain(sim.Writes, w => w[CommandOffset] == CmdOpenEndpoint && w[ArgsOffset] == HandleLighting);
+        Assert.True(sim.Disposed);
+
+        // The developer setting keeps it (nothing to watch).
+        var dev = TypicalHub();
+        dev.RpmUnreadable = true;
+        using var hub = OpenGuarded(dev, allowUntested: true);
+        Assert.NotNull(hub);
+        Assert.Equal(0, hub.WatchedFans);
+    }
+
+    [Fact]
+    public void Hardware_mode_speed_read_failing_falls_back_to_a_read_after_the_switch()
     {
         var sim = TypicalHub();
-        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, 900));
+        sim.Rpm = Rpm(null, 1200);
+        sim.FailRpmReads = 1; // the read before the switch
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        Assert.Equal(1, hub.WatchedFans);
+    }
+
+    [Fact]
+    public void Stalled_fan_trips_after_two_checks_hands_the_hub_back_and_stops_frames()
+    {
+        var sim = TypicalHub();
+        sim.Rpm = Rpm(null, 1200, 1100, null, 900);
         using var hub = OpenGuarded(sim);
         Assert.NotNull(hub);
         Assert.Equal(3, hub.WatchedFans);
@@ -716,16 +764,22 @@ public class CorsairTests
         hub.Flush(); // speeds unchanged: frame sent
         Assert.False(hub.CoolingTripped);
 
-        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 500, null, 900)); // channel 2 below 60 % of 1100
+        sim.Rpm = Rpm(null, 1200, 0, null, 900); // channel 2 stalled
         sim.Writes.Clear();
-        var e = Assert.Throws<IOException>(hub.Flush);
-        Assert.Contains("Cooling guard", e.Message, StringComparison.Ordinal);
+        hub.Flush(); // first bad check: not yet
+        Assert.False(hub.CoolingTripped);
+        Assert.Contains(sim.Writes, w => w[CommandOffset] == CmdWriteEndpoint);
+
+        sim.Writes.Clear();
+        var e = Assert.Throws<IOException>(hub.Flush); // second bad check in a row
+        Assert.Contains("Cooling guard: the fan on hub channel 2 went from 1100 rpm to 0 rpm", e.Message, StringComparison.Ordinal);
+        Assert.Contains("handed back", e.Message, StringComparison.Ordinal);
         Assert.True(hub.CoolingTripped);
         Assert.Equal(ModeHardware, sim.Commands(CmdSetProperty).Single()[ArgsOffset + 2]);
         Assert.DoesNotContain(sim.Writes, w => w[CommandOffset] is CmdWriteEndpoint or CmdStreamEndpoint);
 
         // From then on no frame is sent, even if the speeds look fine again.
-        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, 900));
+        sim.Rpm = Rpm(null, 1200, 1100, null, 900);
         sim.Writes.Clear();
         Assert.Throws<IOException>(hub.Flush);
         Assert.False(hub.CheckCooling());
@@ -733,15 +787,86 @@ public class CorsairTests
     }
 
     [Fact]
+    public void One_slow_check_between_good_ones_does_not_trip()
+    {
+        var sim = TypicalHub();
+        sim.Rpm = Rpm(null, 1200);
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        sim.Rpm = Rpm(null, 100);
+        Assert.True(hub.CheckCooling());
+        sim.Rpm = Rpm(null, 1200);
+        Assert.True(hub.CheckCooling()); // resets the count
+        sim.Rpm = Rpm(null, 100);
+        Assert.True(hub.CheckCooling());
+        Assert.False(hub.CoolingTripped);
+    }
+
+    [Fact]
+    public void Curve_ramping_a_fan_down_does_not_trip()
+    {
+        var sim = TypicalHub();
+        sim.Rpm = Rpm(null, 1400);
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        sim.Rpm = Rpm(null, 700); // half its starting speed, but far from stopped
+        for (int i = 0; i < 5; i++) Assert.True(hub.CheckCooling());
+        hub.Flush();
+        Assert.False(hub.CoolingTripped);
+    }
+
+    [Fact]
     public void Fan_losing_its_reading_trips_the_guard()
     {
         var sim = TypicalHub();
-        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, 900));
+        sim.Rpm = Rpm(null, 1200, 1100, null, 900);
         using var hub = OpenGuarded(sim);
         Assert.NotNull(hub);
-        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, null));
+        sim.Rpm = Rpm(null, 1200, 1100, null, null);
+        Assert.True(hub.CheckCooling());
         Assert.False(hub.CheckCooling());
         Assert.True(hub.CoolingTripped);
+    }
+
+    [Fact]
+    public void Failed_speed_reads_trip_only_after_three_in_a_row()
+    {
+        var sim = TypicalHub();
+        sim.Rpm = Rpm(null, 1200);
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+
+        sim.FailRpmReads = 1; // one transient failure
+        Assert.True(hub.CheckCooling());
+        Assert.True(hub.CheckCooling());
+        sim.FailRpmReads = 2; // two in a row, then a good read resets the count
+        Assert.True(hub.CheckCooling());
+        Assert.True(hub.CheckCooling());
+        Assert.True(hub.CheckCooling());
+        Assert.False(hub.CoolingTripped);
+
+        sim.FailRpmReads = 3;
+        Assert.True(hub.CheckCooling());
+        Assert.True(hub.CheckCooling());
+        Assert.False(hub.CheckCooling());
+        Assert.True(hub.CoolingTripped);
+        var e = Assert.Throws<IOException>(hub.Flush);
+        Assert.Contains("the hub did not answer the fan speed read", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Trip_message_says_so_when_the_hub_did_not_confirm_the_hand_back()
+    {
+        var sim = TypicalHub();
+        sim.Rpm = Rpm(null, 1200);
+        using var hub = OpenGuarded(sim);
+        Assert.NotNull(hub);
+        sim.Rpm = Rpm(null, 0);
+        Assert.True(hub.CheckCooling());
+        sim.ThrowOnWriteOf = CmdSetProperty;
+        Assert.False(hub.CheckCooling());
+        var e = Assert.Throws<IOException>(hub.Flush);
+        Assert.Contains("tried to hand the hub back", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -749,7 +874,7 @@ public class CorsairTests
     {
         // The hardware test's case: no valid speed on any channel, before or after the switch.
         var sim = TypicalHub();
-        sim.Serve(EndpointFanRpm, Rpm(null, null, null, null, null));
+        sim.Rpm = Rpm(null, null, null, null, null);
         using var hub = OpenGuarded(sim);
         Assert.NotNull(hub);
         Assert.Equal(0, hub.WatchedFans);
@@ -767,12 +892,13 @@ public class CorsairTests
     {
         // Channel 1 unpowered, channel 2 at 250 rpm (under the 300 rpm floor), channel 4 spinning.
         var sim = TypicalHub();
-        sim.Serve(EndpointFanRpm, Rpm(null, null, 250, null, 1000));
+        sim.Rpm = Rpm(null, null, 250, null, 1000);
         using var hub = OpenGuarded(sim);
         Assert.NotNull(hub);
         Assert.Equal(1, hub.WatchedFans);
 
-        sim.Serve(EndpointFanRpm, Rpm(null, null, 0, null, 950)); // only the ignored fan stopped
+        sim.Rpm = Rpm(null, null, 0, null, 950); // only the ignored fan stopped
+        Assert.True(hub.CheckCooling());
         Assert.True(hub.CheckCooling());
         hub.Flush();
         Assert.False(hub.CoolingTripped);
@@ -782,10 +908,10 @@ public class CorsairTests
     public void Normal_speeds_keep_lighting_and_the_guard_does_not_allocate()
     {
         var sim = TypicalHub();
-        sim.Serve(EndpointFanRpm, Rpm(null, 1200, 1100, null, 900));
+        sim.Rpm = Rpm(null, 1200, 1100, null, 900);
         using var hub = OpenGuarded(sim);
         Assert.NotNull(hub);
-        sim.Serve(EndpointFanRpm, Rpm(null, 1000, 700, null, 800)); // all above 60 % of their baseline
+        sim.Rpm = Rpm(null, 1000, 700, null, 800);
 
         sim.Writes.Clear();
         hub.Flush();
@@ -831,6 +957,45 @@ public class CorsairTests
         using var dev = (LinkHubDevice?)new LinkHubDriver(new SimHost(fake)) { CoolingTimer = false }.Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
         Assert.NotNull(dev);
         Assert.Equal(1, dev.WatchedFans);
+    }
+
+    [Fact]
+    public void Timer_trips_the_guard_while_no_frames_are_sent()
+    {
+        var sim = TypicalHub();
+        sim.Rpm = Rpm(null, 1200);
+        var driver = new LinkHubDriver(new SimHost(sim)) { CoolingCheckInterval = TimeSpan.FromMilliseconds(20), CoolingTimer = true };
+        using var hub = (LinkHubDevice?)driver.Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        Assert.NotNull(hub);
+
+        sim.Rpm = Rpm(null, 0); // no Flush from here on
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (!hub.CoolingTripped && DateTime.UtcNow < until) Thread.Sleep(10);
+
+        Assert.True(hub.CoolingTripped);
+        hub.Dispose();
+        Assert.Equal(ModeHardware, sim.Commands(CmdSetProperty).Last()[ArgsOffset + 2]);
+    }
+
+    [Fact]
+    public void Dispose_racing_the_guard_timer_is_safe()
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            var sim = TypicalHub();
+            sim.Rpm = Rpm(null, 1200);
+            var driver = new LinkHubDriver(new SimHost(sim)) { CoolingCheckInterval = TimeSpan.FromMilliseconds(2), CoolingTimer = true };
+            var hub = (LinkHubDevice?)driver.Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+            Assert.NotNull(hub);
+            Thread.Sleep(i % 5);
+            hub.Dispose();
+            Assert.True(sim.Disposed);
+
+            // Nothing is sent after Dispose, even by a timer callback that was already queued.
+            int sent = sim.Writes.Count;
+            Thread.Sleep(15);
+            Assert.Equal(sent, sim.Writes.Count);
+        }
     }
 
     [Theory]
