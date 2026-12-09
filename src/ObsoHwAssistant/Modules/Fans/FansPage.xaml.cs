@@ -21,7 +21,7 @@ public partial class FansPage : UserControl
     sealed class Row
     {
         public required string Id { get; init; }
-        public required TextBlock Speed { get; init; }
+        public required System.Windows.Documents.Run Speed { get; init; }
         public required Border Chip { get; init; }
         public required TextBlock ChipText { get; init; }
         public required TextBlock Note { get; init; }
@@ -38,9 +38,12 @@ public partial class FansPage : UserControl
 
     FansModule Module => _app.Fans;
 
-    static readonly Brush Green = Frozen(0x40, 0xD6, 0x8C), Amber = Frozen(255, 200, 80), Red = Frozen(255, 110, 110), Grey = Frozen(0xc3, 0xc2, 0xb7);
-    static readonly Brush GreenBg = Frozen(0x1d, 0x3b, 0x2c), AmberBg = Frozen(0x40, 0x33, 0x14), RedBg = Frozen(0x45, 0x1d, 0x1d), GreyBg = Frozen(0x2c, 0x2c, 0x2a);
-    static readonly Brush ChartBg = Frozen(0x12, 0x12, 0x11), Grid = Frozen(0x2c, 0x2c, 0x2a), Accent = Frozen(0x8B, 0x3D, 0xFF), Critical = Frozen(0xf0, 0x80, 0x80);
+    // Status colours come from Theme.xaml, so chips here match the ones in Lighting
+    static readonly Brush Green = Res("OkText"), Amber = Res("WarnText"), Red = Res("ErrorText"), Grey = Res("NeutralText");
+    static readonly Brush GreenBg = Res("OkBg"), AmberBg = Res("WarnChipBg"), RedBg = Res("ErrorBg"), GreyBg = Res("NeutralBg");
+    static readonly Brush ChartBg = Res("Field"), Grid = Res("NeutralBg"), Accent = Res("Accent"), Critical = Res("DangerText");
+
+    static Brush Res(string key) => (Brush)Application.Current.FindResource(key);
 
     static SolidColorBrush Frozen(byte r, byte g, byte b)
     {
@@ -93,6 +96,7 @@ public partial class FansPage : UserControl
     {
         var key = string.Join("|", Module.Fans.Select(f => f.Id)) + "#" + string.Join("|", Module.Sources.Select(s => s.Id));
         key += Module.UncleanExit ? "#unclean" : "";
+        key += Module.HasReading ? "#read" : "";
         if (key != _layoutKey) { _layoutKey = key; Build(); }
         else UpdateLive();
         UpdateBanners();
@@ -103,16 +107,23 @@ public partial class FansPage : UserControl
         FanList.Children.Clear();
         _rows.Clear();
         var fans = Module.Fans;
-        if (Module.SensorError is { } err) ShowStatus($"Sensors unavailable: {err}");
-        else if (fans.Count == 0) ShowStatus("Looking for fans… (reading the motherboard sensors takes a few seconds after start)");
+        if (Module.SensorError is { } err)
+            ShowStatus("Sensors aren't available", $"{err}. Fan control needs the app to run as administrator, with the PawnIO driver installed.");
+        else if (fans.Count == 0 && !Module.HasReading)
+            ShowStatus("Looking for fans…", "Reading the motherboard sensors takes a few seconds.");
+        else if (fans.Count == 0)
+            ShowStatus("No fans found", !Environment.IsPrivilegedProcess
+                ? "Motherboard fan headers can only be read while OBSO HW Assistant runs as administrator. Restart it and accept the Windows prompt."
+                : "Neither the motherboard nor a fan hub reported a fan. Corsair iCUE LINK hub fans appear once the hub is switched on in Lighting.");
         else Status.Visibility = Visibility.Collapsed;
         foreach (var f in fans) FanList.Children.Add(BuildCard(f));
         UpdateLive();
     }
 
-    void ShowStatus(string text)
+    void ShowStatus(string title, string text)
     {
-        Status.Text = text;
+        StatusTitle.Text = title;
+        StatusText.Text = text;
         Status.Visibility = Visibility.Visible;
     }
 
@@ -127,32 +138,34 @@ public partial class FansPage : UserControl
         {
             Style = (Style)FindResource("Toggle"), IsChecked = controlled && !Module.UncleanExit, Content = "OBSO controls",
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0),
-            ToolTip = Module.UncleanExit ? "Dismiss the warning above first." : "Off: the BIOS or hub runs this fan on its own curve.",
+            ToolTip = Module.UncleanExit ? "Confirm the warning above first." : "On: this fan follows the curve below. Off: the BIOS or hub runs it on its own curve.",
             IsEnabled = !Module.UncleanExit,
         };
+        System.Windows.Automation.AutomationProperties.SetName(toggle, $"OBSO controls {fan.Name}");
         toggle.Click += (_, _) => { Module.SetControlled(fan.Id, toggle.IsChecked == true); _layoutKey = ""; Refresh(); };
         DockPanel.SetDock(toggle, Dock.Right);
-        var chipText = new TextBlock { FontSize = 11, FontWeight = FontWeights.Bold };
-        var chip = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center, Child = chipText };
+        var chipText = new TextBlock { Style = (Style)FindResource("ChipText") };
+        var chip = new Border { Style = (Style)FindResource("StatusChip"), Child = chipText };
         DockPanel.SetDock(chip, Dock.Right);
-        var speed = new TextBlock
-        {
-            Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), TextWrapping = TextWrapping.NoWrap,
-            ToolTip = fan.Kind == FanKind.Header
-                ? "LibreHardwareMonitor pairs this header with the fan speed sensor of the same number. That match is by position, not confirmed: check that the speed moves when this header's duty changes."
-                : null,
-        };
-        DockPanel.SetDock(speed, Dock.Right);
+        // Live speed sits under the name, so a long fan name and the controls never fight for the row
+        var speed = new System.Windows.Documents.Run();
         var head = new DockPanel();
         head.Children.Add(toggle);
         head.Children.Add(chip);
-        head.Children.Add(speed);
         head.Children.Add(new StackPanel
         {
+            Margin = new Thickness(0, 0, 12, 0),
             Children =
             {
-                new TextBlock { Text = fan.Name, FontSize = 14, FontWeight = FontWeights.SemiBold },
-                new TextBlock { Text = fan.Where, Style = (Style)FindResource("Hint") },
+                new TextBlock { Text = fan.Name, Style = (Style)FindResource("ItemTitle"), ToolTip = fan.Name },
+                new TextBlock
+                {
+                    Style = (Style)FindResource("Hint"),
+                    Inlines = { new System.Windows.Documents.Run(fan.Where + " · "), speed },
+                    ToolTip = fan.Kind == FanKind.Header
+                        ? "LibreHardwareMonitor pairs this header with the fan speed sensor of the same number. That match is by position, not confirmed: check that the speed moves when this header's duty changes."
+                        : null,
+                },
             },
         });
         card.Children.Add(head);
@@ -160,9 +173,10 @@ public partial class FansPage : UserControl
         bool pump = Module.IsPump(fan.Id, fan.Name);
         var pumpBox = new CheckBox
         {
-            Content = "This is a pump", IsChecked = pump, Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 8, 0, 0),
+            Content = "This is a pump", IsChecked = pump, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
             ToolTip = "Pumps never run below 70 %. Guessed from the header name; correct it if it's wrong.",
         };
+        System.Windows.Automation.AutomationProperties.SetName(pumpBox, $"{fan.Name} is a pump");
         pumpBox.Click += (_, _) => { Module.SetPump(fan.Id, pumpBox.IsChecked == true); _layoutKey = ""; Refresh(); };
         card.Children.Add(pumpBox);
         if (controlled && pump)
@@ -194,7 +208,9 @@ public partial class FansPage : UserControl
                 b.Checked += (_, _) => { if (Module.SettingsFor(fan.Id).Source != id) Module.SetSource(fan.Id, id); };
                 sources.Children.Add(b);
             }
-            card.Children.Add(new Border { Style = (Style)FindResource("SegGroup"), Child = sources });
+            var sourceGroup = new Border { Style = (Style)FindResource("SegGroup"), Background = (Brush)FindResource("Field"), Child = sources };
+            System.Windows.Automation.AutomationProperties.SetName(sourceGroup, $"Temperature {fan.Name} follows");
+            card.Children.Add(sourceGroup);
 
             // Preset
             card.Children.Add(new TextBlock { Text = "Curve", Style = (Style)FindResource("Label") });
@@ -212,7 +228,9 @@ public partial class FansPage : UserControl
                 };
                 presets.Children.Add(b);
             }
-            card.Children.Add(new Border { Style = (Style)FindResource("SegGroup"), Child = presets, Margin = new Thickness(0, 0, 0, 12) });
+            var presetGroup = new Border { Style = (Style)FindResource("SegGroup"), Background = (Brush)FindResource("Field"), Child = presets, Margin = new Thickness(0, 0, 0, 12) };
+            System.Windows.Automation.AutomationProperties.SetName(presetGroup, $"Curve for {fan.Name}");
+            card.Children.Add(presetGroup);
 
             // Chart and editor
             var body = new WrapPanel();
@@ -237,6 +255,7 @@ public partial class FansPage : UserControl
     StackPanel BuildChart(Row row, IReadOnlyList<FanCurvePoint> points)
     {
         var canvas = new Canvas { Width = ChartW, Height = ChartH, ClipToBounds = true };
+        System.Windows.Automation.AutomationProperties.SetName(canvas, "Fan curve chart: duty against temperature");
         foreach (var c in new[] { 40.0, 60, 80 })
             canvas.Children.Add(new Line { X1 = X(c), X2 = X(c), Y1 = 0, Y2 = ChartH, Stroke = Grid, StrokeThickness = 1 });
         foreach (var d in new[] { 25.0, 50, 75 })
@@ -281,6 +300,8 @@ public partial class FansPage : UserControl
             var dLabel = new TextBlock { Width = 40, Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
             var temp = new Slider { Minimum = ChartMinC, Maximum = ChartMaxC, Value = points[i].Celsius, Width = 110, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
             var duty = new Slider { Minimum = row.Floor, Maximum = 100, Value = points[i].Duty, Width = 90, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
+            System.Windows.Automation.AutomationProperties.SetName(temp, $"Point {i + 1} temperature");
+            System.Windows.Automation.AutomationProperties.SetName(duty, $"Point {i + 1} duty");
             void Labels() { tLabel.Text = $"{temp.Value:0} °C"; dLabel.Text = $"{duty.Value:0} %"; }
             Labels();
             temp.ValueChanged += (_, _) => { Labels(); points[index] = points[index] with { Celsius = temp.Value }; Apply(row); };
@@ -294,6 +315,7 @@ public partial class FansPage : UserControl
             if (points.Count > FanCurve.MinPoints)
             {
                 var remove = new Button { Style = (Style)FindResource("Chip"), Content = "×", Margin = new Thickness(8, 0, 0, 0), ToolTip = "Remove this point", VerticalAlignment = VerticalAlignment.Center };
+                System.Windows.Automation.AutomationProperties.SetName(remove, $"Remove point {i + 1}");
                 remove.Click += (_, _) => { points.RemoveAt(index); Apply(row); BuildEditor(row, editor); };
                 line.Children.Add(remove);
             }

@@ -112,6 +112,8 @@ public sealed class FansModule(AppController app) : AppModule(app)
     /// <summary>Temperatures a curve can follow, CPU and GPU first.</summary>
     public IReadOnlyList<FanSource> Sources => _sources;
     public string? SensorError => _hub?.Error;
+    /// <summary>The motherboard sensors have been read at least once since the page opened, so an empty list means "none found".</summary>
+    public bool HasReading => _latest is not null;
     public bool Paused => _controller?.IsPaused ?? false;
     /// <summary>Couldn't record that fans are under control, so none are taken. Shown on the page.</summary>
     public string? MarkerError { get; private set; }
