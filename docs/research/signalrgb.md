@@ -200,8 +200,8 @@ Sources, checked December 2026:
 | Single zone: colour packet | 0x40, R, G, B | [S1] `WriteRGB`; [O] |
 | Single zone: packet length | 8 bytes at addresses 0x32 and 0x62, else 4, zero padded | [S1] `determineWriteLength`; [O] pads to 8 at 0x62 |
 | Multi zone: mode packet | 0x88, 0x01, speed 0x06, brightness 0x63, 0x08, zone number counted **from 1** | [S2] `setMode` called with the LED index + 1 from `UpdateStandardLED`; [O] zone + 1 in byte 5 |
-| Multi zone: flag 0x08 in the mode packet | sent | [S2]. [O] sends 0 for static mode. **Unconfirmed which the card needs — verify on hardware** (#30) |
-| Multi zone: colour packet | 0x40, R, G, B, zone counted **from 0** | [S2] `UpdateStandardLED`. [O] uses other registers for zones 0–2 and a 1-based zone in this packet. **Unconfirmed — verify on hardware** (#30) |
+| Multi zone: flag 0x08 in the mode packet | sent | [S2]. [O] sends 0 for static mode. **Unconfirmed which the card needs — verify on hardware** (#23) |
+| Multi zone: colour packet | 0x40, R, G, B, zone counted **from 0** | [S2] `UpdateStandardLED`. [O] uses other registers for zones 0–2 and a 1-based zone in this packet. **Unconfirmed — verify on hardware** (#23) |
 | Multi zone: packet length | always 8 | [S2] `WriteBlockSafe`; [O] |
 | Multi zone: zones without a list | 4 ("Zone 1" … "Zone 4") | [S2] `BuildLEDs` for cards without a per-LED layout |
 | Multi zone: at most 8 zones | 8 | ours (a sanity cap) |
@@ -222,8 +222,12 @@ Cards and addresses (all from the card lists in [S1] and [S2]):
 | AORUS RTX 3060 Ti Master | 2486 | 4051 | 0x66 | yes |
 | AORUS RTX 3060 Ti Elite Rev 2 LHR | 2489 | 4076 | 0x70 | yes |
 
-**Unconfirmed — verify on hardware (#30):** [S2] drives the AORUS 3060 Ti Elite Rev 2 (4076) with its
+**Unconfirmed — verify on hardware (#23):** [S2] drives the AORUS 3060 Ti Elite Rev 2 (4076) with its
 per-LED method, not the zone packets above, so whether our 4-zone packets light it is untested.
+
+Because of the unconfirmed multi-zone rows above (flag byte, colour-packet zone numbering, the Elite
+Rev 2's per-LED method), both AORUS entries (Master 4051, Elite Rev 2 4076) are **planned** until a
+hardware test (#23).
 
 ### ASUS Aura USB controller (USB 0B05:1939, "AULA3")
 

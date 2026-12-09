@@ -113,6 +113,52 @@ public class EngineTests
     }
 
     [Fact]
+    public void After_Remove_no_frame_touches_the_device()
+    {
+        using var engine = new LightingEngine();
+        engine.Pause(false); // drive frames by hand
+        var kept = new FakeDevice(DeviceKind.Mouse, 3);
+        var removed = new FakeDevice(DeviceKind.Keyboard, 3);
+        engine.Attach(kept);
+        engine.Attach(removed);
+        engine.SetTheme(ThemeFile.Parse("""{ "schema": 1, "id": "ww", "name": "W", "palette": ["#FFFFFF"], "effect": "static" }"""));
+        engine.RenderFrame(0);
+        Assert.Equal(1, removed.Flushes);
+
+        Assert.True(engine.Remove(removed));
+        Array.Clear(removed.Sent[0]);
+        for (int i = 1; i <= 5; i++) engine.RenderFrame(i);
+        engine.WaitForFrame();
+
+        Assert.Equal(1, removed.Flushes);
+        Assert.All(removed.Sent[0], c => Assert.Equal(default, c)); // no SetZone either
+        Assert.Equal(6, kept.Flushes);
+        Assert.Equal([kept], engine.Devices);
+        Assert.False(engine.Remove(removed)); // already gone
+    }
+
+    [Fact]
+    public void Remove_does_not_wait_for_a_frame_in_progress()
+    {
+        var engine = new LightingEngine();
+        var d = new StuckDevice();
+        engine.SetTheme(ThemeFile.Parse("""{ "schema": 1, "id": "ww", "name": "W", "palette": ["#FFFFFF"], "effect": "static" }"""));
+        engine.Attach(d);
+        Assert.True(d.InFlush.Wait(3000), "the engine thread never flushed");
+
+        Assert.True(engine.Remove(d)); // returns at once although the engine thread is inside Flush
+        using var waited = new ManualResetEventSlim(false);
+        var caller = new Thread(() => { engine.WaitForFrame(); waited.Set(); }) { IsBackground = true };
+        caller.Start();
+        Assert.False(waited.Wait(300));
+        d.Release.Set();
+        Assert.True(waited.Wait(3000));
+
+        engine.Dispose();
+        Assert.True(engine.Stopped);
+    }
+
+    [Fact]
     public void Dispose_reports_a_thread_stuck_in_a_device()
     {
         var engine = new LightingEngine();

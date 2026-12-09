@@ -39,8 +39,11 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     readonly Dictionary<string, ILightingDevice> _open = [];
     readonly Dictionary<string, string> _failed = [];
     readonly Dictionary<string, DeviceEntry> _openEntries = [];
-    /// <summary>Devices whose open is queued or running, so a second Connect doesn't open them again.</summary>
-    readonly HashSet<string> _opening = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Devices whose open is queued or running, so a second Connect doesn't open them again. Each has a
+    /// ticket that is cancelled when the device stops being wanted before the open has run.
+    /// </summary>
+    readonly Dictionary<string, PendingOpen> _opening = new(StringComparer.Ordinal);
     volatile IReadOnlyList<RgbApp> _conflicts = [];
     IReadOnlyList<RgbApp> _shownConflicts = [];
     int _ticks;
@@ -89,7 +92,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         }
         _open.Clear();
         _openEntries.Clear();
-        _opening.Clear();
+        foreach (var id in _opening.Keys.ToList()) CancelOpen(id); // queued opens are skipped, not run
         Devices = [];
         // Give queued opens and closes a moment to finish, so devices are handed back to their own mode.
         if (!_worker.WaitIdle(StopWait))
@@ -135,6 +138,14 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     /// <summary>
     /// Queues an open for every detected device that is wanted and isn't open, opening or failed.
     /// Returns at once; each device is attached when its open finishes (see <see cref="Opened"/>).
+    /// <para>
+    /// Each queued open carries a <see cref="PendingOpen"/> ticket. Switching the device off,
+    /// another RGB program claiming it, the device disappearing from a scan, or the module stopping
+    /// cancels the ticket (<see cref="CancelOpen"/>); the worker then skips <c>driver.Open</c>
+    /// entirely, or, if the open was already running, disposes the device right there. This logic
+    /// lives in the WPF app, which has no test project; the rules are kept small so they can be read
+    /// and checked here.
+    /// </para>
     /// </summary>
     void Connect()
     {
@@ -142,44 +153,57 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         foreach (var d in Devices)
         {
             var id = d.Entry.Id;
-            if (_open.ContainsKey(id) || _opening.Contains(id) || _failed.ContainsKey(id)) continue;
+            if (_open.ContainsKey(id) || _opening.ContainsKey(id) || _failed.ContainsKey(id)) continue;
             if (!Wanted(d) || UsableDriver(d.Entry) is not { } driver) continue;
 
-            _opening.Add(id);
+            var ticket = new PendingOpen(d.Entry);
+            _opening[id] = ticket;
             var found = d;
             var engine = _engine;
             _worker.Post(() =>
             {
                 // Worker thread: talk to the hardware, then hand the result to the UI thread.
+                if (ticket.Cancelled || !ReferenceEquals(engine, _engine)) return; // no longer wanted: don't touch the device
                 ILightingDevice? device = null;
                 string? error = null;
-                if (!ReferenceEquals(engine, _engine)) { OnUi(() => _opening.Remove(id)); return; } // stopped meanwhile
                 try { device = driver.Open(found.Entry, found.Device); }
                 catch (Exception e) { error = e.Message; }
-                OnUi(() => Opened(found, engine, device, error), orElse: () => { if (device is not null) DisposeQuietly(device); });
+                if (ticket.Cancelled || !ReferenceEquals(engine, _engine))
+                {
+                    // Cancelled or stopped while opening: hand the device straight back.
+                    if (device is not null) DisposeQuietly(device);
+                    return;
+                }
+                OnUi(() => Opened(found, engine, ticket, device, error), orElse: () => { if (device is not null) DisposeQuietly(device); });
             });
         }
     }
 
     /// <summary>UI thread: an open finished. Keeps the device if it is still wanted, else lets it go.</summary>
-    void Opened(FoundDevice d, LightingEngine engine, ILightingDevice? device, string? error)
+    void Opened(FoundDevice d, LightingEngine engine, PendingOpen ticket, ILightingDevice? device, string? error)
     {
         var id = d.Entry.Id;
-        _opening.Remove(id);
-        if (error is not null) _failed[id] = error;
+        // Cancelled after the worker's last check: the ticket is no longer the current one.
+        bool current = _opening.TryGetValue(id, out var now) && ReferenceEquals(now, ticket) && !ticket.Cancelled;
+        if (current) _opening.Remove(id);
+        if (!current || !ReferenceEquals(engine, _engine) || (error is null && !Wanted(d)))
+        {
+            if (device is not null) _worker.Post(() => DisposeQuietly(device));
+        }
+        else if (error is not null) _failed[id] = error;
         else if (device is not null)
         {
-            // The user may have switched it off, another RGB program may have started, or the module
-            // may have stopped while the open was running.
-            if (ReferenceEquals(engine, _engine) && Wanted(d))
-            {
-                _open[id] = device;
-                _openEntries[id] = d.Entry;
-                engine.Attach(device); // cheap: allocates zone buffers and wakes the engine thread
-            }
-            else _worker.Post(() => DisposeQuietly(device));
+            _open[id] = device;
+            _openEntries[id] = d.Entry;
+            engine.Attach(device); // cheap: allocates zone buffers and wakes the engine thread
         }
         DevicesChanged?.Invoke();
+    }
+
+    /// <summary>Cancels a queued or running open of <paramref name="id"/>, if any (UI thread).</summary>
+    void CancelOpen(string id)
+    {
+        if (_opening.Remove(id, out var ticket)) ticket.Cancel();
     }
 
     /// <summary>
@@ -191,6 +215,8 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         // Walk what's open, not the last scan: a device can be open but missing from a newer scan.
         foreach (var (id, entry) in _openEntries.ToList())
             if (RgbConflicts.For(entry, running).Count > 0) Close(id);
+        foreach (var (id, ticket) in _opening.ToList())
+            if (RgbConflicts.For(ticket.Entry, running).Count > 0) CancelOpen(id);
     }
 
     /// <summary>Closes open devices the latest scan no longer sees (unplugged, or the PC changed).</summary>
@@ -198,20 +224,25 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
         var present = Devices.Select(d => d.Entry.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var id in _open.Keys.Where(id => !present.Contains(id)).ToList()) Close(id);
+        foreach (var id in _opening.Keys.Where(id => !present.Contains(id)).ToList()) CancelOpen(id);
     }
 
     /// <summary>
-    /// Forgets the device now (UI thread) and detaches and disposes it on the worker. Detach waits out
-    /// a frame in progress, so disposing right after it is safe; neither blocks the UI.
+    /// Stops using the device now and disposes it in the background. On the UI thread it is taken out
+    /// of the engine's frame list (cheap, so no later frame writes to it) and any open still queued is
+    /// cancelled; the worker then waits out a frame that may still be using it and disposes it, so the
+    /// UI never waits on a device write.
     /// </summary>
     void Close(string id)
     {
+        CancelOpen(id);
         if (!_open.Remove(id, out var device)) return;
         _openEntries.Remove(id);
         var engine = _engine;
+        engine?.Remove(device);
         _worker.Post(() =>
         {
-            engine?.Detach(device);
+            engine?.WaitForFrame();
             DisposeQuietly(device);
         });
     }
@@ -245,7 +276,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         var blocking = RgbConflicts.For(d.Entry, _conflicts);
         if (blocking.Count > 0) { detail = $"{string.Join(" and ", blocking.Select(b => b.Name))} is using it. {blocking[0].Advice}"; return DeviceState.Blocked; }
         if (!IsEnabled(d)) { detail = "Driver ready. Switch it on to let OBSO HW Assistant control this device."; return DeviceState.Off; }
-        if (_opening.Contains(id)) { detail = "Connecting…"; return DeviceState.Off; }
+        if (_opening.ContainsKey(id)) { detail = "Connecting…"; return DeviceState.Off; }
         detail = d.Entry.Notes;
         return DeviceState.NoDriver;
     }
@@ -263,7 +294,7 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         if (!on)
         {
             list.Remove(d.Entry.Id);
-            Close(d.Entry.Id); // an open still running is dropped when it finishes (see Opened)
+            Close(d.Entry.Id); // also cancels an open that is queued or running
         }
         _failed.Remove(d.Entry.Id);
         App.SettingsEdited();
@@ -361,6 +392,15 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     }
 
     public override FrameworkElement CreatePage() => _page ??= new LightingPage(App);
+
+    /// <summary>A queued open: set <see cref="Cancelled"/> on the UI thread, read on the worker.</summary>
+    sealed class PendingOpen(DeviceEntry entry)
+    {
+        volatile bool _cancelled;
+        public DeviceEntry Entry { get; } = entry;
+        public bool Cancelled => _cancelled;
+        public void Cancel() => _cancelled = true;
+    }
 
     /// <summary>
     /// Runs device opens and closes one at a time, in the order they were posted, on a pool thread:

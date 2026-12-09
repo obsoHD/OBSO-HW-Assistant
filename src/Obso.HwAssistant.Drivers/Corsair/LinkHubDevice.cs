@@ -466,6 +466,11 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController
     void CloseQuiet(byte handle)
     {
         CloseHandle(_out, _deviceId, handle);
-        TrySendQuiet(CmdCloseHandle, QuietTimeoutMs);
+        // A close that timed out may be answered just after we gave up. Drain once more right away so
+        // that answer is less likely to be taken by a following close (same command echo, so the echo
+        // check can't tell them apart). It can still slip through if it arrives later than this; then
+        // the next close takes it, which is harmless (quiet closes ignore their result), and the
+        // close's own late answer is drained before the next request.
+        if (!TrySendQuiet(CmdCloseHandle, QuietTimeoutMs)) DrainStale();
     }
 }
