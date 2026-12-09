@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <ScrollViewer Style="{StaticResource PageScroll}">
         <!-- Two columns when there's room; the preview moves under the editor on a narrow window (see Layout_SizeChanged) -->
-        <Grid x:Name="Layout" Margin="{StaticResource PagePadding}" MaxWidth="1180" SizeChanged="Layout_SizeChanged">
+        <Grid x:Name="Layout" Margin="{StaticResource PagePadding}" SizeChanged="Layout_SizeChanged">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition/>
                 <ColumnDefinition x:Name="GapColumn" Width="24"/>
