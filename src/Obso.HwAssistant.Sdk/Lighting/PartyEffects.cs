@@ -1,0 +1,177 @@
+using static Obso.HwAssistant.Sdk.Lighting.EffectKit;
+
+namespace Obso.HwAssistant.Sdk.Lighting;
+
+/// <summary>
+/// A disco floor: the strip is split into tiles that jump to a new palette colour on every beat,
+/// with a soft attack and decay so it pulses rather than strobes.
+/// </summary>
+public sealed class DiscoEffect : ILightingEffect
+{
+    public string Id => "disco";
+    public string Name => "Disco";
+    public string Description => "A disco floor: tiles jump to a new colour on every beat and pulse with it.";
+    public string IntensityMeaning => "Tile size";
+    public void Render(in EffectFrame frame, Span<Rgb> leds)
+    {
+        var f = frame;
+        double bpm = 70 + 110 * f.Speed; // 70 .. 180
+        double beats = f.Time * bpm / 60;
+        int beat = (int)Math.Floor(beats);
+        double phase = beats - beat;
+        double pulse = 0.45 + 0.55 * Math.Exp(-phase * 3.2); // kick on the beat, then decay
+        int tile = 1 + (int)(f.Intensity * 7);
+        for (int i = 0; i < leds.Length; i++)
+        {
+            int t = i / tile;
+            uint h = Hash(t, beat);
+            var c = Pick(f.Palette, h);
+            double on = (h >> 8 & 7) == 0 ? 0.15 : 1; // a few tiles stay dark each beat
+            leds[i] = c.Scale(pulse * on * f.Brightness);
+        }
+    }
+}
+
+/// <summary>Kernels that pop: a sudden bright flash that leaps up the strip and falls back.</summary>
+public sealed class PopcornEffect : ILightingEffect
+{
+    public string Id => "popcorn";
+    public string Name => "Popcorn";
+    public string Description => "Kernels pop from the bottom with a flash, fly up and fall back down.";
+    public string IntensityMeaning => "How much is popping";
+    public void Render(in EffectFrame frame, Span<Rgb> leds)
+    {
+        var f = frame;
+        int n = leds.Length;
+        // Warm "pan" glow at the start of the strip
+        for (int i = 0; i < n; i++)
+            leds[i] = f.Palette[0].Scale(0.12 * f.Brightness * Math.Max(0, 1 - i / Math.Max(1.0, n * 0.25)));
+        double rate = Rate(f.Speed);
+        double slot = 0.35 / rate / (0.3 + 1.7 * f.Intensity);
+        double flight = 1.3 / rate;
+        int now = (int)Math.Floor(f.Time / slot);
+        int back = (int)Math.Ceiling(flight / slot) + 1;
+        for (int s = now - back; s <= now; s++)
+        {
+            double age = f.Time - (s * slot + Rand(s, 1) * slot);
+            double life = flight * (0.6 + 0.4 * Rand(s, 2));
+            if (age < 0 || age > life) continue;
+            double u = age / life;
+            double height = (0.35 + 0.65 * Rand(s, 3)) * 4 * u * (1 - u); // parabola: up, then down
+            double pos = height * (n - 1);
+            var c = f.Palette.Count > 1 ? f.Palette[1 + (int)(Hash(s, 4) % (uint)(f.Palette.Count - 1))] : f.Palette[0];
+            double flash = 1 + 1.5 * Math.Exp(-age / 0.05); // the "pop"
+            for (int i = 0; i < n; i++)
+            {
+                double g = Glow(i - pos, 1.1 + n * 0.015) * Math.Min(1, flash);
+                if (g > 0) leds[i] = Max(leds[i], (flash > 1.6 ? Rgb.Lerp(c, new Rgb(255, 255, 255), 0.6) : c).Scale(g * f.Brightness));
+            }
+        }
+    }
+}
+
+/// <summary>Rockets launch, burst into a spray of sparks that spread and fade.</summary>
+public sealed class FireworksEffect : ILightingEffect
+{
+    public string Id => "fireworks";
+    public string Name => "Fireworks";
+    public string Description => "Rockets climb, burst into sparks that spread out, flicker and fade.";
+    public string IntensityMeaning => "Rockets per minute";
+    public void Render(in EffectFrame frame, Span<Rgb> leds)
+    {
+        var f = frame;
+        int n = leds.Length;
+        leds.Fill(Rgb.Black);
+        double rate = Rate(f.Speed);
+        double slot = 1.8 / rate / (0.4 + 1.6 * f.Intensity);
+        double climb = 0.6 / rate, burst = 1.6 / rate;
+        int now = (int)Math.Floor(f.Time / slot);
+        int back = (int)Math.Ceiling((climb + burst) / slot) + 1;
+        for (int s = now - back; s <= now; s++)
+        {
+            double age = f.Time - (s * slot + Rand(s, 1) * slot * 0.8);
+            if (age < 0 || age > climb + burst) continue;
+            double target = (0.45 + 0.5 * Rand(s, 2)) * (n - 1);
+            var c = Pick(f.Palette, Hash(s, 3));
+            if (age < climb)
+            {
+                double p = target * Math.Sin(age / climb * Math.PI / 2); // slows near the top
+                for (int i = 0; i < n; i++)
+                {
+                    double g = Glow(i - p, 1.2);
+                    if (g > 0) leds[i] = Max(leds[i], new Rgb(255, 200, 120).Scale(g * 0.7 * f.Brightness));
+                }
+                continue;
+            }
+            double b = (age - climb) / burst;
+            double spread = (1 - Math.Pow(1 - b, 3)) * n * 0.3;
+            double fade = Math.Pow(1 - b, 1.5);
+            for (int i = 0; i < n; i++)
+            {
+                double d = Math.Abs(i - target);
+                if (d > spread + 1) continue;
+                double core = Glow(d, spread + 1);
+                double sparkle = Rand(i, (int)(f.Time * 20), s) > 0.35 ? 1 : 0.25;
+                var col = b < 0.08 ? Rgb.Lerp(new Rgb(255, 255, 255), c, b / 0.08) : c;
+                leds[i] = Max(leds[i], col.Scale(Math.Max(core, 0.35) * sparkle * fade * f.Brightness));
+            }
+        }
+    }
+}
+
+/// <summary>Emergency lights: the two halves double-flash in alternating colours.</summary>
+public sealed class PoliceEffect : ILightingEffect
+{
+    public string Id => "police";
+    public string Name => "Emergency lights";
+    public string Description => "The two halves double-flash in alternating colours. Uses the first two palette colours.";
+    public string IntensityMeaning => "Flash sharpness";
+    public void Render(in EffectFrame frame, Span<Rgb> leds)
+    {
+        var f = frame;
+        int n = leds.Length;
+        var a = f.Palette[0];
+        var b = f.Palette.Count > 1 ? f.Palette[1] : f.Palette[0];
+        double u = f.Time * (0.6 + 1.4 * f.Speed);
+        double phase = u - Math.Floor(u);
+        int side = phase < 0.5 ? 0 : 1;
+        double local = (phase % 0.5) * 2; // 0..1 within this side's turn
+        double soft = 0.15 * (1 - f.Intensity);
+        double on = Flash(local, 0.05, 0.2, soft) + Flash(local, 0.3, 0.45, soft);
+        for (int i = 0; i < n; i++)
+        {
+            int half = i < n / 2.0 ? 0 : 1;
+            leds[i] = half == side ? (side == 0 ? a : b).Scale(Math.Min(1, on) * f.Brightness) : Rgb.Black;
+        }
+    }
+
+    static double Flash(double x, double start, double end, double soft) =>
+        soft <= 0 ? (x >= start && x < end ? 1 : 0) : Smooth(start - soft, start, x) * (1 - Smooth(end, end + soft, x));
+}
+
+/// <summary>A heart beating: a strong beat, a softer echo, then a rest.</summary>
+public sealed class HeartbeatEffect : ILightingEffect
+{
+    public string Id => "heartbeat";
+    public string Name => "Heartbeat";
+    public string Description => "Lub-dub: a strong pulse, a softer echo, a rest. Spreads out from the middle.";
+    public string IntensityMeaning => "Pulse spread";
+    public void Render(in EffectFrame frame, Span<Rgb> leds)
+    {
+        var f = frame;
+        int n = leds.Length;
+        double bpm = 45 + 115 * f.Speed;
+        double u = f.Time * bpm / 60;
+        int beat = (int)Math.Floor(u);
+        double p = u - beat;
+        double level = Math.Exp(-Math.Pow((p - 0.08) / 0.05, 2)) + 0.6 * Math.Exp(-Math.Pow((p - 0.3) / 0.06, 2));
+        var c = Pick(f.Palette, (uint)beat);
+        double spread = 0.3 + 0.7 * f.Intensity;
+        for (int i = 0; i < n; i++)
+        {
+            double fromMid = n == 1 ? 0 : Math.Abs(i - (n - 1) / 2.0) / ((n - 1) / 2.0);
+            double reach = Smooth(level * spread + 0.15, level * spread - 0.15, fromMid);
+            leds[i] = c.Scale(Math.Min(1, level) * (0.25 + 0.75 * reach) * f.Brightness + 0.04 * f.Brightness);
+        }
+    }
+}

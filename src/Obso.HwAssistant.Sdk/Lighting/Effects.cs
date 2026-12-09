@@ -8,11 +8,13 @@ namespace Obso.HwAssistant.Sdk.Lighting;
 /// <param name="Speed">0 (slowest) .. 1 (fastest).</param>
 /// <param name="Brightness">0 .. 1, applied by the effect to every LED.</param>
 /// <param name="Sensor">The theme's sensor mapped to 0..1, or null when there is no reading.</param>
-public readonly record struct EffectFrame(double Time, IReadOnlyList<Rgb> Palette, double Speed, double Brightness, double? Sensor);
+/// <param name="Intensity">0 .. 1, the effect's own extra knob (density, flame height, strike rate…).</param>
+public readonly record struct EffectFrame(double Time, IReadOnlyList<Rgb> Palette, double Speed, double Brightness, double? Sensor, double Intensity = 0.5);
 
 /// <summary>
 /// A lighting effect: a pure function from (frame, LED index) to colour. Effects keep no state
 /// between frames and allocate nothing per frame, so one instance can drive every device at once.
+/// Randomness comes from hashing (LED, time slot), so the same moment always looks the same.
 /// </summary>
 public interface ILightingEffect
 {
@@ -20,6 +22,8 @@ public interface ILightingEffect
     string Id { get; }
     string Name { get; }
     string Description { get; }
+    /// <summary>What <see cref="EffectFrame.Intensity"/> controls, or null if the effect ignores it.</summary>
+    string? IntensityMeaning => null;
     /// <summary>Fills <paramref name="leds"/> (one strip, index 0 = first LED) for this frame.</summary>
     void Render(in EffectFrame frame, Span<Rgb> leds);
 }
@@ -29,7 +33,17 @@ public static class Effects
 {
     public static IReadOnlyList<ILightingEffect> All { get; } =
     [
-        new StaticEffect(), new BreathingEffect(), new CycleEffect(), new WaveEffect(), new SensorEffect(),
+        // Classics
+        new StaticEffect(), new BreathingEffect(), new CycleEffect(), new WaveEffect(), new RainbowEffect(),
+        // Nature
+        new FireEffect(), new CandleEffect(), new LightningEffect(), new RainEffect(), new OceanEffect(),
+        new AuroraEffect(), new TwinkleEffect(), new SunriseEffect(), new LavaEffect(),
+        // Motion
+        new CometEffect(), new ScannerEffect(), new RippleEffect(), new PlasmaEffect(), new BounceEffect(),
+        // Party
+        new DiscoEffect(), new PopcornEffect(), new FireworksEffect(), new PoliceEffect(), new HeartbeatEffect(),
+        // Sensor
+        new SensorEffect(),
     ];
 
     public static ILightingEffect? Find(string? id) =>
