@@ -4,7 +4,7 @@
   "vendor": "ASUS",
   "product": "Aura LED Controller (AULA3)",
   "kind": "motherboard",
-  "support": "planned",
+  "support": "preview",
   "protocol": "asus-aura-usb",
   "match": {
     "usb": [
@@ -14,7 +14,9 @@
   "params": {
     "interface": "2",
     "ledsPerPacket": "20",
-    "maxLedsPerHeader": "120"
+    "maxLedsPerHeader": "120",
+    "argbLeds": "60",
+    "colorOrder": "RGB"
   },
   "notes": "Board LEDs, addressable (ARGB) and 12 V RGB headers. Header counts are read from the controller.",
   "source": "docs/research/signalrgb.md"
