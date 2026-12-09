@@ -10,13 +10,13 @@ public enum ServiceStart { Automatic, AutomaticDelayed, Manual, Disabled, Other 
 public sealed record ServiceState(bool Running, ServiceStart Start);
 
 /// <summary>
-/// Stops, starts and reconfigures Windows services. The app's implementation talks to the Service
-/// Control Manager; tests use a fake. Callers (<see cref="TakeoverRunner"/>) only ever pass names
-/// from an <see cref="RgbApp.Services"/> allow-list.
+/// Stops, starts and reconfigures Windows services, by <b>service (key) name</b> only, never a display
+/// name. The app's implementation talks to the Service Control Manager; tests use a fake. Callers
+/// (<see cref="TakeoverRunner"/>) only ever pass names from an <see cref="RgbApp.Services"/> allow-list.
 /// </summary>
 public interface IServiceControl
 {
-    /// <summary>The service's state, or null if it isn't installed.</summary>
+    /// <summary>The service's state, or null if no service has exactly this key name.</summary>
     ServiceState? Query(string name);
     /// <summary>Stops the service and waits (bounded) until it has stopped. Throws if it can't.</summary>
     void StopService(string name);
@@ -27,16 +27,27 @@ public interface IServiceControl
 }
 
 /// <summary>A running process.</summary>
-public sealed record RunningProcess(int Id, string Name);
+/// <param name="Id">Process id. Windows reuses ids, so an id alone never identifies a process for long.</param>
+/// <param name="Name">Process name (no .exe).</param>
+/// <param name="StartTime">When it started, if known: with the name, what tells this process from a later one with the same id.</param>
+public sealed record RunningProcess(int Id, string Name, DateTime? StartTime = null);
 
 /// <summary>Lists, closes and relaunches processes. The app's implementation uses System.Diagnostics; tests use a fake.</summary>
 public interface IProcessControl
 {
+    /// <summary>Every process, by id and name (start times aren't read here: that costs a handle per process).</summary>
     IReadOnlyList<RunningProcess> List();
+    /// <summary>When the process started, or null if it's gone or can't be read.</summary>
+    DateTime? StartTime(int id);
     /// <summary>The process's own executable path, from the process itself (never from user input), or null.</summary>
     string? ExePath(int id);
-    /// <summary>Asks the process to close, kills it after a timeout. Returns true if it's gone.</summary>
-    bool Close(int id);
+    /// <summary>
+    /// Asks <paramref name="expected"/> to close and kills it after a timeout. Immediately before
+    /// acting, re-reads the process with that id and refuses (returns false) unless its name, and its
+    /// start time if <paramref name="expected"/> has one, still match: the id may belong to another
+    /// process by now. Returns true if it's gone.
+    /// </summary>
+    bool Close(RunningProcess expected);
     /// <summary>Starts a program again, not elevated (as the signed-in user would).</summary>
     void Launch(string exePath);
 }
@@ -91,6 +102,18 @@ public sealed record TakeoverPlan(RgbApp App, IReadOnlyList<ServiceTakeover> Ser
         }
         var processes = running.Where(p => app.MayClose(p.Name)).OrderBy(p => CloseRank(app, p.Name)).ThenBy(p => p.Id).ToList();
         return new TakeoverPlan(app, services, processes);
+    }
+
+    /// <summary>
+    /// This plan (built fresh after the user confirmed) cut down to what the user saw in
+    /// <paramref name="confirmed"/>: only services and process names that were listed there. Anything
+    /// new since the dialog opened isn't touched; anything gone is simply not in this plan.
+    /// </summary>
+    public TakeoverPlan Within(TakeoverPlan confirmed)
+    {
+        var services = Services.Where(s => confirmed.Services.Any(c => string.Equals(c.Name, s.Name, StringComparison.OrdinalIgnoreCase))).ToList();
+        var processes = Processes.Where(p => confirmed.Processes.Any(c => string.Equals(c.Name, p.Name, StringComparison.OrdinalIgnoreCase))).ToList();
+        return this with { Services = services, Processes = processes };
     }
 
     /// <summary>Position of the first Close pattern a process matches: user apps first, helpers after.</summary>
@@ -154,7 +177,7 @@ public sealed class ClosedProgram
 /// </summary>
 public sealed class TakeoverRecord
 {
-    /// <summary><see cref="RgbApp.Name"/>, or <see cref="DynamicLighting.Name"/>.</summary>
+    /// <summary><see cref="RgbApp.Id"/>, or <see cref="DynamicLighting.Id"/>.</summary>
     public string App { get; set; } = "";
     public DateTime TakenUtc { get; set; }
     public List<TakenService> Services { get; set; } = [];
@@ -162,16 +185,20 @@ public sealed class TakeoverRecord
     /// <summary>For the Windows Dynamic Lighting record: the switch's value before (0 or 1).</summary>
     public int? DynamicLightingWas { get; set; }
 
-    public bool IsDynamicLighting => App == DynamicLighting.Name;
+    public bool IsDynamicLighting => App == DynamicLighting.Id;
+
+    /// <summary>What the user knows the program as.</summary>
+    public string DisplayName => IsDynamicLighting ? DynamicLighting.Name : RgbConflicts.Find(App)?.Name ?? App;
 
     /// <summary>
     /// The record for <paramref name="plan"/>, merged into <paramref name="existing"/> (same app, taken
     /// over earlier): original start types and "was running" from the first takeover are kept.
-    /// <paramref name="exePath"/> gives a process's executable before it's closed.
+    /// <paramref name="exePath"/> gives a process's executable before it's closed; it's kept only if it
+    /// passes <see cref="Takeovers.IsSafeExePath"/> for <paramref name="relaunchRoots"/>.
     /// </summary>
-    public static TakeoverRecord For(TakeoverPlan plan, TakeoverRecord? existing, DateTime nowUtc, Func<int, string?> exePath)
+    public static TakeoverRecord For(TakeoverPlan plan, TakeoverRecord? existing, DateTime nowUtc, Func<int, string?> exePath, IReadOnlyList<string> relaunchRoots)
     {
-        var r = new TakeoverRecord { App = plan.App.Name, TakenUtc = existing?.TakenUtc ?? nowUtc };
+        var r = new TakeoverRecord { App = plan.App.Id, TakenUtc = existing?.TakenUtc ?? nowUtc };
         if (existing is not null)
         {
             r.Services.AddRange(existing.Services.Select(s => new TakenService { Name = s.Name, OriginalStart = s.OriginalStart, WasRunning = s.WasRunning }));
@@ -186,7 +213,7 @@ public sealed class TakeoverRecord
         foreach (var p in plan.Processes)
         {
             var path = Takeovers.IsRelaunchable(plan.App, p.Name) ? exePath(p.Id) : null;
-            if (path is not null && !Takeovers.IsSafeExePath(plan.App, p.Name, path)) path = null;
+            if (path is not null && !Takeovers.IsSafeExePath(plan.App, p.Name, path, relaunchRoots)) path = null;
             var known = r.Processes.FirstOrDefault(x => string.Equals(x.Name, p.Name, StringComparison.OrdinalIgnoreCase));
             if (known is null) r.Processes.Add(new ClosedProgram { Name = p.Name, ExePath = path });
             else known.ExePath ??= path;
@@ -200,10 +227,10 @@ public static class Takeovers
 {
     /// <summary>
     /// Makes a list read from settings safe to act on: never null, no null or duplicate records, only
-    /// known apps, only allow-listed services and processes, only start types a hand-back may write,
+    /// known app ids, only allow-listed services and processes, only start types a hand-back may write,
     /// only exe paths that pass <see cref="IsSafeExePath"/>. Records left with nothing in them are dropped.
     /// </summary>
-    public static List<TakeoverRecord> Repair(IEnumerable<TakeoverRecord?>? list)
+    public static List<TakeoverRecord> Repair(IEnumerable<TakeoverRecord?>? list, IReadOnlyList<string> relaunchRoots)
     {
         var result = new List<TakeoverRecord>();
         foreach (var r in list ?? [])
@@ -216,7 +243,7 @@ public static class Takeovers
                 continue;
             }
             if (RgbConflicts.Find(r.App) is not { } app) continue;
-            var fixedUp = new TakeoverRecord { App = app.Name, TakenUtc = r.TakenUtc };
+            var fixedUp = new TakeoverRecord { App = app.Id, TakenUtc = r.TakenUtc };
             foreach (var s in r.Services ?? [])
             {
                 if (s is null || !app.MayControlService(s.Name ?? "")) continue;
@@ -228,7 +255,7 @@ public static class Takeovers
             {
                 if (p is null || string.IsNullOrEmpty(p.Name) || p.Name.Contains('*', StringComparison.Ordinal) || !app.MayClose(p.Name)) continue;
                 if (fixedUp.Processes.Any(x => string.Equals(x.Name, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
-                var path = p.ExePath is { } e && IsRelaunchable(app, p.Name) && IsSafeExePath(app, p.Name, e) ? e : null;
+                var path = p.ExePath is { } e && IsSafeExePath(app, p.Name, e, relaunchRoots) ? e : null;
                 fixedUp.Processes.Add(new ClosedProgram { Name = p.Name, ExePath = path });
             }
             if (fixedUp.Services.Count > 0 || fixedUp.Processes.Count > 0) result.Add(fixedUp);
@@ -245,19 +272,26 @@ public static class Takeovers
 
     /// <summary>
     /// True if <paramref name="path"/> may be started again for <paramref name="processName"/>: a fully
-    /// qualified local path to "&lt;processName&gt;.exe", nothing relative, no ".." and no network share.
-    /// It is still launched without admin rights.
+    /// qualified local path to "&lt;processName&gt;.exe" inside one of <paramref name="roots"/> (the app
+    /// passes Program Files, Program Files (x86) and ProgramData), with nothing relative, no "..", no
+    /// network share and none of <c>" , ; %</c> or wildcards. It is still launched without admin rights,
+    /// and the app checks for links along the path right before launching.
     /// </summary>
-    public static bool IsSafeExePath(RgbApp app, string processName, string path)
+    public static bool IsSafeExePath(RgbApp app, string processName, string path, IReadOnlyList<string> roots)
     {
         if (!IsRelaunchable(app, processName)) return false;
-        if (path.Length > 1024 || path.IndexOfAny(['"', '\0', '\r', '\n', '*', '?', '<', '>', '|']) >= 0) return false;
-        if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal)) return false;
+        if (path.Length > 1024 || path.IndexOfAny(['"', '\'', ',', ';', '%', '\0', '\r', '\n', '\t', '*', '?', '<', '>', '|', '/']) >= 0) return false;
         // "C:\..." only
         if (path.Length < 4 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\') return false;
-        if (path.Split('\\', '/').Any(part => part is ".." or ".")) return false;
-        var file = path[(path.LastIndexOfAny(['\\', '/']) + 1)..];
-        return string.Equals(file, processName + ".exe", StringComparison.OrdinalIgnoreCase);
+        if (path.Split('\\').Any(part => part is ".." or "." || part.EndsWith(' ') || part.EndsWith('.'))) return false;
+        var file = path[(path.LastIndexOf('\\') + 1)..];
+        if (!string.Equals(file, processName + ".exe", StringComparison.OrdinalIgnoreCase)) return false;
+        return roots.Any(root =>
+        {
+            if (string.IsNullOrWhiteSpace(root)) return false;
+            var prefix = root.TrimEnd('\\') + "\\";
+            return prefix.Length > 3 && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        });
     }
 }
 
@@ -291,11 +325,14 @@ public sealed record HandBackResult(IReadOnlyList<string> Errors, string? Relaun
 /// <see cref="IProcessControl"/>. Every service and process is checked against the app's allow-list
 /// right before it is touched, whatever the plan or record says.
 /// </summary>
-public sealed class TakeoverRunner(IServiceControl services, IProcessControl processes, IDynamicLightingSwitch? dynamicLighting = null)
+public sealed class TakeoverRunner(IServiceControl services, IProcessControl processes, IDynamicLightingSwitch? dynamicLighting = null, IReadOnlyList<string>? relaunchRoots = null)
 {
+    readonly IReadOnlyList<string> _roots = relaunchRoots ?? [];
+
     /// <summary>
     /// Runs a plan whose record has already been saved. Programs are closed first (so a tray app can't
-    /// restart its service), then each service is set to Manual and stopped. Returns what failed.
+    /// restart its service), then each service is set to Manual and stopped. A process whose id now
+    /// belongs to something else is left alone. Returns what failed.
     /// </summary>
     public IReadOnlyList<string> Execute(TakeoverPlan plan)
     {
@@ -303,7 +340,7 @@ public sealed class TakeoverRunner(IServiceControl services, IProcessControl pro
         foreach (var p in plan.Processes)
         {
             if (!plan.App.MayClose(p.Name)) continue;
-            try { if (!processes.Close(p.Id)) errors.Add($"{p.Name} didn't close."); }
+            try { if (!processes.Close(p)) errors.Add($"{p.Name} didn't close."); }
             catch (Exception e) when (e is not OutOfMemoryException) { errors.Add($"{p.Name}: {e.Message}"); }
         }
         foreach (var s in plan.Services)
@@ -321,9 +358,10 @@ public sealed class TakeoverRunner(IServiceControl services, IProcessControl pro
 
     /// <summary>
     /// Gives everything back that <paramref name="record"/> took: first every service's original start
-    /// type, then the services that were running are started again, then (Dynamic Lighting) the
-    /// switch goes back. Start types come first so a service that starts its siblings finds them
-    /// startable. Programs aren't started here; <see cref="HandBackResult.Relaunch"/> says which one
+    /// type, then the services that were running are started again. Start types come first so a
+    /// service that starts its siblings finds them startable. A service the user has since set to
+    /// Disabled is left as they chose. Dynamic Lighting is switched back on only if it's still off as
+    /// OBSO left it. Programs aren't started here; <see cref="HandBackResult.Relaunch"/> says which one
     /// the caller may offer to start.
     /// </summary>
     public HandBackResult HandBack(TakeoverRecord record)
@@ -332,24 +370,26 @@ public sealed class TakeoverRunner(IServiceControl services, IProcessControl pro
         if (record.IsDynamicLighting)
         {
             if (record.DynamicLightingWas is (0 or 1) and var was && dynamicLighting is not null)
-                try { dynamicLighting.Write(was); }
+                try { if (dynamicLighting.Read() is 0) dynamicLighting.Write(was); }
                 catch (Exception e) when (e is not OutOfMemoryException) { errors.Add($"Dynamic Lighting: {e.Message}"); }
             return new HandBackResult(errors, null);
         }
         if (RgbConflicts.Find(record.App) is not { } app) return new HandBackResult(errors, null);
         var allowed = record.Services.Where(s => app.MayControlService(s.Name)
             && s.OriginalStart is ServiceStart.Automatic or ServiceStart.AutomaticDelayed or ServiceStart.Manual).ToList();
+        var userDisabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var s in allowed)
         {
             try
             {
                 var now = services.Query(s.Name);
                 if (now is null) continue; // uninstalled meanwhile
+                if (now.Start == ServiceStart.Disabled) { userDisabled.Add(s.Name); continue; } // the user's choice since
                 if (now.Start != s.OriginalStart) services.SetStart(s.Name, s.OriginalStart);
             }
             catch (Exception e) when (e is not OutOfMemoryException) { errors.Add($"Service \"{s.Name}\" start type: {e.Message}"); }
         }
-        foreach (var s in allowed.Where(s => s.WasRunning))
+        foreach (var s in allowed.Where(s => s.WasRunning && !userDisabled.Contains(s.Name)))
         {
             try
             {
@@ -358,17 +398,18 @@ public sealed class TakeoverRunner(IServiceControl services, IProcessControl pro
             catch (Exception e) when (e is not OutOfMemoryException) { errors.Add($"Service \"{s.Name}\" didn't start: {e.Message}"); }
         }
         var relaunch = record.Processes
-            .Where(p => p.ExePath is { } e && Takeovers.IsSafeExePath(app, p.Name, e))
+            .Where(p => p.ExePath is { } e && Takeovers.IsSafeExePath(app, p.Name, e, _roots))
             .OrderBy(p => Array.FindIndex(app.Close, c => string.Equals(c, p.Name, StringComparison.OrdinalIgnoreCase)))
             .Select(p => p.ExePath).FirstOrDefault();
         return new HandBackResult(errors, relaunch);
     }
 
     /// <summary>
-    /// The keep-off guard, called from the regular conflict poll: for every active takeover, a service
-    /// that is running again is stopped (and set back to Manual if something made it automatic), and a
-    /// closed program that is back is closed, each at most once per <see cref="KeepOffGuard.Interval"/>.
-    /// Returns what it stopped or closed, in the user's words.
+    /// The keep-off guard: for every given takeover, a service that is running again is stopped (and
+    /// set back to Manual if something made it automatic), and a closed program that is back is
+    /// closed, each at most once per <see cref="KeepOffGuard.Interval"/>. Returns what it stopped or
+    /// closed, in the user's words. Can block for seconds: never call it on the UI thread or the
+    /// app's shared tick (see <see cref="TakeoverSet"/>).
     /// </summary>
     public IReadOnlyList<string> KeepOff(IEnumerable<TakeoverRecord> records, IReadOnlyList<RunningProcess> running, KeepOffGuard guard, DateTime nowUtc)
     {
@@ -398,12 +439,73 @@ public sealed class TakeoverRunner(IServiceControl services, IProcessControl pro
                 if (!guard.TryAct("process:" + g.Key, nowUtc)) continue;
                 foreach (var p in g)
                 {
-                    try { if (processes.Close(p.Id)) done.Add($"{app.Name} ({p.Name})"); }
+                    try { if (processes.Close(p)) done.Add($"{app.Name} ({p.Name})"); }
                     catch (Exception e) when (e is not OutOfMemoryException) { /* gone already, or access denied: next poll */ }
                 }
             }
         }
         return done.Distinct().ToList();
+    }
+}
+
+/// <summary>
+/// The takeovers in force, shared by the keep-off guard (a background task) and hand-back. One lock
+/// covers both: keep-off works on the records under it, and a hand-back takes its record out under it
+/// <b>before</b> restoring anything, so the guard can never stop a service that is being handed back.
+/// A hand-back that fails puts the record back.
+/// </summary>
+public sealed class TakeoverSet(TakeoverRunner runner, KeepOffGuard? guard = null)
+{
+    readonly Lock _gate = new();
+    readonly KeepOffGuard _guard = guard ?? new KeepOffGuard();
+    readonly List<TakeoverRecord> _active = [];
+
+    /// <summary>A copy of the records in force.</summary>
+    public IReadOnlyList<TakeoverRecord> Snapshot() { lock (_gate) return [.. _active]; }
+
+    /// <summary>True if the keep-off guard has anything to watch (Dynamic Lighting isn't watched).</summary>
+    public bool HasWatched { get { lock (_gate) return _active.Any(r => !r.IsDynamicLighting); } }
+
+    /// <summary>Replaces everything (settings loaded).</summary>
+    public void Reset(IEnumerable<TakeoverRecord> records)
+    {
+        lock (_gate) { _active.Clear(); _active.AddRange(records); }
+    }
+
+    /// <summary>Adds a record, or replaces the one for the same app.</summary>
+    public void Put(TakeoverRecord record)
+    {
+        lock (_gate)
+        {
+            int i = _active.FindIndex(r => r.App == record.App);
+            if (i >= 0) _active[i] = record; else _active.Add(record);
+        }
+    }
+
+    public void Remove(TakeoverRecord record) { lock (_gate) _active.Remove(record); }
+
+    /// <summary>Runs the keep-off guard over the records in force (see <see cref="TakeoverRunner.KeepOff"/>).</summary>
+    public IReadOnlyList<string> KeepOff(IReadOnlyList<RunningProcess> running, DateTime nowUtc)
+    {
+        lock (_gate) return runner.KeepOff(_active.Where(r => !r.IsDynamicLighting).ToList(), running, _guard, nowUtc);
+    }
+
+    /// <summary>
+    /// Hands <paramref name="record"/> back: out of the set first (waiting for a keep-off pass in
+    /// progress), then restored; back into the set if anything failed, so it can be tried again.
+    /// </summary>
+    public HandBackResult HandBack(TakeoverRecord record)
+    {
+        lock (_gate) _active.Remove(record);
+        HandBackResult result;
+        try { result = runner.HandBack(record); }
+        catch
+        {
+            Put(record);
+            throw;
+        }
+        if (result.Errors.Count > 0) Put(record);
+        return result;
     }
 }
 
@@ -416,7 +518,9 @@ public sealed class TakeoverRunner(IServiceControl services, IProcessControl pro
 /// </summary>
 public static class DynamicLighting
 {
-    /// <summary>Record and banner name.</summary>
+    /// <summary>Record id.</summary>
+    public const string Id = "windows-dynamic-lighting";
+    /// <summary>What the user knows it as.</summary>
     public const string Name = "Windows Dynamic Lighting";
 
     /// <summary>
