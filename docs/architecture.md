@@ -99,6 +99,11 @@ engine thread, every frame:  for each device → for each zone → effect.Render
   failed frame.
 - `Pause(blackout)` on sleep, lock, screen off or "lights off", `Resume()` when none of those
   applies any more (the Lighting module decides from all of them together).
+- Paused with blackout, every device is sent black once. A device that falls back to its own
+  lighting when it isn't written to (`IKeepAlive`, e.g. the LINK hub, every 5 s) is sent black again
+  at its `KeepAliveInterval` (`RenderKeepAlive`; the thread wakes in time for the next one), and a
+  device attached meanwhile is sent black once. These black frames fail and drop a device like
+  normal frames. Paused without blackout, nothing is sent.
 - Brightness is theme × `MasterBrightness` × `GlobalBrightness` (the dimming schedule) × the
   device's own brightness (`SetDeviceBrightness`, per slot); all are read without allocating.
 
@@ -532,10 +537,17 @@ this itself (`LinkHubDevice`):
   speed, if lower) on two checks in a row (counted per fan: two fans each bad once don't add up),
   or three failed reads in a row (a failed read leaves the per-fan counts alone), hands the hub back
   to hardware mode and sets `TripReason` (`ISafetyTrip`). `Flush` then throws with the reason, so the
-  engine drops the device on that first frame. While lighting is paused no frame is sent, so the
+  engine drops the device on that first frame. While lighting is paused frames are rare (one black
+  keep-alive every 5 s) or none, so the
   Lighting module also polls `TripReason` on its UI tick (every 3 s, never waiting on the hub) and
   drops a tripped device itself. Either way the device shows as failed with the reason, a notice is
   shown, and it is not reopened on rescans until the user switches it off and on.
+- Left without lighting writes for a short while, the hub drops out of software mode and shows its
+  own lighting (seen at night with the lights off). It is an `IKeepAlive` (5 s, which held it dark
+  all night in a test), so the engine keeps sending it black while paused dark. A frame after a gap
+  of 6 s or more (system sleep, a stall), or after a failed frame, first re-enters software mode and
+  reopens the lighting endpoint, so lighting comes back on resume. The hub's exact timeout is not
+  known yet (#23).
 - A refusal is a `DeviceRefusedException` from `Open`: shown as failed with its reason and not retried
   on each rescan. A refused hub that was never switched is left as it was found.
 

@@ -17,6 +17,8 @@ public readonly record struct EngineStats(long Frames, double LastFrameMs, doubl
 /// <item>A device that keeps failing is dropped and reported through <see cref="DeviceFailed"/>
 /// (raised on the engine thread) instead of stalling the others. A device that stopped itself for
 /// safety (<see cref="ISafetyTrip"/>) is dropped on its first failed frame.</item>
+/// <item>Paused dark (<see cref="Pause"/> with blackout), devices that fall back to their own lighting
+/// when not written to (<see cref="IKeepAlive"/>) are sent black again at their interval.</item>
 /// </list>
 /// Devices are disposed by whoever opened them, not by the engine: once <see cref="Detach"/> has
 /// returned (or <see cref="Remove"/> and then <see cref="WaitForFrame"/>, or <see cref="Dispose"/> has returned with <see cref="Stopped"/> true) the engine no
@@ -26,10 +28,13 @@ public sealed class LightingEngine : IDisposable
 {
     /// <summary>
     /// Consecutive failed frames before a device is dropped: about a second for an animated theme at
-    /// 30 fps, about 15 seconds for a still theme, which is refreshed twice a second.
+    /// 30 fps, about 15 seconds for a still theme, which is refreshed twice a second. Black frames sent
+    /// while paused dark count too.
     /// </summary>
     public const int MaxFailures = 30;
     const double StillInterval = 0.5;
+    /// <summary>Shortest wait of the engine thread while paused dark, so it never spins.</summary>
+    const double MinPausedWait = 0.05;
 
     sealed class Slot(ILightingDevice device, Rgb[][] buffers, DeviceGeometry geometry)
     {
@@ -41,6 +46,9 @@ public sealed class LightingEngine : IDisposable
         public readonly Rgb[][] Shown = [.. buffers.Select(b => new Rgb[b.Length])];
         public readonly Lock ShownLock = new();
         public int Failures;
+        // Engine clock seconds of the last black frame sent to this device while paused dark; NaN = none
+        // since it was attached. Read and written under _frameLock.
+        public double DarkAt = double.NaN;
         public double Brightness = 1; // per device, 0..1; written from any thread with Volatile
         // Written under _gate only. Placement null = arranged automatically.
         public DeviceGeometry Geometry = geometry;
@@ -87,6 +95,7 @@ public sealed class LightingEngine : IDisposable
     int _locks; // LockKeys bits
     volatile bool _paused;
     volatile bool _blackoutPending;
+    volatile bool _dark; // paused with blackout: devices are kept dark (RenderKeepAlive) until Resume
     double _master = 1;
     double _global = 1;
     int _fps = 30;
@@ -450,15 +459,21 @@ public sealed class LightingEngine : IDisposable
         lock (_frameLock) { }
     }
 
-    /// <summary>Stops sending frames, e.g. on sleep or lock. With blackout, turns every LED off first.</summary>
+    /// <summary>
+    /// Stops sending frames, e.g. on sleep or lock. With blackout, turns every LED off first and keeps
+    /// it off until <see cref="Resume"/>: a device that would fall back to its own lighting when not
+    /// written to (<see cref="IKeepAlive"/>) is sent black again at its interval, and a device attached
+    /// meanwhile is sent black once (see <see cref="RenderKeepAlive"/>). Without blackout nothing is sent.
+    /// </summary>
     public void Pause(bool blackout)
     {
+        _dark = blackout;
         _blackoutPending = blackout;
         _paused = true;
         _wake.Set();
     }
 
-    public void Resume() { _paused = false; _blackoutPending = false; _wake.Set(); }
+    public void Resume() { _paused = false; _blackoutPending = false; _dark = false; _wake.Set(); }
 
     /// <summary>
     /// Renders and sends one frame to every device at time <paramref name="time"/> (seconds). The
@@ -510,17 +525,10 @@ public sealed class LightingEngine : IDisposable
                     slot.Device.Flush();
                     slot.Failures = 0;
                 }
-                catch (Exception e)
-                {
-                    // A device that stopped itself for safety won't recover: drop it on its first failure.
-                    bool tripped = slot.Device is ISafetyTrip { TripReason: not null };
-                    if ((tripped || ++slot.Failures >= MaxFailures) && Detach(slot.Device)) (dropped ??= []).Add((slot.Device, e));
-                }
+                catch (Exception e) { Failed(slot, e, ref dropped); }
             }
         }
-        // Raised outside the frame lock so a handler that waits on another thread can't deadlock a Detach.
-        if (dropped is not null)
-            foreach (var (device, error) in dropped) DeviceFailed?.Invoke(device, error);
+        Report(dropped);
 
         double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         Volatile.Write(ref _lastMs, ms);
@@ -598,6 +606,23 @@ public sealed class LightingEngine : IDisposable
         probe.SendRow(probe.Rows, row);
     }
 
+    /// <summary>
+    /// Counts a failed frame (normal or black). Drops the device after <see cref="MaxFailures"/> in a
+    /// row, or at once if it stopped itself for safety (it won't recover). Caller holds _frameLock.
+    /// </summary>
+    void Failed(Slot slot, Exception e, ref List<(ILightingDevice, Exception)>? dropped)
+    {
+        bool tripped = slot.Device is ISafetyTrip { TripReason: not null };
+        if ((tripped || ++slot.Failures >= MaxFailures) && Detach(slot.Device)) (dropped ??= []).Add((slot.Device, e));
+    }
+
+    /// <summary>Raises <see cref="DeviceFailed"/>; called outside the frame lock so a handler that waits on another thread can't deadlock a Detach.</summary>
+    void Report(List<(ILightingDevice, Exception)>? dropped)
+    {
+        if (dropped is null) return;
+        foreach (var (device, error) in dropped) DeviceFailed?.Invoke(device, error);
+    }
+
     static void Mirror(Slot slot)
     {
         lock (slot.ShownLock)
@@ -612,12 +637,48 @@ public sealed class LightingEngine : IDisposable
     }
 
     /// <summary>Sends black to every device once.</summary>
-    public void RenderBlack()
+    public void RenderBlack() => RenderBlack(Now);
+
+    /// <summary>
+    /// Sends black to every device once, at <paramref name="time"/> (engine clock seconds, the clock
+    /// <see cref="RenderKeepAlive"/> is given). A failure counts like a failed frame.
+    /// </summary>
+    public void RenderBlack(double time) => SendBlack(time, all: true);
+
+    /// <summary>
+    /// While paused dark: sends black again to each device that implements <see cref="IKeepAlive"/> and
+    /// was last sent black at least its <see cref="IKeepAlive.KeepAliveInterval"/> before
+    /// <paramref name="time"/> (but no more often than a still theme is refreshed), and once to any
+    /// device not sent black since it was attached. Other devices are left alone: they keep the black
+    /// frame they have. Failures count like failed frames, so a device that keeps failing, or stopped
+    /// itself for safety, is dropped and reported through <see cref="DeviceFailed"/> even though no
+    /// normal frame is sent. The engine thread calls this while paused with blackout, waking in time
+    /// for the next one due; tests and hosts without a thread can call it directly.
+    /// </summary>
+    /// <param name="time">Engine clock seconds, as given to <see cref="RenderBlack(double)"/>.</param>
+    /// <returns>Seconds until the next keep-alive is due, or <see cref="double.PositiveInfinity"/> if no device needs one.</returns>
+    public double RenderKeepAlive(double time) => SendBlack(time, all: false);
+
+    double Now => _clock.Elapsed.TotalSeconds;
+
+    /// <summary>Black to every device (<paramref name="all"/>) or to those whose keep-alive is due. Returns seconds until the next one is.</summary>
+    double SendBlack(double time, bool all)
     {
+        double next = double.PositiveInfinity;
+        List<(ILightingDevice, Exception)>? dropped = null; // allocated only when a device is dropped
         lock (_frameLock)
         {
             foreach (var slot in _slots)
             {
+                double interval = slot.Device is IKeepAlive k ? Math.Max(StillInterval, k.KeepAliveInterval.TotalSeconds) : double.PositiveInfinity;
+                if (!all && !double.IsNaN(slot.DarkAt) && time - slot.DarkAt < interval)
+                {
+                    next = Math.Min(next, slot.DarkAt + interval - time);
+                    continue;
+                }
+                // Also after a failure: a failing device is tried again at its interval, not on every wake.
+                slot.DarkAt = time;
+                next = Math.Min(next, interval);
                 try
                 {
                     for (int z = 0; z < slot.Buffers.Length; z++)
@@ -634,10 +695,13 @@ public sealed class LightingEngine : IDisposable
                         Array.Clear(row);
                         probe.SendRow(probe.Rows, row);
                     }
+                    slot.Failures = 0;
                 }
-                catch (Exception) { /* a device that can't go dark is reported by the next normal frame */ }
+                catch (Exception e) { Failed(slot, e, ref dropped); }
             }
         }
+        Report(dropped);
+        return next;
     }
 
     void Loop()
@@ -647,8 +711,14 @@ public sealed class LightingEngine : IDisposable
             double interval;
             if (_paused)
             {
-                if (_blackoutPending) { _blackoutPending = false; RenderBlack(); }
                 interval = 1;
+                if (_dark)
+                {
+                    // Black to every device first, then keep-alives; wake in time for the next one due.
+                    bool first = _blackoutPending;
+                    _blackoutPending = false;
+                    interval = Math.Clamp(SendBlack(Now, all: first), MinPausedWait, 1);
+                }
             }
             else if (_slots.Length == 0) interval = 1;
             else
