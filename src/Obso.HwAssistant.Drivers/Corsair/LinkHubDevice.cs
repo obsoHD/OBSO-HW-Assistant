@@ -25,8 +25,22 @@ namespace Obso.HwAssistant.Drivers.Corsair;
 /// control may run on different threads.
 /// </para>
 /// </summary>
-public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip
+public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip, IKeepAlive
 {
+    /// <summary>
+    /// How often the hub must get a frame to stay in software mode. Left without lighting writes for a
+    /// short while, the hub drops back to its own built-in lighting (seen on real hardware: a fan lit up
+    /// at night while the lights were off). Re-sending black every 5 s held it dark all night, so this
+    /// is a tested-safe value, not the hub's exact timeout (which we don't know).
+    /// </summary>
+    public static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(5);
+    /// <summary>
+    /// A frame sent after at least this long without one first takes the hub back into software mode
+    /// and reopens the lighting endpoint, in case it timed out meanwhile (system sleep, a stall). Just
+    /// above <see cref="KeepAlive"/>, so the keep-alive frames themselves don't trigger it.
+    /// </summary>
+    internal static readonly TimeSpan DefaultRearmAfter = KeepAlive + TimeSpan.FromSeconds(1);
+
     /// <summary>How long to wait for the hub's answer to a request.</summary>
     internal const int ReplyTimeoutMs = 500;
     /// <summary>Shorter wait when closing handles that may not be open; failures there are ignored.</summary>
@@ -90,15 +104,23 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip
     bool _lightingOpen;
     bool _disposed;
 
+    // Software-mode keep-alive (see Rearm): when the last frame went through, and whether the next one
+    // must re-enter software mode first (the last one failed part-way).
+    readonly TimeSpan _rearmAfter;
+    long _lastFrame;
+    bool _rearm;
+
     /// <param name="coolingCheckInterval">How often the cooling guard reads fan speeds; null for <see cref="DefaultCoolingCheckInterval"/>.</param>
     /// <param name="backgroundCheck">
     /// Also run the guard on a timer, so it keeps watching while no frames are sent (lighting paused,
     /// screen off). Tests turn it off to stay single-threaded.
     /// </param>
+    /// <param name="rearmAfter">Gap between frames after which a frame re-enters software mode first; null for <see cref="DefaultRearmAfter"/>.</param>
     internal LinkHubDevice(IHidDevice hid, string name, DeviceKind kind, byte deviceId, int lsAdapterFallbackLeds,
-        TimeSpan? coolingCheckInterval = null, bool backgroundCheck = true)
+        TimeSpan? coolingCheckInterval = null, bool backgroundCheck = true, TimeSpan? rearmAfter = null)
     {
         _hid = hid;
+        _rearmAfter = rearmAfter ?? DefaultRearmAfter;
         _checkInterval = coolingCheckInterval ?? DefaultCoolingCheckInterval;
         _backgroundCheck = backgroundCheck;
         Name = name;
@@ -131,6 +153,9 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip
     /// are sent (lighting paused), which is how the app notices a trip it would otherwise never see.
     /// </summary>
     public string? TripReason => _tripReason;
+
+    /// <summary><see cref="KeepAlive"/>: the engine re-sends black this often while the lights are off.</summary>
+    public TimeSpan KeepAliveInterval => KeepAlive;
 
     // ---- Startup ----------------------------------------------------------------------------
 
@@ -234,7 +259,7 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip
             Command(b => OpenEndpoint(b, _deviceId, HandleLighting, EndpointLighting), CmdOpenEndpoint);
             _lightingOpen = true;
 
-            _lastCheck = Stopwatch.GetTimestamp();
+            _lastCheck = _lastFrame = Stopwatch.GetTimestamp();
             if (_watched > 0 && _backgroundCheck)
             {
                 // Twice per interval, so a check skipped because a frame just made one is never more than half an interval late.
@@ -362,7 +387,8 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip
     /// Sends the frame: a write-endpoint packet with the length and data type, then stream packets
     /// with the rest, each answered by the hub. Skipped while the hub is in hardware mode (after
     /// <see cref="RestoreAuto"/>). Runs the cooling guard when it is due (at most every couple of
-    /// seconds, without allocating).
+    /// seconds, without allocating). After a long gap since the last frame, or a frame that failed,
+    /// first takes the hub back into software mode (see <see cref="Rearm"/>).
     /// TODO verify on hardware (#23): SignalRGB doesn't read a reply after stream packets, OpenRGB does;
     /// we wait for one (a late or missing one is handled by <see cref="Exchange"/>).
     /// </summary>
@@ -379,6 +405,9 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip
             if (!_software || !_lightingOpen || _rgb.Length == 0) return;
             if (_watched > 0 && Stopwatch.GetElapsedTime(_lastCheck) >= _checkInterval && !CheckCoolingLocked())
                 throw new IOException(_tripReason);
+            bool rearm = _rearm || Stopwatch.GetElapsedTime(_lastFrame) >= _rearmAfter;
+            _rearm = true; // stays set if anything below fails, so the next frame re-arms first
+            if (rearm) Rearm();
             // Waiting for each answer paces the packets; SignalRGB leaves ~1 ms between them.
             // TODO verify on hardware: whether an extra delay is still needed between packets.
             int sent = WriteFirst(_out, LightingDeviceId(_deviceId, true), HandleLighting, DataTypeLighting, _rgb);
@@ -388,7 +417,29 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip
                 sent += WriteContinuation(_out, LightingDeviceId(_deviceId, false), HandleLighting, _rgb.AsSpan(sent));
                 Exchange(CmdStreamEndpoint, ReplyTimeoutMs);
             }
+            _rearm = false;
+            _lastFrame = Stopwatch.GetTimestamp();
         }
+    }
+
+    /// <summary>
+    /// Takes the hub back into software mode and reopens the lighting endpoint, with the same requests
+    /// as <see cref="Initialize"/>. Left without frames for a while the hub drops back to its own
+    /// lighting (see <see cref="KeepAlive"/>); after that, frames may no longer show until it is taken
+    /// over again. So the first frame after a gap of <see cref="DefaultRearmAfter"/> or more (the
+    /// engine wasn't sending: system sleep, a stall) or after a failed frame does this first. Harmless
+    /// if the hub never left software mode. Only from <see cref="Flush"/>, so never after
+    /// <see cref="RestoreAuto"/> or a cooling trip (Flush sends nothing then). The cooling guard keeps
+    /// its baseline: the fans it watches are the same.
+    /// TODO verify on hardware (#23): how long the hub's software-mode timeout is, and whether a frame
+    /// sent to a hub that has timed out fails (so the next frame re-arms) or is silently ignored.
+    /// </summary>
+    void Rearm()
+    {
+        SetMode(ModeSoftware);
+        CloseQuiet(HandleLighting); // may or may not still be open
+        OpenEndpoint(_out, _deviceId, HandleLighting, EndpointLighting);
+        Exchange(CmdOpenEndpoint, ReplyTimeoutMs);
     }
 
     // ---- Cooling guard ------------------------------------------------------------------------

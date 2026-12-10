@@ -599,6 +599,84 @@ public class CorsairTests
         Assert.Empty(sim.Writes);
     }
 
+    static LinkHubDevice OpenWithRearm(HubSim sim, TimeSpan rearmAfter)
+    {
+        var dev = new LinkHubDriver(new SimHost(sim)) { CoolingTimer = false, RearmAfter = rearmAfter }
+            .Open(TestDevices.Entry("corsair-icue-link-hub"), Detected);
+        return Assert.IsType<LinkHubDevice>(dev);
+    }
+
+    /// <summary>True if <paramref name="writes"/> start by re-entering software mode and reopening the lighting endpoint.</summary>
+    static bool StartsWithRearm(List<byte[]> writes) =>
+        writes.Count >= 3
+        && writes[0][CommandOffset] == CmdSetProperty && writes[0].AsSpan(ArgsOffset, 3).SequenceEqual(new byte[] { PropMode, 0, ModeSoftware })
+        && writes[1][CommandOffset] == CmdCloseHandle && writes[1][ArgsOffset + 1] == HandleLighting
+        && writes[2][CommandOffset] == CmdOpenEndpoint && writes[2][ArgsOffset] == HandleLighting && writes[2][ArgsOffset + 1] == EndpointLighting;
+
+    [Fact]
+    public void Hub_asks_the_engine_for_a_keep_alive_every_five_seconds()
+    {
+        using var hub = Open(TypicalHub());
+        var keepAlive = Assert.IsAssignableFrom<IKeepAlive>(hub);
+        Assert.Equal(TimeSpan.FromSeconds(5), keepAlive.KeepAliveInterval);
+        Assert.True(LinkHubDevice.DefaultRearmAfter > keepAlive.KeepAliveInterval); // keep-alive frames don't re-arm
+    }
+
+    [Fact]
+    public void Frames_close_together_are_sent_without_re_entering_software_mode()
+    {
+        var sim = TypicalHub();
+        using var hub = OpenWithRearm(sim, TimeSpan.FromHours(1));
+        sim.Writes.Clear();
+        hub.Flush();
+        hub.Flush();
+        Assert.Empty(sim.Commands(CmdSetProperty));
+        Assert.Empty(sim.Commands(CmdOpenEndpoint));
+    }
+
+    [Fact]
+    public void Frame_after_a_long_gap_re_enters_software_mode_and_reopens_lighting_first()
+    {
+        var sim = TypicalHub();
+        using var hub = OpenWithRearm(sim, TimeSpan.Zero); // every gap counts as long
+        sim.Writes.Clear();
+        hub.Flush();
+
+        Assert.True(StartsWithRearm(sim.Writes));
+        Assert.Equal(CmdWriteEndpoint, sim.Writes[3][CommandOffset]);
+        Assert.All(sim.Writes.Skip(4), w => Assert.Equal(CmdStreamEndpoint, w[CommandOffset]));
+    }
+
+    [Fact]
+    public void Frame_after_a_failed_one_re_enters_software_mode_first_then_frames_go_on_as_usual()
+    {
+        var sim = TypicalHub();
+        using var hub = OpenWithRearm(sim, TimeSpan.FromHours(1));
+        sim.Silent = true; // e.g. the hub timed out and stopped taking lighting writes
+        Assert.Throws<IOException>(hub.Flush);
+        sim.Silent = false;
+
+        sim.Writes.Clear();
+        hub.Flush();
+        Assert.True(StartsWithRearm(sim.Writes));
+
+        sim.Writes.Clear();
+        hub.Flush();
+        Assert.Equal(CmdWriteEndpoint, sim.Writes[0][CommandOffset]);
+        Assert.Empty(sim.Commands(CmdSetProperty));
+    }
+
+    [Fact]
+    public void Re_arming_never_overrides_a_hand_back_to_hardware_mode()
+    {
+        var sim = TypicalHub();
+        using var hub = OpenWithRearm(sim, TimeSpan.Zero);
+        hub.RestoreAuto();
+        sim.Writes.Clear();
+        hub.Flush();
+        Assert.Empty(sim.Writes);
+    }
+
     [Fact]
     public void A_late_reply_is_skipped_instead_of_answering_the_next_request()
     {

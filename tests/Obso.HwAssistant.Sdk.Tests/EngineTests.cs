@@ -29,6 +29,27 @@ sealed class TrippingDevice : ILightingDevice, ISafetyTrip
     public void Dispose() { }
 }
 
+/// <summary>A device that falls back to its own lighting unless written to, like the LINK hub.</summary>
+sealed class KeepAliveDevice(TimeSpan interval) : ILightingDevice, IKeepAlive, ISafetyTrip
+{
+    public string Name => "Keep-alive";
+    public DeviceKind Kind => DeviceKind.FanHub;
+    public IReadOnlyList<LightingZone> Zones { get; } = [new("z0", 4)];
+    public TimeSpan KeepAliveInterval => interval;
+    public string? TripReason { get; set; }
+    public Rgb[] Sent { get; } = new Rgb[4];
+    public volatile int Flushes;
+    public bool Broken;
+    public void SetZone(int zone, ReadOnlySpan<Rgb> leds) => leds.CopyTo(Sent);
+    public void Flush()
+    {
+        if (TripReason is { } r) throw new IOException(r);
+        if (Broken) throw new IOException("busy");
+        Flushes++;
+    }
+    public void Dispose() { }
+}
+
 /// <summary>A device whose first Flush blocks until the test releases it, like a stuck USB write.</summary>
 sealed class StuckDevice : ILightingDevice
 {
@@ -295,6 +316,120 @@ public class EngineTests
         Assert.Equal(new Rgb(255, 255, 255), d.Sent[0][0]);
         engine.Pause(blackout: true);
         Assert.True(SpinWait.SpinUntil(() => d.Sent[0].All(c => c == Rgb.Black), 2000));
+    }
+
+    const string StaticWhite = """{ "schema": 1, "id": "ww", "name": "W", "palette": ["#FFFFFF"], "effect": "static" }""";
+
+    [Fact]
+    public void Paused_dark_resends_black_only_to_keep_alive_devices_at_their_interval()
+    {
+        using var engine = new LightingEngine { Manual = true };
+        var hub = new KeepAliveDevice(TimeSpan.FromSeconds(5));
+        var strip = new FakeDevice(DeviceKind.LedStrip, 4);
+        engine.Attach(hub);
+        engine.Attach(strip);
+        engine.SetTheme(ThemeFile.Parse(StaticWhite));
+        engine.RenderFrame(0);
+        Assert.Equal(new Rgb(255, 255, 255), hub.Sent[0]);
+
+        engine.RenderBlack(10);
+        Assert.All(hub.Sent, c => Assert.Equal(Rgb.Black, c));
+        Assert.All(strip.Sent[0], c => Assert.Equal(Rgb.Black, c));
+        Assert.Equal((2, 2), (hub.Flushes, strip.Flushes));
+
+        // Not due yet: nothing sent, and it says when the next one is.
+        Assert.Equal(3, engine.RenderKeepAlive(12), 6);
+        Assert.Equal((2, 2), (hub.Flushes, strip.Flushes));
+
+        // Due: the hub gets black again, the strip keeps the black it has.
+        Assert.Equal(5, engine.RenderKeepAlive(15), 6);
+        Assert.Equal((3, 2), (hub.Flushes, strip.Flushes));
+        Assert.All(hub.Sent, c => Assert.Equal(Rgb.Black, c));
+        Assert.Equal(5, engine.RenderKeepAlive(20), 6);
+        Assert.Equal(4, hub.Flushes);
+    }
+
+    [Fact]
+    public void A_device_attached_while_dark_is_sent_black_once()
+    {
+        using var engine = new LightingEngine { Manual = true };
+        engine.SetTheme(ThemeFile.Parse(StaticWhite));
+        engine.RenderBlack(0);
+        var strip = new FakeDevice(DeviceKind.LedStrip, 3);
+        strip.Sent[0][1] = new Rgb(9, 9, 9);
+        engine.Attach(strip);
+
+        Assert.Equal(double.PositiveInfinity, engine.RenderKeepAlive(1)); // no device needs a keep-alive
+        Assert.Equal(1, strip.Flushes);
+        Assert.All(strip.Sent[0], c => Assert.Equal(Rgb.Black, c));
+        engine.RenderKeepAlive(100);
+        Assert.Equal(1, strip.Flushes);
+    }
+
+    [Fact]
+    public void Keep_alive_failures_drop_and_report_the_device_like_frame_failures()
+    {
+        using var engine = new LightingEngine { Manual = true };
+        var hub = new KeepAliveDevice(TimeSpan.FromSeconds(5)) { Broken = true };
+        var other = new KeepAliveDevice(TimeSpan.FromSeconds(5));
+        engine.Attach(hub);
+        engine.Attach(other);
+        ILightingDevice? reported = null;
+        engine.DeviceFailed += (d, _) => reported = d;
+
+        engine.RenderBlack(0); // failure 1
+        for (int i = 1; i < LightingEngine.MaxFailures - 1; i++) engine.RenderKeepAlive(i * 5);
+        Assert.Null(reported);
+        Assert.Contains(hub, engine.Devices);
+        engine.RenderKeepAlive((LightingEngine.MaxFailures - 1) * 5);
+        Assert.Same(hub, reported);
+        Assert.Equal([other], engine.Devices);
+        Assert.Equal(LightingEngine.MaxFailures, other.Flushes);
+    }
+
+    [Fact]
+    public void A_device_that_tripped_while_dark_is_dropped_on_its_next_keep_alive()
+    {
+        using var engine = new LightingEngine { Manual = true };
+        var hub = new KeepAliveDevice(TimeSpan.FromSeconds(5));
+        engine.Attach(hub);
+        Exception? reported = null;
+        engine.DeviceFailed += (_, e) => reported = e;
+        engine.RenderBlack(0);
+
+        hub.TripReason = "Cooling guard: test";
+        engine.RenderKeepAlive(5);
+        Assert.Empty(engine.Devices);
+        Assert.Equal("Cooling guard: test", reported?.Message);
+    }
+
+    [Fact]
+    public void The_thread_keeps_keep_alive_devices_dark_while_paused_and_stops_on_resume()
+    {
+        using var engine = new LightingEngine();
+        var hub = new KeepAliveDevice(TimeSpan.FromSeconds(0.5)); // the shortest the engine honours
+        var strip = new FakeDevice(DeviceKind.LedStrip, 4);
+        engine.SetTheme(ThemeFile.Parse(StaticWhite));
+        engine.Pause(blackout: true);
+        engine.Attach(hub);
+        engine.Attach(strip);
+
+        Assert.True(SpinWait.SpinUntil(() => hub.Flushes >= 3, 5000));
+        Assert.All(hub.Sent, c => Assert.Equal(Rgb.Black, c));
+        Assert.Equal(1, strip.Flushes); // sent black once, then left alone
+
+        engine.Resume();
+        Assert.True(SpinWait.SpinUntil(() => hub.Sent[0] == new Rgb(255, 255, 255), 2000));
+    }
+
+    [Fact]
+    public void Paused_without_blackout_sends_nothing_even_to_keep_alive_devices()
+    {
+        using var engine = new LightingEngine();
+        var hub = new KeepAliveDevice(TimeSpan.FromSeconds(0.5));
+        engine.Pause(blackout: false);
+        engine.Attach(hub);
+        Assert.False(SpinWait.SpinUntil(() => hub.Flushes > 0, 1000));
     }
 
     [Fact]
