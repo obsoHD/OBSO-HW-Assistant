@@ -25,6 +25,9 @@ public sealed class LinkHubDriver(IHidHost hid, Func<bool>? allowUntested = null
     /// <summary>Also run the cooling guard on a timer while no frames are sent (tests turn it off).</summary>
     internal bool CoolingTimer { get; init; } = true;
 
+    /// <summary>Gap between frames after which a frame first re-enters software mode (tests change it).</summary>
+    internal TimeSpan RearmAfter { get; init; } = LinkHubDevice.DefaultRearmAfter;
+
     /// <exception cref="DeviceRefusedException">The cooling guard refused the hub; it was left in (or handed back to) hardware mode.</exception>
     public ILightingDevice? Open(DeviceEntry entry, DetectedDevice device)
     {
@@ -50,7 +53,7 @@ public sealed class LinkHubDriver(IHidHost hid, Func<bool>? allowUntested = null
             return null;
         }
 
-        var hub = new LinkHubDevice(h, $"{entry.Vendor} {entry.Product}", entry.Kind, deviceId, lsLeds, CoolingCheckInterval, CoolingTimer);
+        var hub = new LinkHubDevice(h, $"{entry.Vendor} {entry.Product}", entry.Kind, deviceId, lsLeds, CoolingCheckInterval, CoolingTimer, RearmAfter);
         // Nothing that changes the hub's state is sent until it has answered as a Bragi device.
         if (!hub.Identify())
         {

@@ -57,6 +57,19 @@ public interface ISafetyTrip
     string? TripReason { get; }
 }
 
+/// <summary>
+/// Optional capability of a device that goes back to its own built-in lighting when it isn't written
+/// to for a while (the Corsair LINK hub drops out of software mode, for example). While the lights are
+/// paused dark, the engine sends such a device black again at least every <see cref="KeepAliveInterval"/>
+/// so it stays dark (see <see cref="LightingEngine.RenderKeepAlive"/>). Devices without it
+/// keep the one black frame they were sent.
+/// </summary>
+public interface IKeepAlive
+{
+    /// <summary>Longest the device may go without a frame and still keep showing it. Constant per device.</summary>
+    TimeSpan KeepAliveInterval { get; }
+}
+
 /// <summary>What a device answered to <see cref="IMatrixRowProbe.SendRow"/>.</summary>
 public enum RowProbeResult
 {
