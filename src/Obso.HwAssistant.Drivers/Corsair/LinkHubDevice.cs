@@ -36,8 +36,10 @@ public sealed class LinkHubDevice : ILightingDevice, IFanController, ISafetyTrip
     public static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(5);
     /// <summary>
     /// A frame sent after at least this long without one first takes the hub back into software mode
-    /// and reopens the lighting endpoint, in case it timed out meanwhile (system sleep, a stall). Just
-    /// above <see cref="KeepAlive"/>, so the keep-alive frames themselves don't trigger it.
+    /// and reopens the lighting endpoint, in case it timed out meanwhile (system sleep, a stall).
+    /// <see cref="KeepAlive"/> + 1 s: the engine sends keep-alives about every 5.0 s, so the 1 s margin
+    /// keeps those (and normal frames) from re-arming even when the engine thread runs a little late,
+    /// while any gap the 5 s test didn't cover re-arms. The hub's real timeout is unknown (#23).
     /// </summary>
     internal static readonly TimeSpan DefaultRearmAfter = KeepAlive + TimeSpan.FromSeconds(1);
 
