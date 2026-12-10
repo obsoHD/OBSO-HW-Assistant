@@ -661,8 +661,9 @@ public sealed class LightingEngine : IDisposable
     /// device not sent black since it was attached. Other devices are left alone: they keep the black
     /// frame they have. A keep-alive device's failures count like failed frames, so one that keeps
     /// failing is dropped and reported through <see cref="DeviceFailed"/> even though no normal frame is
-    /// sent; any device that stopped itself for safety is dropped on its failure. The engine thread calls this while paused with blackout, waking in time
-    /// for the next one due; tests and hosts without a thread can call it directly.
+    /// sent; any device that stopped itself for safety is dropped on its failure. The engine thread
+    /// calls this while paused with blackout, waking in time for the next one due; tests and hosts
+    /// without a thread can call it directly.
     /// </summary>
     /// <param name="time">Engine clock seconds, as given to <see cref="RenderBlack(double)"/>.</param>
     /// <returns>Seconds until the next keep-alive is due, or <see cref="double.PositiveInfinity"/> if no device needs one.</returns>
