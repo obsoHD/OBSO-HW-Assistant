@@ -583,7 +583,11 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     {
 #pragma warning disable CA1031 // a bad device or notification must not throw out of the UI tick or stop the other devices
         try { MarkFailed(id, reason, safetyTrip); }
-        catch (Exception) { _failed[id] = reason; } // still show it as failed so it is not reopened
+        catch (Exception e)
+        {
+            _failed[id] = reason; // still show it as failed so it is not reopened
+            Trace.TraceError("Lighting: marking {0} failed threw: {1}", id, e);
+        }
 #pragma warning restore CA1031
     }
 
@@ -595,9 +599,15 @@ public sealed class LightingModule(AppController app) : AppModule(app)
     void MarkFailed(string id, string reason, bool safetyTrip)
     {
         string name = _openEntries.TryGetValue(id, out var entry) ? $"{entry.Vendor} {entry.Product}" : id;
-        Close(id); // out of the engine (a no-op if it already dropped it), fan control lets go, then dispose
-        _failed[id] = reason;
-        if (safetyTrip) App.Notify($"{name}: {reason}");
+        try
+        {
+            Close(id); // out of the engine (a no-op if it already dropped it), fan control lets go, then dispose
+        }
+        finally
+        {
+            _failed[id] = reason;
+            if (safetyTrip) App.Notify($"{name}: {reason}"); // the user hears of a safety stop even if closing failed
+        }
     }
 
     /// <summary>
