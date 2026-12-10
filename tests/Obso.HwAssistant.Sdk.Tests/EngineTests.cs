@@ -423,6 +423,43 @@ public class EngineTests
     }
 
     [Fact]
+    public void Blackout_after_a_pause_without_one_still_turns_every_device_off()
+    {
+        // e.g. the screen locks (paused, lights kept) and then the user switches the lights off
+        using var engine = new LightingEngine();
+        var strip = new FakeDevice(DeviceKind.LedStrip, 4);
+        var hub = new KeepAliveDevice(TimeSpan.FromSeconds(5));
+        engine.SetTheme(ThemeFile.Parse(StaticWhite));
+        engine.Attach(strip);
+        engine.Attach(hub);
+        Assert.True(SpinWait.SpinUntil(() => strip.Flushes > 0 && hub.Flushes > 0, 2000));
+
+        engine.Pause(blackout: false);
+        engine.Pause(blackout: true);
+        Assert.True(SpinWait.SpinUntil(() => strip.Sent[0].All(c => c == Rgb.Black) && hub.Sent.All(c => c == Rgb.Black), 2000));
+    }
+
+    [Fact]
+    public void Black_frame_failures_only_count_for_keep_alive_devices_but_a_safety_trip_always_drops()
+    {
+        using var engine = new LightingEngine { Manual = true };
+        var strip = new FakeDevice(DeviceKind.LedStrip, 4) { Broken = true };
+        var tripping = new TrippingDevice { Broken = true };
+        engine.Attach(strip);
+        engine.Attach(tripping);
+        var reported = new List<ILightingDevice>();
+        engine.DeviceFailed += (d, _) => reported.Add(d);
+
+        for (int i = 0; i < LightingEngine.MaxFailures * 2; i++) engine.RenderBlack(i);
+        Assert.Empty(reported); // reported by normal frames, as before
+
+        tripping.TripReason = "Cooling guard: test";
+        engine.RenderBlack(100);
+        Assert.Equal([tripping], reported);
+        Assert.Equal([strip], engine.Devices);
+    }
+
+    [Fact]
     public void Paused_without_blackout_sends_nothing_even_to_keep_alive_devices()
     {
         using var engine = new LightingEngine();
