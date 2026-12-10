@@ -554,8 +554,10 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         {
             // The engine already detached it. A device that stopped itself for safety was dropped on its
             // first failed frame; DropTripped may also have got to it first, in which case it is no longer in _open.
+            // TripReason is volatile: read it once so the reason and the safety flag agree.
+            string? trip = device is ISafetyTrip safety ? safety.TripReason : null;
             foreach (var id in _open.Where(p => ReferenceEquals(p.Value, device)).Select(p => p.Key).ToList())
-                MarkFailed(id, device is ISafetyTrip { TripReason: { } why } ? why : e.Message, device is ISafetyTrip { TripReason: not null });
+                MarkFailedSafely(id, trip ?? e.Message, safetyTrip: trip is not null);
             DevicesChanged?.Invoke();
         });
 
@@ -572,8 +574,17 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         foreach (var (id, device) in _open)
             if (device is ISafetyTrip { TripReason: { } why }) (tripped ??= []).Add((id, why));
         if (tripped is null) return;
-        foreach (var (id, why) in tripped) MarkFailed(id, why, safetyTrip: true);
+        foreach (var (id, why) in tripped) MarkFailedSafely(id, why, safetyTrip: true);
         DevicesChanged?.Invoke();
+    }
+
+    /// <summary>MarkFailed for the UI tick and dispatcher callbacks: one device's failure to close or notify must not stop the others or escape.</summary>
+    void MarkFailedSafely(string id, string reason, bool safetyTrip)
+    {
+#pragma warning disable CA1031 // a bad device or notification must not throw out of the UI tick or stop the other devices
+        try { MarkFailed(id, reason, safetyTrip); }
+        catch (Exception) { _failed[id] = reason; } // still show it as failed so it is not reopened
+#pragma warning restore CA1031
     }
 
     /// <summary>
