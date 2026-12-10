@@ -102,8 +102,9 @@ engine thread, every frame:  for each device → for each zone → effect.Render
 - Paused with blackout, every device is sent black once. A device that falls back to its own
   lighting when it isn't written to (`IKeepAlive`, e.g. the LINK hub, every 5 s) is sent black again
   at its `KeepAliveInterval` (`RenderKeepAlive`; the thread wakes in time for the next one), and a
-  device attached meanwhile is sent black once. These black frames fail and drop a device like
-  normal frames. Paused without blackout, nothing is sent.
+  device attached meanwhile is sent black once. A keep-alive device's black frames fail and drop it
+  like normal frames; other devices' black-frame failures aren't counted (the next normal frame
+  reports them). A safety trip drops any device at once. Paused without blackout, nothing is sent.
 - Brightness is theme × `MasterBrightness` × `GlobalBrightness` (the dimming schedule) × the
   device's own brightness (`SetDeviceBrightness`, per slot); all are read without allocating.
 

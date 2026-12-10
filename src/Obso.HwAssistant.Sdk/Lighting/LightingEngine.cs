@@ -29,7 +29,7 @@ public sealed class LightingEngine : IDisposable
     /// <summary>
     /// Consecutive failed frames before a device is dropped: about a second for an animated theme at
     /// 30 fps, about 15 seconds for a still theme, which is refreshed twice a second. Black frames sent
-    /// while paused dark count too.
+    /// to an <see cref="IKeepAlive"/> device count too.
     /// </summary>
     public const int MaxFailures = 30;
     const double StillInterval = 0.5;
@@ -94,7 +94,7 @@ public sealed class LightingEngine : IDisposable
     long _sensorBits = BitConverter.DoubleToInt64Bits(double.NaN); // NaN = no reading
     int _locks; // LockKeys bits
     volatile bool _paused;
-    volatile bool _blackoutPending;
+    int _blackoutPending; // 1 = send black to every device; set before _dark, taken with Interlocked.Exchange
     volatile bool _dark; // paused with blackout: devices are kept dark (RenderKeepAlive) until Resume
     double _master = 1;
     double _global = 1;
@@ -467,13 +467,21 @@ public sealed class LightingEngine : IDisposable
     /// </summary>
     public void Pause(bool blackout)
     {
+        // Pending first: the engine thread reads _dark, then takes the pending flag, so a blackout is
+        // never seen as dark without its first black frame to every device.
+        Interlocked.Exchange(ref _blackoutPending, blackout ? 1 : 0);
         _dark = blackout;
-        _blackoutPending = blackout;
         _paused = true;
         _wake.Set();
     }
 
-    public void Resume() { _paused = false; _blackoutPending = false; _dark = false; _wake.Set(); }
+    public void Resume()
+    {
+        _paused = false;
+        _dark = false;
+        Interlocked.Exchange(ref _blackoutPending, 0);
+        _wake.Set();
+    }
 
     /// <summary>
     /// Renders and sends one frame to every device at time <paramref name="time"/> (seconds). The
@@ -641,7 +649,8 @@ public sealed class LightingEngine : IDisposable
 
     /// <summary>
     /// Sends black to every device once, at <paramref name="time"/> (engine clock seconds, the clock
-    /// <see cref="RenderKeepAlive"/> is given). A failure counts like a failed frame.
+    /// <see cref="RenderKeepAlive"/> is given). A failure counts like a failed frame only for an
+    /// <see cref="IKeepAlive"/> device; a device that stopped itself for safety is dropped at once.
     /// </summary>
     public void RenderBlack(double time) => SendBlack(time, all: true);
 
@@ -650,9 +659,9 @@ public sealed class LightingEngine : IDisposable
     /// was last sent black at least its <see cref="IKeepAlive.KeepAliveInterval"/> before
     /// <paramref name="time"/> (but no more often than a still theme is refreshed), and once to any
     /// device not sent black since it was attached. Other devices are left alone: they keep the black
-    /// frame they have. Failures count like failed frames, so a device that keeps failing, or stopped
-    /// itself for safety, is dropped and reported through <see cref="DeviceFailed"/> even though no
-    /// normal frame is sent. The engine thread calls this while paused with blackout, waking in time
+    /// frame they have. A keep-alive device's failures count like failed frames, so one that keeps
+    /// failing is dropped and reported through <see cref="DeviceFailed"/> even though no normal frame is
+    /// sent; any device that stopped itself for safety is dropped on its failure. The engine thread calls this while paused with blackout, waking in time
     /// for the next one due; tests and hosts without a thread can call it directly.
     /// </summary>
     /// <param name="time">Engine clock seconds, as given to <see cref="RenderBlack(double)"/>.</param>
@@ -661,13 +670,18 @@ public sealed class LightingEngine : IDisposable
 
     double Now => _clock.Elapsed.TotalSeconds;
 
-    /// <summary>Black to every device (<paramref name="all"/>) or to those whose keep-alive is due. Returns seconds until the next one is.</summary>
-    double SendBlack(double time, bool all)
+    /// <summary>
+    /// Black to every device (<paramref name="all"/>) or to those whose keep-alive is due. Returns seconds
+    /// until the next one is. With <paramref name="onlyWhileDark"/> (the engine thread) nothing is sent
+    /// if <see cref="Resume"/> came in meanwhile, so a resumed device doesn't get one stale black frame.
+    /// </summary>
+    double SendBlack(double time, bool all, bool onlyWhileDark = false)
     {
         double next = double.PositiveInfinity;
         List<(ILightingDevice, Exception)>? dropped = null; // allocated only when a device is dropped
         lock (_frameLock)
         {
+            if (onlyWhileDark && !_dark) return next;
             foreach (var slot in _slots)
             {
                 double interval = slot.Device is IKeepAlive k ? Math.Max(StillInterval, k.KeepAliveInterval.TotalSeconds) : double.PositiveInfinity;
@@ -695,9 +709,15 @@ public sealed class LightingEngine : IDisposable
                         Array.Clear(row);
                         probe.SendRow(probe.Rows, row);
                     }
-                    slot.Failures = 0;
+                    if (slot.Device is IKeepAlive) slot.Failures = 0;
                 }
-                catch (Exception e) { Failed(slot, e, ref dropped); }
+                catch (Exception e)
+                {
+                    // Only keep-alive devices count black-frame failures (nothing else would ever tell the
+                    // engine while dark); others are reported by the next normal frame, as before. A
+                    // safety trip drops any device at once.
+                    if (slot.Device is IKeepAlive or ISafetyTrip { TripReason: not null }) Failed(slot, e, ref dropped);
+                }
             }
         }
         Report(dropped);
@@ -715,9 +735,9 @@ public sealed class LightingEngine : IDisposable
                 if (_dark)
                 {
                     // Black to every device first, then keep-alives; wake in time for the next one due.
-                    bool first = _blackoutPending;
-                    _blackoutPending = false;
-                    interval = Math.Clamp(SendBlack(Now, all: first), MinPausedWait, 1);
+                    // Taken atomically: a Pause(true) landing after the _dark read is never lost.
+                    bool first = Interlocked.Exchange(ref _blackoutPending, 0) != 0;
+                    interval = Math.Clamp(SendBlack(Now, all: first, onlyWhileDark: true), MinPausedWait, 1);
                 }
             }
             else if (_slots.Length == 0) interval = 1;
