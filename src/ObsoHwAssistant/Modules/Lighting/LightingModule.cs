@@ -691,10 +691,24 @@ public sealed class LightingModule(AppController app) : AppModule(app)
             _suspended = false;
             // Waking up to the lock screen stays dark until the user unlocks (if they want that).
             // Devices can come back from sleep showing their own lighting, so when the lights stay dark
-            // the blackout is sent again rather than assumed to still hold.
-            lock (_darkGate) _darkApplied = null;
+            // the blackout is sent again rather than assumed to still hold: now, and once more after the
+            // rescan, for devices that were still reconnecting when the first one went out.
+            ReapplyDark();
+            Application.Current?.Dispatcher.BeginInvoke(async () =>
+            {
+                await RescanAsync();
+                ReapplyDark();
+            });
+        }
+    }
+
+    /// <summary>Sends the current dark/lit state to the engine again, even if it hasn't changed. Any thread.</summary>
+    void ReapplyDark()
+    {
+        lock (_darkGate)
+        {
+            _darkApplied = null;
             UpdateDark();
-            Application.Current?.Dispatcher.BeginInvoke(() => _ = RescanAsync());
         }
     }
 
