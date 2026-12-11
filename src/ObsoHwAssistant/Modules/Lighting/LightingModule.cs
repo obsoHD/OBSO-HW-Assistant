@@ -694,12 +694,24 @@ public sealed class LightingModule(AppController app) : AppModule(app)
             // the blackout is sent again rather than assumed to still hold: now, and once more after the
             // rescan, for devices that were still reconnecting when the first one went out.
             ReapplyDark();
-            Application.Current?.Dispatcher.BeginInvoke(async () =>
-            {
-                await RescanAsync();
-                ReapplyDark();
-            });
+            Application.Current?.Dispatcher.BeginInvoke(() => _ = RescanThenReapplyDarkAsync());
         }
+    }
+
+    /// <summary>
+    /// After wake: rescans, then sends the dark/lit state again. A failure is logged, never thrown: this
+    /// runs as a fire-and-forget dispatcher job, where an exception would end the app.
+    /// </summary>
+    async Task RescanThenReapplyDarkAsync()
+    {
+#pragma warning disable CA1031 // a failed post-wake rescan must not crash the app; the next scan or wake tries again
+        try
+        {
+            await RescanAsync();
+            ReapplyDark();
+        }
+        catch (Exception e) { Trace.TraceError("Lighting: rescan after wake failed: {0}", e); }
+#pragma warning restore CA1031
     }
 
     /// <summary>Sends the current dark/lit state to the engine again, even if it hasn't changed. Any thread.</summary>
