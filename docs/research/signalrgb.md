@@ -88,8 +88,10 @@ Source: `Razer/Razer_Modern_Keyboard.js`, `Razer/Razer_Modern_Mouse.js`.
   id 0x03, arguments = row, last column, then RGB triples.
 - **BlackWidow V4**: 7 rows of up to 23 LEDs; 106 keys including macro and media keys, plus 18
   underglow LEDs.
-- **Basilisk V3**: one packet of 11 LEDs (logo, wheel, 5 left and 4 right underglow). It also needs
-  the device mode set to software (class 0x00 id 0x04, 0x03), and back to hardware (0x00) on exit.
+- **Basilisk V3**: one packet of 11 LEDs (logo, wheel, 5 left and 4 right underglow). SignalRGB
+  also sets the device mode to software (class 0x00 id 0x04, 0x03), and back to hardware (0x00) on exit.
+  We don't: on our rig software mode stopped the buttons and wheel (#75), so it stays in
+  hardware mode. That frames show in hardware mode is still to be confirmed (#23).
 - **Hand back on exit**: switch the lighting back to a hardware effect.
 
 ### Corsair iCUE LINK System Hub (USB 1B1C:0C3F)

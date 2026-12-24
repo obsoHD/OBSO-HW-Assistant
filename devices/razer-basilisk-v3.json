@@ -13,7 +13,7 @@
   },
   "params": {
     "interface": "3",
-    "setDeviceMode": "true"
+    "resetDeviceMode": "true"
   },
   "zones": [
     {
