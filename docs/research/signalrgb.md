@@ -271,5 +271,8 @@ Source: `PNY/PNY_Turing_Ampere_GPU_Controller.js` (Gainward/Palit share PNY's re
   | 0x6F | 0x64 | Brightness 100 |
 
 - **Per frame**: registers 0x6C/0x6D/0x6E = R/G/B. Single zone in direct mode.
+- **Leaves direct mode on its own**: seen on our rig, 0xE0 read 0x01 and the card glowed although its
+  colour registers held black; writing 0x00 back made it hold again. The cause is unknown, so the
+  driver checks 0xE0 and 0x60 every 5 s, also while dark, and repeats the setup if either changed.
 - **Caution**: wrong I²C writes can damage hardware, so only write to this address after matching
   the exact subsystem id.
