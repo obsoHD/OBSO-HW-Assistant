@@ -13,7 +13,8 @@ namespace Obso.HwAssistant.Drivers.Razer;
 /// <item><c>rows</c>, <c>rowLength</c>: LED matrix size (keyboards). Without them the device is one
 /// row whose length is the sum of the entry's zones (mice).</item>
 /// <item><c>transactionId</c>: "rolling" for models that want a 0x80..0x9F counter on lighting packets.</item>
-/// <item><c>setDeviceMode</c>: "true" to switch the device to software mode while open.</item>
+/// <item><c>resetDeviceMode</c>: "true" to put the device in hardware mode when it is opened. Software
+/// mode is never used: in it the device leaves its buttons and wheel to Razer's own software (#75).</item>
 /// </list>
 /// The whole matrix is exposed as a single zone, row-major. A keyboard's zone is called
 /// "Keys and underglow" (for the BlackWidow V4: 7 x 23 = 161 LEDs, some positions unused).
@@ -93,7 +94,7 @@ public sealed class RazerDriver : IDeviceDriver
             rows,
             rowLength,
             RollingTransactionId: Text(entry, "transactionId") == "rolling",
-            SetDeviceMode: Text(entry, "setDeviceMode") == "true");
+            ResetDeviceMode: Text(entry, "resetDeviceMode") == "true");
     }
 
     static string? Text(DeviceEntry entry, string name) =>

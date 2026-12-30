@@ -12,7 +12,7 @@ internal sealed record RazerLayout(
     int Rows,
     int RowLength,
     bool RollingTransactionId,
-    bool SetDeviceMode);
+    bool ResetDeviceMode);
 
 /// <summary>
 /// An open Razer keyboard or mouse in custom-frame mode. The whole LED matrix is one zone, row-major
@@ -79,10 +79,13 @@ internal sealed class RazerDevice : ILightingDevice, IMatrixRowProbe
             if (hid.FeatureReportLength < RazerProtocol.ReportLength || !d.Identify()) return null;
             identified = true;
 
-            if (layout.SetDeviceMode)
+            if (layout.ResetDeviceMode)
             {
-                RazerProtocol.DeviceMode(d._tx, d._transactionId, RazerProtocol.DeviceModeSoftware);
-                if (!d.Exchange(strict: false)) return null;
+                // Another program, or an older version of this app that was killed, can have left the
+                // device in software mode, where its buttons and wheel do nothing (#75). Best effort:
+                // a refusal must not cost the user their lighting.
+                RazerProtocol.DeviceMode(d._tx, d._transactionId, RazerProtocol.DeviceModeHardware);
+                d.Exchange(strict: false);
             }
             RazerProtocol.Effect(d._tx, d.LightingTransactionId(), RazerProtocol.EffectCustomFrame);
             if (!d.Exchange(strict: false)) return null;
@@ -268,8 +271,8 @@ internal sealed class RazerDevice : ILightingDevice, IMatrixRowProbe
     }
 
     /// <summary>
-    /// Hands the lighting back to the device: the spectrum-cycle hardware effect (not saved to flash),
-    /// then hardware device mode on models that were switched to software mode. Never throws.
+    /// Hands the lighting back to the device: the spectrum-cycle hardware effect (not saved to flash).
+    /// The device was in hardware mode all along, so its buttons need nothing. Never throws.
     /// </summary>
     public void Dispose()
     {
@@ -281,15 +284,6 @@ internal sealed class RazerDevice : ILightingDevice, IMatrixRowProbe
             Exchange(strict: false);
         }
         catch (Exception) { /* best effort: the device may already be gone */ }
-        if (_layout.SetDeviceMode)
-        {
-            try
-            {
-                RazerProtocol.DeviceMode(_tx, _transactionId, RazerProtocol.DeviceModeHardware);
-                Exchange(strict: false);
-            }
-            catch (Exception) { /* best effort */ }
-        }
         try { _hid.Dispose(); } catch (Exception) { /* best effort */ }
     }
 }

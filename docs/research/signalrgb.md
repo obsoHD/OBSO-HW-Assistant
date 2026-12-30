@@ -88,8 +88,10 @@ Source: `Razer/Razer_Modern_Keyboard.js`, `Razer/Razer_Modern_Mouse.js`.
   id 0x03, arguments = row, last column, then RGB triples.
 - **BlackWidow V4**: 7 rows of up to 23 LEDs; 106 keys including macro and media keys, plus 18
   underglow LEDs.
-- **Basilisk V3**: one packet of 11 LEDs (logo, wheel, 5 left and 4 right underglow). It also needs
-  the device mode set to software (class 0x00 id 0x04, 0x03), and back to hardware (0x00) on exit.
+- **Basilisk V3**: one packet of 11 LEDs (logo, wheel, 5 left and 4 right underglow). SignalRGB
+  also sets the device mode to software (class 0x00 id 0x04, 0x03), and back to hardware (0x00) on exit.
+  We don't: on our rig software mode stopped the buttons and wheel (#75), so it stays in
+  hardware mode. That frames show in hardware mode is still to be confirmed (#23).
 - **Hand back on exit**: switch the lighting back to a hardware effect.
 
 ### Corsair iCUE LINK System Hub (USB 1B1C:0C3F)
@@ -269,5 +271,8 @@ Source: `PNY/PNY_Turing_Ampere_GPU_Controller.js` (Gainward/Palit share PNY's re
   | 0x6F | 0x64 | Brightness 100 |
 
 - **Per frame**: registers 0x6C/0x6D/0x6E = R/G/B. Single zone in direct mode.
+- **Leaves direct mode on its own**: seen on our rig, 0xE0 read 0x01 and the card glowed although its
+  colour registers held black; writing 0x00 back made it hold again. The cause is unknown, so the
+  driver checks 0xE0 and 0x60 every 5 s, also while dark, and repeats the setup if either changed.
 - **Caution**: wrong I²C writes can damage hardware, so only write to this address after matching
   the exact subsystem id.

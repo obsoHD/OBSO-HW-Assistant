@@ -117,7 +117,7 @@ public class RazerTests
     }
 
     [Fact]
-    public void Mouse_switches_to_software_mode_and_custom_frame()
+    public void Mouse_is_put_in_hardware_mode_so_its_buttons_work_then_in_custom_frame()
     {
         var (dev, hid) = OpenMouse();
         Assert.NotNull(dev);
@@ -128,7 +128,7 @@ public class RazerTests
         var mode = sent[0];
         Assert.Equal(91, mode.Length);
         Assert.Equal(0x1F, mode[2]);
-        Assert.Equal([0x02, 0x00, 0x04, 0x03, 0x00], mode[6..11]);
+        Assert.Equal([0x02, 0x00, 0x04, 0x00, 0x00], mode[6..11]);
         Assert.Equal(RazerProtocol.Checksum(mode), mode[89]);
 
         var custom = sent[1];
@@ -233,13 +233,12 @@ public class RazerTests
         dev.Dispose();
 
         var sent = hid.FeaturesSet.Skip(before).ToList();
-        Assert.Equal(2, sent.Count);
-        Assert.Equal([0x06, 0x0F, 0x02, 0x00, 0x00, RazerProtocol.EffectSpectrum, 0x00, 0x00], sent[0][6..14]);
-        Assert.Equal([0x02, 0x00, 0x04, 0x00, 0x00], sent[1][6..11]);
+        var effect = Assert.Single(sent);
+        Assert.Equal([0x06, 0x0F, 0x02, 0x00, 0x00, RazerProtocol.EffectSpectrum, 0x00, 0x00], effect[6..14]);
         Assert.True(hid.Disposed);
 
         dev.Dispose(); // twice is harmless
-        Assert.Equal(before + 2, hid.FeaturesSet.Count);
+        Assert.Equal(before + 1, hid.FeaturesSet.Count);
     }
 
     [Fact]

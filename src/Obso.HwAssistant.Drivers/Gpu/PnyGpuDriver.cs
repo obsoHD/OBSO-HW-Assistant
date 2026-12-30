@@ -8,8 +8,17 @@ namespace Obso.HwAssistant.Drivers.Gpu;
 /// PNY-style single-zone GPU lighting (also used by Gainward and Palit cards): SMBus byte writes to
 /// one controller address on the card's I²C bus. Facts: docs/research/signalrgb.md.
 /// </summary>
-public sealed class PnyGpuDriver(II2cHost? i2c) : IDeviceDriver
+/// <remarks>
+/// The card can fall back to its own lighting while it is in use (seen on a Gainward RTX 5080: control
+/// read 0x01, and it ignored the black it already held). So the device checks the mode every
+/// <see cref="ModeCheckInterval"/>, also while the lights are off, and takes the card back if needed.
+/// </remarks>
+public sealed class PnyGpuDriver(II2cHost? i2c, TimeProvider? time = null) : IDeviceDriver
 {
+    /// <summary>How often an open card is checked for having left direct mode.</summary>
+    public static readonly TimeSpan ModeCheckInterval = TimeSpan.FromSeconds(5);
+
+    internal const byte ControlDirect = 0x00;
     internal const byte RegControl = 0xE0;
     internal const byte RegMode = 0x60;
     internal const byte RegRed = 0x6C;
@@ -31,10 +40,7 @@ public sealed class PnyGpuDriver(II2cHost? i2c) : IDeviceDriver
         {
             // Identify before writing anything: the controller must answer a register read.
             if (bus.ReadByte(address, RegControl) < 0 && bus.ReadByte(address, RegMode) < 0) { bus.Dispose(); return null; }
-            if (!bus.WriteByte(address, RegControl, 0x00)
-                || !bus.WriteByte(address, RegMode, ModeDirect)
-                || !bus.WriteByte(address, RegBrightness, BrightnessFull))
-            { bus.Dispose(); return null; }
+            if (!EnterDirectMode(bus, address)) { bus.Dispose(); return null; }
         }
         catch
         {
@@ -42,14 +48,23 @@ public sealed class PnyGpuDriver(II2cHost? i2c) : IDeviceDriver
             throw;
         }
         string zone = entry.Zones is [{ Name: { Length: > 0 } n }, ..] ? n : "Card";
-        return new Device(bus, address, $"{entry.Vendor} {entry.Product}", [new LightingZone(zone, 1)]);
+        return new Device(bus, address, $"{entry.Vendor} {entry.Product}", [new LightingZone(zone, 1)], time ?? TimeProvider.System);
     }
 
-    sealed class Device(II2cBus bus, byte address, string name, IReadOnlyList<LightingZone> zones)
-        : I2cLightingDevice(bus, name, zones)
+    static bool EnterDirectMode(II2cBus bus, byte address) =>
+        bus.WriteByte(address, RegControl, ControlDirect)
+        && bus.WriteByte(address, RegMode, ModeDirect)
+        && bus.WriteByte(address, RegBrightness, BrightnessFull);
+
+    sealed class Device(II2cBus bus, byte address, string name, IReadOnlyList<LightingZone> zones, TimeProvider time)
+        : I2cLightingDevice(bus, name, zones), IKeepAlive
     {
         Rgb _staged, _sent;
         bool _hasSent;
+        long _checkedAt = time.GetTimestamp();
+
+        /// <summary>The engine calls <see cref="I2cLightingDevice.Flush"/> this often while the lights are off, which runs the mode check.</summary>
+        public TimeSpan KeepAliveInterval => ModeCheckInterval;
 
         public override void SetZone(int zone, ReadOnlySpan<Rgb> leds)
         {
@@ -59,6 +74,11 @@ public sealed class PnyGpuDriver(II2cHost? i2c) : IDeviceDriver
 
         protected override bool FlushCore()
         {
+            if (time.GetElapsedTime(_checkedAt) >= ModeCheckInterval)
+            {
+                if (!HoldDirectMode()) return false; // checked again on the next flush
+                _checkedAt = time.GetTimestamp();
+            }
             if (_hasSent && _staged == _sent) return true;
             var c = _staged;
             bool ok = Bus.WriteByte(address, RegRed, c.R)
@@ -67,6 +87,20 @@ public sealed class PnyGpuDriver(II2cHost? i2c) : IDeviceDriver
             _hasSent = ok;
             if (ok) _sent = c;
             return ok;
+        }
+
+        /// <summary>
+        /// Takes the card back if it left direct mode, so the colour is sent again. Writes nothing while
+        /// the mode still holds. False if the card didn't answer.
+        /// </summary>
+        bool HoldDirectMode()
+        {
+            int control = Bus.ReadByte(address, RegControl), mode = Bus.ReadByte(address, RegMode);
+            if (control < 0 && mode < 0) return false;
+            // A register that can't be read says nothing about the mode (Open accepts such a card too).
+            if (control is < 0 or ControlDirect && mode is < 0 or ModeDirect) return true;
+            _hasSent = false;
+            return EnterDirectMode(Bus, address);
         }
     }
 }

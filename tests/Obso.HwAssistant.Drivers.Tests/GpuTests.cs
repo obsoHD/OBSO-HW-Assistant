@@ -47,6 +47,26 @@ sealed class SilentBus : II2cBus
     public void Dispose() { }
 }
 
+/// <summary>A PNY-style controller that keeps its registers, so tests can change its mode behind the driver's back.</summary>
+sealed class RegisterBus : II2cBus
+{
+    public string Name => "registers";
+    public Dictionary<byte, byte> Registers { get; } = [];
+    public bool Answers { get; set; } = true;
+    public int Writes { get; set; }
+    public bool WriteBlock(byte address, ReadOnlySpan<byte> data) => false;
+    public int ReadBlock(byte address, Span<byte> data) => -1;
+    public bool WriteByte(byte address, byte reg, byte value)
+    {
+        if (!Answers || address != 0x49) return false;
+        Registers[reg] = value;
+        Writes++;
+        return true;
+    }
+    public int ReadByte(byte address, byte reg) => Answers && address == 0x49 ? Registers.GetValueOrDefault(reg) : -1;
+    public void Dispose() { }
+}
+
 sealed class SpyHost(II2cBus bus) : II2cHost
 {
     public List<(ushort, ushort, ushort, ushort)> Opened { get; } = [];
@@ -101,6 +121,50 @@ public class GpuTests
         Assert.Empty(bus.ByteWrites); // unchanged colour: nothing sent
         Assert.Single(dev.Zones);
         Assert.Equal(DeviceKind.Gpu, dev.Kind);
+    }
+
+    [Theory]
+    [InlineData(0xE0, 0x01)] // control handed back to the card
+    [InlineData(0x60, 0x03)] // another lighting mode
+    public void Pny_takes_the_card_back_when_it_leaves_direct_mode_while_dark(byte register, byte value)
+    {
+        var bus = new RegisterBus();
+        var time = new ManualTime();
+        var dev = new PnyGpuDriver(new SpyHost(bus), time).Open(TestDevices.Entry("gainward-rtx5080-phoenix"), Gainward)!;
+        Assert.Equal(PnyGpuDriver.ModeCheckInterval, Assert.IsAssignableFrom<IKeepAlive>(dev).KeepAliveInterval);
+        dev.SetZone(0, [Rgb.Black]);
+        dev.Flush();
+        bus.Writes = 0;
+
+        time.Now += (long)PnyGpuDriver.ModeCheckInterval.TotalMilliseconds;
+        dev.Flush();
+        Assert.Equal(0, bus.Writes); // mode holds: only read
+
+        bus.Registers[register] = value;
+        bus.Registers[0x6C] = 0xFF;
+        time.Now += (long)PnyGpuDriver.ModeCheckInterval.TotalMilliseconds;
+        dev.Flush();
+        Assert.Equal((0x00, 0x01, 0x64), (bus.Registers[0xE0], bus.Registers[0x60], bus.Registers[0x6F]));
+        Assert.Equal((0, 0, 0), (bus.Registers[0x6C], bus.Registers[0x6D], bus.Registers[0x6E])); // black sent again
+    }
+
+    [Fact]
+    public void Pny_retries_the_mode_check_when_the_card_does_not_answer()
+    {
+        var bus = new RegisterBus();
+        var time = new ManualTime();
+        var dev = new PnyGpuDriver(new SpyHost(bus), time).Open(TestDevices.Entry("gainward-rtx5080-phoenix"), Gainward)!;
+        dev.SetZone(0, [Rgb.Black]);
+        dev.Flush();
+
+        bus.Registers[0xE0] = 0x01;
+        bus.Answers = false;
+        time.Now += (long)PnyGpuDriver.ModeCheckInterval.TotalMilliseconds;
+        dev.Flush(); // one missed answer is tolerated
+
+        bus.Answers = true;
+        dev.Flush(); // no need to wait for the next interval
+        Assert.Equal(0x00, bus.Registers[0xE0]);
     }
 
     [Fact]
