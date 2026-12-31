@@ -106,6 +106,12 @@ public sealed class LightingSettings
     public int DimPercent { get; set; } = 30;
     /// <summary>Brightness per device, 0..100 %, by device database entry id. Missing = 100 %.</summary>
     public Dictionary<string, int> DeviceBrightness { get; set; } = [];
+    /// <summary>
+    /// What the user says is plugged into a zone that can't tell by itself, such as an ARGB header, by
+    /// "device id/zone name": "cooler", "fans:3", "strip" or "nothing" (<see cref="ConnectedPart"/>).
+    /// Missing = work it out. Only for the picture on the Lighting page.
+    /// </summary>
+    public Dictionary<string, string> Connected { get; set; } = [];
     /// <summary>The user switched the lights off (tray menu or hotkey). Remembered across restarts.</summary>
     public bool LightsOff { get; set; }
     /// <summary>Theme ids, most recently used first, for the tray menu. At most <see cref="MaxRecentThemes"/>.</summary>
@@ -346,7 +352,7 @@ public sealed class AppSettings
                 s.Hotkeys ??= new(); s.Hotkeys.FixNulls();
                 s.Window ??= new(); s.Window.LastPage ??= "";
                 s.Updates ??= new(); s.Updates.LatestVersion ??= ""; s.Updates.NotifiedVersion ??= "";
-                s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= []; s.Lighting.RecentThemes ??= [];
+                s.Lighting.EnabledDevices ??= []; s.Lighting.DeviceBrightness ??= []; s.Lighting.Connected ??= []; s.Lighting.RecentThemes ??= [];
                 s.Lighting.FavouriteEffects = EffectFavourites.Repair(s.Lighting.FavouriteEffects);
                 s.Lighting.Takeovers = Obso.HwAssistant.Sdk.Devices.Takeovers.Repair(s.Lighting.Takeovers, WindowsProcessControl.RelaunchRoots);
                 // JSON gives a case-sensitive dictionary with keys as typed: rebuild it with normalised keys

@@ -2,7 +2,7 @@ using Obso.HwAssistant.Sdk.Lighting;
 
 namespace Obso.HwAssistant.Sdk.Devices;
 
-public enum DeviceKind { Keyboard, Mouse, Headset, Motherboard, Gpu, Memory, FanHub, LedStrip, Other }
+public enum DeviceKind { Keyboard, Mouse, Headset, Motherboard, Gpu, Memory, FanHub, LedStrip, Cooler, Mousepad, Monitor, Speaker, Other }
 
 /// <summary>How a device is reached. USB devices match on vendor + product id, PCI devices also on subsystem ids, SMBus ones on the motherboard model.</summary>
 public enum Bus { Usb, Pci, Smbus }

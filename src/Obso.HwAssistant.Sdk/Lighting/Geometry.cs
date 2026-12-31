@@ -138,9 +138,9 @@ public sealed class LedLayout
         return new LedLayout(LayoutShape.Keys, width, height, leds);
     }
 
-    /// <summary>The layout used when nothing better is known: rings for fan hubs, strips for everything else.</summary>
+    /// <summary>The layout used when nothing better is known: rings for fan hubs and coolers, strips for everything else.</summary>
     public static LedLayout Default(DeviceKind kind, int count) =>
-        kind == DeviceKind.FanHub ? Ring(count) : Strip(count);
+        kind is DeviceKind.FanHub or DeviceKind.Cooler ? Ring(count) : Strip(count);
 }
 
 /// <summary>
@@ -274,6 +274,10 @@ public static class LightingCanvas
         DeviceKind.Memory => (0.62, 0.2, 0.12),
         DeviceKind.FanHub => (0.1, 0.3, 0.42),
         DeviceKind.LedStrip => (0.5, 0.05, 0.9),
+        DeviceKind.Cooler => (0.4, 0.26, 0.13),
+        DeviceKind.Mousepad => (0.9, 0.84, 0.2),
+        DeviceKind.Monitor => (0.75, 0.4, 0.4),
+        DeviceKind.Speaker => (0.75, 0.6, 0.2),
         _ => (0.75, 0.4, 0.2),
     };
 

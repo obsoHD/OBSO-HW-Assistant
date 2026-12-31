@@ -179,7 +179,8 @@ public partial class LightingPage
         int n = e.Kind switch
         {
             DeviceKind.Keyboard => 22, DeviceKind.Mouse => 3, DeviceKind.Headset => 2, DeviceKind.Gpu => 12,
-            DeviceKind.Motherboard => 8, DeviceKind.Memory => 8, DeviceKind.FanHub => 16, DeviceKind.LedStrip => 30, _ => 8,
+            DeviceKind.Motherboard => 8, DeviceKind.Memory => 8, DeviceKind.FanHub => 16, DeviceKind.LedStrip => 30,
+            DeviceKind.Cooler => 24, DeviceKind.Mousepad => 16, DeviceKind.Monitor => 24, DeviceKind.Speaker => 16, _ => 8,
         };
         return e.Kind == DeviceKind.FanHub ? [new("fan 1", n), new("fan 2", n), new("fan 3", n)] : [new("leds", n)];
     }
@@ -225,7 +226,8 @@ public partial class LightingPage
             var note = device is null ? StateNote(Module.StateOf(d, out _)) : null;
             _stageIndex[d.Entry.Id] = items.Count;
             items.Add(new StageItem(name, d.Entry.Kind, device is not null, geo, geo.Zones.Count > 0 && geo.Zones[0].Shape == LayoutShape.Keys ? keys : null,
-                preview.Points(twin), preview.PlacementOf(twin), note, [.. zones.Select(z => z.Name)]));
+                preview.Points(twin), preview.PlacementOf(twin), note, [.. zones.Select(z => z.Name)],
+                [.. zones.Select(z => Module.ConnectedTo(d.Entry, z.Name))]));
             _slots.Add(new StageSlot(twin, device, device is not null));
             shown.Add(d.Entry.Id);
             if (device is not null) lit++;

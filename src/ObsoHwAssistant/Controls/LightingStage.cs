@@ -20,8 +20,10 @@ namespace ObsoHwAssistant.Controls;
 /// <param name="Placement">Where the device sits on the canvas.</param>
 /// <param name="Note">Short state shown after the name ("off", "in use elsewhere"), or null.</param>
 /// <param name="ZoneNames">The zones' names, to tell a board's ARGB headers from its own LEDs in the PC scene.</param>
+/// <param name="Connected">What the user says is plugged into each zone, for the PC scene; null = work it out.</param>
 public sealed record StageItem(string Name, DeviceKind Kind, bool Lit, DeviceGeometry Geometry, KeyLayout? Keys,
-    LedPoint[][] Points, Placement Placement, string? Note = null, IReadOnlyList<string>? ZoneNames = null);
+    LedPoint[][] Points, Placement Placement, string? Note = null, IReadOnlyList<string>? ZoneNames = null,
+    IReadOnlyList<ConnectedPart?>? Connected = null);
 
 /// <summary>
 /// A live picture of lighting devices: silhouettes drawn once as vectors (chassis, key caps, fan

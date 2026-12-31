@@ -549,6 +549,20 @@ public sealed class LightingModule(AppController app) : AppModule(app)
         App.SaveSoon();
     }
 
+    static string ConnectedKey(DeviceEntry entry, string zone) => $"{entry.Id}/{zone}";
+
+    /// <summary>What the user said is plugged into a zone, or null to work it out.</summary>
+    public ConnectedPart? ConnectedTo(DeviceEntry entry, string zone) =>
+        App.Settings.Lighting.Connected.TryGetValue(ConnectedKey(entry, zone), out var s) ? ConnectedPart.Parse(s) : null;
+
+    /// <summary>Remembers what is plugged into a zone (UI thread); null goes back to working it out. Changes only the picture.</summary>
+    public void SetConnected(DeviceEntry entry, string zone, ConnectedPart? part)
+    {
+        var map = App.Settings.Lighting.Connected;
+        if (part is { } p) map[ConnectedKey(entry, zone)] = p.ToString(); else map.Remove(ConnectedKey(entry, zone));
+        App.SaveSoon();
+    }
+
     void OnDeviceFailed(ILightingDevice device, Exception e) =>
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {

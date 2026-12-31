@@ -231,7 +231,12 @@ and "Games and schedule" are tabs below them (research notes: [research/effects.
   decides where each zone and LED goes, as pure, tested functions. It is only a picture: effects still
   see the canvas positions, so it doesn't change what the hardware shows. What is plugged into a
   board's ARGB header can't be detected, so the first one is drawn as the CPU cooler and labelled with
-  the header's name. Pointing at a device card outlines its part; clicking a part opens its card. With
+  the header's name until the user picks what it is on the device's card (cooler, 1 to 12 fans, strip or
+  nothing; `lighting.connected`, picture only). The picture adapts to the PC: any number of any device
+  kind gets its own place. A second column of fans widens the case and further ones are seen edge-on,
+  graphics cards share the slots, monitors, speakers and unknown devices stand beside the case and widen
+  the picture. A new kind needs a `DeviceKind`, a `SceneSlot` with a place in `PcScene` and a shape in
+  `LightingStage.Scene`; a test fails if a kind has no place. Pointing at a device card outlines its part; clicking a part opens its card. With
   nothing detected it shows an example keyboard and fan. `Controls/LightingStage` draws the parts once
   as vectors and the light from one `WriteableBitmap`, filled by `LedRaster` (SDK): each LED's pixels
   and coverage are worked out when the layout or size changes, so a frame is a clear plus one pass,

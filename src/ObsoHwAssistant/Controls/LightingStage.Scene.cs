@@ -8,8 +8,9 @@ namespace ObsoHwAssistant.Controls;
 
 /// <summary>
 /// The "PC on a desk" picture: a case seen through its glass side with the parts where they normally
-/// sit, and the keyboard and mouse in front. Where everything goes comes from <see cref="PcScene"/>;
-/// this draws it. The parts are always there; only devices on the stage light up and get a label.
+/// sit, the keyboard and mouse in front and anything else beside it. Where everything goes comes from
+/// <see cref="PcScene"/>; this draws it. A cooler, memory, a graphics card and a fan are always there;
+/// only devices on the stage light up and get a label.
 /// </summary>
 public sealed partial class LightingStage
 {
@@ -76,8 +77,10 @@ public sealed partial class LightingStage
     void DrawScene(DrawingContext bg, DrawingContext fg, List<LedSprite> sprites, double w, double h, double ls, double dip)
     {
         const double pad = 6;
-        double k = Math.Max(0.05, Math.Min((w - 2 * pad) / PcScene.Width, (h - pad) / PcScene.Height));
-        double ox = (w - PcScene.Width * k) / 2, oy = Math.Max(0, (h - PcScene.Height * k) / 2);
+        var layout = PcScene.Arrange([.. _items.Select(i => new SceneDevice(i.Kind, i.Geometry, i.Keys, i.ZoneNames, i.Connected))]);
+        var zones = layout.Zones;
+        double k = Math.Max(0.05, Math.Min((w - 2 * pad) / layout.Width, (h - pad) / PcScene.Height));
+        double ox = (w - layout.Width * k) / 2, oy = Math.Max(0, (h - PcScene.Height * k) / 2);
         Point At(double x, double y) => new(ox + x * k, oy + y * k);
         Rect Box(SceneRect r) => new(At(r.X, r.Y), new Size(r.W * k, r.H * k));
 
@@ -86,86 +89,93 @@ public sealed partial class LightingStage
         bg.DrawRectangle(Desk, null, new Rect(0, horizon, w, Math.Max(0, h - horizon)));
         bg.DrawRectangle(DeskEdge, null, new Rect(0, horizon, w, 1));
 
-        var devices = _items.Select(i => new SceneDevice(i.Kind, i.Geometry, i.Keys, i.ZoneNames)).ToList();
-        var zones = PcScene.Arrange(devices);
-
         var toScene = new MatrixTransform(k, 0, 0, k, ox, oy);
         toScene.Freeze();
         bg.PushTransform(toScene);
-        DrawCase(bg, zones);
-        foreach (var z in zones) DrawDeskItem(bg, z);
+        DrawCase(bg, layout);
+        foreach (var z in zones.OrderBy(z => z.Slot == SceneSlot.Mousepad ? 0 : 1).DistinctBy(z => z.Device)) DrawDeskItem(bg, z); // mice lie on the pads
+        foreach (var z in zones)
+            if (z.Slot == SceneSlot.DeskStrip) bg.DrawRoundedRectangle(Slot, null, new Rect(z.Bounds.X - 2, z.Bounds.Y - 1, z.Bounds.W + 4, z.Bounds.H + 2), 3, 3);
         bg.Pop();
 
-        // LEDs: colours are laid out by the items' point counts, so a zone that doesn't match them
-        // keeps its (empty) sprites and every later LED stays in step.
-        var byZone = zones.ToDictionary(z => (z.Device, z.Zone));
+        // LEDs: colours are laid out by the items' point counts, so every LED gets exactly one sprite in that
+        // order (an empty one if it isn't drawn). Whatever shows a zone's average colour comes after them.
+        var byZone = zones.ToLookup(z => (z.Device, z.Zone));
         int start = 0;
         _ambient.Clear();
         var washes = new List<LedSprite>();
+        LedSprite Lamp(SceneSlot slot, SceneLed led)
+        {
+            if (led.W <= 0) return default;
+            bool caps = slot == SceneSlot.Keyboard, round = slot is SceneSlot.Fan or SceneSlot.Cooler or SceneSlot.Mouse or SceneSlot.Headset or SceneSlot.Speaker;
+            var c = At(led.X, led.Y);
+            double lw = Math.Max(caps ? 1.5 : 2, led.W * k), lh = Math.Max(caps ? 1.5 : 2, led.H * k);
+            double corner = Math.Min(lw, lh) / (round ? 2 : caps ? 4 : 2.2);
+            if (!led.Hidden) bg.DrawRoundedRectangle(caps ? SceneCap : SceneLed, null, new Rect(c.X - lw / 2, c.Y - lh / 2, lw, lh), corner, corner);
+            double glow = Math.Max(1.5, (caps ? 3.5 : 11) * k);
+            return new LedSprite((float)(c.X * ls), (float)(c.Y * ls), (float)(lw * ls), (float)(lh * ls), (float)(corner * ls), (float)(glow * ls));
+        }
         for (int i = 0; i < _items.Count; i++)
             for (int z = 0; z < _items[i].Points.Length; z++)
             {
-                int n = _items[i].Points[z].Length;
-                if (!byZone.TryGetValue((i, z), out var place) || place.Leds.Length != n)
+                int n = _items[i].Points[z].Length, done = 0;
+                foreach (var place in byZone[(i, z)])
                 {
-                    sprites.AddRange(Enumerable.Repeat(default(LedSprite), n));
-                    start += n;
-                    continue;
-                }
-                bool caps = place.Slot == SceneSlot.Keyboard, round = place.Slot is SceneSlot.Fan or SceneSlot.Cooler or SceneSlot.Mouse or SceneSlot.Headset;
-                for (int l = 0; l < n; l++)
-                {
-                    var led = place.Leds[l];
-                    if (led.W <= 0) { sprites.Add(default); continue; }
-                    var c = At(led.X, led.Y);
-                    double lw = Math.Max(caps ? 1.5 : 2, led.W * k), lh = Math.Max(caps ? 1.5 : 2, led.H * k);
-                    double corner = Math.Min(lw, lh) / (round ? 2 : caps ? 4 : 2.2);
-                    // A mouse's base light is under it: nothing to see there while it's off
-                    if (place.Slot != SceneSlot.Mouse || l < 2) bg.DrawRoundedRectangle(caps ? SceneCap : SceneLed, null, new Rect(c.X - lw / 2, c.Y - lh / 2, lw, lh), corner, corner);
-                    double glow = Math.Max(1.5, (caps ? 3.5 : 11) * k);
-                    sprites.Add(new LedSprite((float)(c.X * ls), (float)(c.Y * ls), (float)(lw * ls), (float)(lh * ls), (float)(corner * ls), (float)(glow * ls)));
-                }
-                // Light spilling onto the case, wall or desk around the zone
-                if (n > 0)
-                {
+                    int count = place.Leds.Length;
+                    if (count == 0 || place.First + count > n) continue;
+                    if (place.Echo)
+                        foreach (var led in place.Leds)
+                        {
+                            washes.Add(Lamp(place.Slot, led));
+                            _ambient.Add((start, n));
+                        }
+                    else
+                    {
+                        foreach (var led in place.Leds) sprites.Add(Lamp(place.Slot, led));
+                        done += count;
+                    }
+                    // Light spilling onto the case, wall or desk around the zone
                     var b = place.Bounds;
-                    bool desk = place.Slot is SceneSlot.Keyboard or SceneSlot.Mouse or SceneSlot.Headset or SceneSlot.DeskStrip;
-                    double spill = desk ? 34 : 95;
+                    bool desk = place.Slot is not (SceneSlot.Gpu or SceneSlot.Cooler or SceneSlot.Board or SceneSlot.Memory or SceneSlot.Fan or SceneSlot.FanEdge or SceneSlot.CaseStrip);
+                    double spill = place.Slot == SceneSlot.Monitor ? 60 : desk ? 34 : 95;
                     var c = At(b.MidX, b.MidY);
                     washes.Add(new LedSprite((float)(c.X * ls), (float)(c.Y * ls), (float)(b.W * k * ls), (float)(b.H * k * ls), (float)(Math.Min(b.W, b.H) * k * ls / 3), (float)(spill * k * ls), Ambient: true));
-                    _ambient.Add((start, n));
+                    _ambient.Add((start + place.First, count));
                     if (!desk)
                     {
                         // ... and its reflection on the desk in front of the case
                         var f = At(b.MidX, 500);
                         washes.Add(new LedSprite((float)(f.X * ls), (float)(f.Y * ls), (float)(30 * k * ls), (float)(2 * k * ls), 1, (float)(80 * k * ls), Ambient: true));
-                        _ambient.Add((start, n));
+                        _ambient.Add((start + place.First, count));
                     }
                 }
+                sprites.AddRange(Enumerable.Repeat(default(LedSprite), n - done)); // nothing connected, or a layout that doesn't match
                 start += n;
             }
         sprites.AddRange(washes);
 
         fg.PushTransform(toScene);
-        DrawGlass(fg);
+        DrawGlass(fg, layout.Case);
         fg.Pop();
 
         _places.Clear();
         foreach (var z in zones)
         {
-            var r = Box(z.Slot == SceneSlot.Gpu ? PcScene.Gpu : z.Slot == SceneSlot.Board ? PcScene.IoCover : z.Bounds);
+            var r = Box(z.Body);
             r.Inflate(5, 5);
-            _places.Add((z.Device, r));
+            if (!_places.Contains((z.Device, r))) _places.Add((z.Device, r));
         }
-        if (ShowNames) DrawLabels(fg, zones, At, w, h, dip);
+        // The smallest first, so a mouse is found before the pad it lies on
+        _places.Sort((a, b) => (a.Rect.Width * a.Rect.Height).CompareTo(b.Rect.Width * b.Rect.Height));
+        if (ShowNames) DrawLabels(fg, layout, At, w, h, dip);
     }
 
     // ── Parts, in scene units ──
 
-    static void DrawCase(DrawingContext dc, IReadOnlyList<SceneZone> zones)
+    static void DrawCase(DrawingContext dc, SceneLayout layout)
     {
-        var c = PcScene.Case;
-        dc.DrawEllipse(Shadow, null, new Point(c.MidX, 492), 330, 34);
+        var (c, zones) = (layout.Case, layout.Zones);
+        dc.DrawEllipse(Shadow, null, new Point(c.MidX, 492), c.W * 0.66, 34);
         dc.DrawRoundedRectangle(MetalDark, null, new Rect(c.X + 34, c.Bottom - 2, 60, 16), 4, 4);
         dc.DrawRoundedRectangle(MetalDark, null, new Rect(c.Right - 94, c.Bottom - 2, 60, 16), 4, 4);
         dc.DrawRoundedRectangle(Shell, ShellEdge, new Rect(c.X, c.Y, c.W, c.H), 12, 12);
@@ -173,7 +183,7 @@ public sealed partial class LightingStage
 
         // Power supply cover along the bottom
         dc.DrawRectangle(MetalDark, PartEdge, new Rect(c.X + 11, 398, c.W - 22, 67));
-        for (int i = 0; i < 9; i++) dc.DrawRoundedRectangle(Slot, null, new Rect(620 + i * 11, 412, 5, 38), 2.5, 2.5);
+        for (int i = 0; i < 9; i++) dc.DrawRoundedRectangle(Slot, null, new Rect(c.Right - 130 + i * 11, 412, 5, 38), 2.5, 2.5);
 
         var b = PcScene.Board;
         dc.DrawRoundedRectangle(Pcb, Faint, new Rect(b.X, b.Y, b.W, b.H), 4, 4);
@@ -186,21 +196,30 @@ public sealed partial class LightingStage
         dc.DrawRoundedRectangle(MetalDark, PartEdge, new Rect(478, 350, 82, 30), 4, 4);  // chipset
         dc.DrawRoundedRectangle(Slot, Faint, new Rect(300, 358, 160, 8), 2, 2);          // free slot
 
+        // Memory: the sticks that light up, or two dark ones in four slots
+        var sticks = zones.Where(z => z.Slot == SceneSlot.Memory).Select(z => z.Bounds).ToList();
         var m = PcScene.Memory;
-        for (int i = 0; i < 4; i++)
-        {
-            double x = m.X + i * (m.W / 4);
-            dc.DrawRoundedRectangle(i % 2 == 1 ? Metal : Slot, i % 2 == 1 ? PartEdge : Faint, new Rect(x + 1.5, m.Y, m.W / 4 - 3, m.H), 2, 2);
-        }
+        if (sticks.Count == 0)
+            for (int i = 0; i < 4; i++)
+            {
+                double x = m.X + i * (m.W / 4);
+                dc.DrawRoundedRectangle(i % 2 == 1 ? Metal : Slot, i % 2 == 1 ? PartEdge : Faint, new Rect(x + 1.5, m.Y, m.W / 4 - 3, m.H), 2, 2);
+            }
+        foreach (var t in sticks) dc.DrawRoundedRectangle(Metal, PartEdge, new Rect(t.X, t.Y, t.W, t.H), 2, 2);
 
         DrawFan(dc, PcScene.Cooler, square: false);
 
-        var g = PcScene.Gpu;
-        dc.DrawRoundedRectangle(Metal, PartEdge, new Rect(g.X, g.Y, g.W, g.H), 7, 7);
-        dc.DrawRectangle(MetalDark, null, new Rect(g.X + 1, g.Y + 32, g.W - 2, 9));
-        for (int i = 0; i < 26; i++) dc.DrawLine(Fins, new Point(g.X + 20 + i * 11, g.Y + 47), new Point(g.X + 14 + i * 11, g.Bottom - 7));
-        dc.DrawRectangle(Slot, null, new Rect(g.X - 6, g.Y - 6, 6, g.H + 14)); // bracket
-        dc.DrawRoundedRectangle(Slot, PartEdge, new Rect(g.X + 16, g.Y + 12, 62, 15), 3, 3);
+        var cards = zones.Where(z => z.Slot == SceneSlot.Gpu).Select(z => z.Body).Distinct().ToList();
+        if (cards.Count == 0) cards.Add(PcScene.Gpu);
+        foreach (var g in cards)
+        {
+            double t = g.H / PcScene.Gpu.H;
+            dc.DrawRoundedRectangle(Metal, PartEdge, new Rect(g.X, g.Y, g.W, g.H), 7 * t, 7 * t);
+            dc.DrawRectangle(MetalDark, null, new Rect(g.X + 1, g.Y + 32 * t, g.W - 2, 9 * t));
+            for (int i = 0; i < 26; i++) dc.DrawLine(Fins, new Point(g.X + 20 + i * 11, g.Y + 47 * t), new Point(g.X + 14 + i * 11, g.Bottom - 7 * t));
+            dc.DrawRectangle(Slot, null, new Rect(g.X - 6, g.Y - 6 * t, 6, g.H + 14 * t)); // bracket
+            dc.DrawRoundedRectangle(Slot, PartEdge, new Rect(g.X + 16, g.Y + 12 * t, 62, 15 * t), 3 * t, 3 * t);
+        }
 
         foreach (var z in zones)
             switch (z.Slot)
@@ -250,7 +269,7 @@ public sealed partial class LightingStage
 
     static void DrawDeskItem(DrawingContext dc, SceneZone z)
     {
-        var b = z.Bounds;
+        var b = z.Body;
         switch (z.Slot)
         {
             case SceneSlot.Keyboard:
@@ -286,9 +305,33 @@ public sealed partial class LightingStage
                     dc.DrawRoundedRectangle(Metal, PartEdge, new Rect(x - 11, b.Y + b.H * 0.48, 22, b.H * 0.48), 9, 9);
                 break;
             }
-            case SceneSlot.DeskStrip:
-                dc.DrawRoundedRectangle(Slot, null, new Rect(b.X - 2, b.Y - 1, b.W + 4, b.H + 2), 3, 3);
+            case SceneSlot.Mousepad:
+                dc.DrawRoundedRectangle(KeyboardFront, null, new Rect(b.X, b.Y + 3, b.W, b.H), 9, 9);
+                dc.DrawRoundedRectangle(MetalDark, PartEdge, new Rect(b.X, b.Y, b.W, b.H), 9, 9);
                 break;
+            case SceneSlot.Monitor:
+            {
+                double screen = b.H * 0.86;
+                dc.DrawEllipse(Shadow, null, new Point(b.MidX, b.Bottom), b.W * 0.4, 12);
+                dc.DrawRectangle(MetalDark, PartEdge, new Rect(b.MidX - 9, b.Y + screen - 4, 18, b.H - screen + 2));
+                dc.DrawRoundedRectangle(Metal, PartEdge, new Rect(b.MidX - 42, b.Bottom - 6, 84, 7), 3, 3);
+                dc.DrawRoundedRectangle(Shell, ShellEdge, new Rect(b.X, b.Y, b.W, screen), 5, 5);
+                dc.DrawRectangle(Inside, null, new Rect(b.X + 5, b.Y + 5, b.W - 10, screen - 12));
+                break;
+            }
+            case SceneSlot.Speaker:
+            {
+                double w = b.W * PcScene.SpeakerWidth, d = w * 0.8;
+                foreach (double x in new[] { b.X, b.Right - w })
+                {
+                    dc.DrawEllipse(Shadow, null, new Point(x + w / 2, b.Bottom), w * 0.7, 9);
+                    dc.DrawRoundedRectangle(Shell, PartEdge, new Rect(x, b.Y, w, b.H), 5, 5);
+                    dc.DrawEllipse(FanHole, PartEdge, new Point(x + w / 2, b.Bottom - d / 2 - w * 0.12), d / 2, d / 2);
+                    dc.DrawEllipse(MetalDark, PartEdge, new Point(x + w / 2, b.Bottom - d / 2 - w * 0.12), d * 0.2, d * 0.2);
+                    dc.DrawEllipse(FanHole, PartEdge, new Point(x + w / 2, b.Y + b.H * 0.24), w * 0.17, w * 0.17);
+                }
+                break;
+            }
             case SceneSlot.Shelf:
                 dc.DrawEllipse(Shadow, null, new Point(b.MidX, b.Bottom), b.W * 0.7, 9);
                 dc.DrawRoundedRectangle(MetalDark, PartEdge, new Rect(b.X, b.Y, b.W, b.H), 5, 5);
@@ -296,9 +339,8 @@ public sealed partial class LightingStage
         }
     }
 
-    static void DrawGlass(DrawingContext dc)
+    static void DrawGlass(DrawingContext dc, SceneRect c)
     {
-        var c = PcScene.Case;
         var inner = new Rect(c.X + 11, c.Y + 7, c.W - 22, c.H - 16);
         dc.PushClip(new RectangleGeometry(inner, 6, 6));
         foreach (var (x, width) in new[] { (430.0, 70.0), (520.0, 22.0) })
@@ -341,42 +383,62 @@ public sealed partial class LightingStage
 
     // ── Labels, in DIPs ──
 
-    void DrawLabels(DrawingContext dc, IReadOnlyList<SceneZone> zones, Func<double, double, Point> at, double w, double h, double dip)
+    void DrawLabels(DrawingContext dc, SceneLayout layout, Func<double, double, Point> at, double w, double h, double dip)
     {
+        var zones = layout.Zones;
         FormattedText Text(string s, bool title, bool lit, double max, TextAlignment align, int lines = 1) =>
             new(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, title ? FaceBold : Face, title ? 12 : 11, title ? lit ? LabelTitle : NameOff : NameOff, dip)
             { MaxTextWidth = Math.Max(20, max), MaxLineCount = lines, Trimming = TextTrimming.CharacterEllipsis, TextAlignment = align };
 
-        // On the desk: the name under the device
-        foreach (var z in zones.Where(z => z.Zone == 0 && z.Slot is SceneSlot.Keyboard or SceneSlot.Mouse or SceneSlot.Headset or SceneSlot.Shelf))
+        // On the desk: the name under the device; one row in front of the case, one beside it
+        bool Beside(SceneZone z) => z.Slot is SceneSlot.Monitor or SceneSlot.Speaker or SceneSlot.Shelf;
+        double fromLeft = at(layout.Case.Right, 0).X + 8;
+        foreach (bool beside in new[] { false, true })
         {
-            var item = _items[z.Device];
-            var name = Text(item.Note is null ? item.Name : $"{item.Name} · {item.Note}", true, item.Lit, z.Slot == SceneSlot.Keyboard ? 420 : 170, TextAlignment.Center);
-            var p = at(z.Bounds.MidX, z.Bounds.Bottom + 17);
-            double y = Math.Min(p.Y, h - name.Height - 2);
-            dc.DrawText(name, new Point(Math.Clamp(p.X - name.MaxTextWidth / 2, 0, Math.Max(0, w - name.MaxTextWidth)), y));
+            var row = zones.Where(z => beside ? Beside(z) : z.Slot is SceneSlot.Keyboard or SceneSlot.Mouse or SceneSlot.Mousepad or SceneSlot.Headset)
+                .DistinctBy(z => z.Device).OrderBy(z => z.Body.MidX).ToList();
+            // A mouse and the pad it lies on share one place: name the mouse
+            row.RemoveAll(p => p.Slot == SceneSlot.Mousepad && row.Any(m => m.Slot == SceneSlot.Mouse && Math.Abs(m.Body.MidX - p.Body.MidX) < 1));
+            if (row.Count == 0) continue;
+            const double apart = 10;
+            double left = beside ? fromLeft : 0, share = (w - left - apart * (row.Count - 1)) / row.Count;
+            var names = row.Select(z =>
+            {
+                var item = _items[z.Device];
+                double wide = z.Slot == SceneSlot.Keyboard && row.Count(o => o.Slot == SceneSlot.Keyboard) == 1 ? 420 : 170;
+                double room = row.Count <= 3 && !beside ? Math.Min(wide, w / 2) : Math.Min(wide, share);
+                var text = Text(item.Note is null ? item.Name : $"{item.Name} · {item.Note}", true, item.Lit, room, TextAlignment.Left);
+                return (Text: text, At: at(z.Body.MidX, z.Body.Bottom + 17));
+            }).ToList();
+            // Centred under the devices, then pushed apart where they would overlap
+            var x = new double[names.Count];
+            double free = left;
+            for (int i = 0; i < x.Length; i++) { x[i] = Math.Max(free, names[i].At.X - names[i].Text.Width / 2); free = x[i] + names[i].Text.Width + apart; }
+            double limit = w;
+            for (int i = x.Length - 1; i >= 0; i--) { x[i] = Math.Max(0, Math.Min(x[i], limit - names[i].Text.Width)); limit = x[i] - apart; }
+            double y = Math.Min(names.Max(n => n.At.Y), h - names.Max(n => n.Text.Height) - 2);
+            for (int i = 0; i < x.Length; i++) dc.DrawText(names[i].Text, new Point(x[i], y));
         }
 
-        // In the case: beside it, with a line to the part
-        double caseLeft = at(PcScene.Case.X, 0).X, caseRight = at(PcScene.Case.Right, 0).X;
-        double room = Math.Min(230, caseLeft - 34);
-        if (room < 84) return;
-        var labels = zones.GroupBy(z => (z.Device, Part: PartOf(z.Slot))).Where(g => g.Key.Part.Length > 0).Select(g =>
+        // In the case: beside it, with a line to the part. A side without room for them goes without
+        double caseLeft = at(layout.Case.X, 0).X, caseRight = at(layout.Case.Right, 0).X;
+        var labels = zones.GroupBy(z => (z.Device, Part: PartOf(z.Slot), Header: _items[z.Device].Kind == DeviceKind.Motherboard && z.Slot != SceneSlot.Board ? z.Zone : -1))
+            .Where(g => g.Key.Part.Length > 0).Select(g =>
         {
             var item = _items[g.Key.Device];
             var first = g.First();
             bool right = first.Slot is SceneSlot.Fan or SceneSlot.FanEdge;
             int n = g.Count();
             string title = right && n > 1 ? $"{n} fans" : g.Key.Part;
-            // A header only tells that something is plugged in, so name the header rather than claim a cooler model
-            string sub = first.Slot is SceneSlot.Cooler or SceneSlot.CaseStrip && item.ZoneNames is { } names ? names[first.Zone] : item.Name;
+            // A header only tells that something is plugged in, so name the header rather than claim a model
+            string sub = g.Key.Header >= 0 && item.ZoneNames is { } names ? names[first.Zone] : item.Name;
             if (item.Note is { } note) sub = $"{sub}, {note}";
             var target = first.Slot switch
             {
-                SceneSlot.Gpu => at(PcScene.Gpu.X + 10, PcScene.Gpu.Y + 52),
+                SceneSlot.Gpu => at(first.Body.X + 10, first.Body.Y + first.Body.H * 0.7),
                 SceneSlot.Board => at(PcScene.IoCover.X + 8, PcScene.IoCover.Y + 16),
                 SceneSlot.Cooler => at(PcScene.Cooler.X + 6, PcScene.Cooler.MidY),
-                SceneSlot.Memory => at(PcScene.Memory.X + 4, PcScene.Memory.Bottom - 8),
+                SceneSlot.Memory => at(first.Bounds.X + 2, first.Bounds.Bottom - 8),
                 SceneSlot.Fan => at(first.Bounds.Right - 6, first.Bounds.MidY),
                 SceneSlot.FanEdge => at(first.Bounds.Right, first.Bounds.MidY),
                 _ => at(first.Bounds.X + 4, first.Bounds.MidY),
@@ -384,15 +446,19 @@ public sealed partial class LightingStage
             return (Right: right, Target: target, item.Lit, Title: title, Sub: sub);
         }).OrderBy(l => l.Target.Y).ToList();
 
+        bool shared = zones.Any(Beside);
         foreach (bool right in new[] { false, true })
         {
-            double floor = 6;
+            double room = Math.Min(230, (right ? w - caseRight : caseLeft) - 34);
+            if (room < 84) continue;
+            double floor = 6, bottom = at(0, right && shared ? 330 : 520).Y;
             foreach (var l in labels.Where(l => l.Right == right))
             {
                 var align = right ? TextAlignment.Left : TextAlignment.Right;
                 var title = Text(l.Title, true, l.Lit, room, align);
                 var sub = Text(l.Sub, false, l.Lit, room, align, lines: 2);
                 double y = Math.Max(floor, l.Target.Y - title.Height / 2);
+                if (y + title.Height + sub.Height > bottom) break; // the device cards still name them all
                 double x = right ? caseRight + 26 : caseLeft - 26 - room;
                 dc.DrawText(title, new Point(x, y));
                 dc.DrawText(sub, new Point(x, y + title.Height + 1));

@@ -449,6 +449,48 @@ public partial class LightingPage : UserControl
         };
     }
 
+    /// <summary>
+    /// For zones that light whatever is plugged into them (ARGB headers, strip adapters): what that is,
+    /// which the hardware can't tell, so the picture shows the right part. Null for other devices.
+    /// </summary>
+    Grid? ConnectedRows(FoundDevice d)
+    {
+        var zones = Module.OpenDevice(d)?.Zones.Where(z => PcScene.CanChoose(d.Entry.Kind, z.Name)).ToList();
+        if (zones is not { Count: > 0 }) return null;
+        var grid = new Grid { Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var choices = new List<(string Text, ConnectedPart? Part)> { ("Not sure (best guess)", null), ("CPU cooler", new(ConnectedKind.Cooler)) };
+        for (int n = 1; n <= ConnectedPart.MaxFans; n++) choices.Add((n == 1 ? "1 fan" : $"{n} fans", new(ConnectedKind.Fans, n)));
+        choices.Add(("Light strip", new(ConnectedKind.Strip)));
+        choices.Add(("Nothing", new(ConnectedKind.Nothing)));
+        foreach (var zone in zones)
+        {
+            var now = Module.ConnectedTo(d.Entry, zone.Name);
+            var pick = new ComboBox
+            {
+                Width = 190, Margin = new Thickness(0, 0, 0, 4), ItemsSource = choices.Select(c => c.Text).ToList(),
+                SelectedIndex = Math.Max(0, choices.FindIndex(c => c.Part == now)),
+                ToolTip = "What is plugged in here, so the picture shows the right part. It doesn't change the lights.",
+            };
+            System.Windows.Automation.AutomationProperties.SetName(pick, $"Connected to {zone.Name}");
+            pick.SelectionChanged += (_, _) =>
+            {
+                if (pick.SelectedIndex < 0) return;
+                Module.SetConnected(d.Entry, zone.Name, choices[pick.SelectedIndex].Part);
+                BuildStage();
+            };
+            var label = new TextBlock { Text = $"Connected to {zone.Name}", Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 4) };
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(label, grid.RowDefinitions.Count - 1);
+            Grid.SetRow(pick, grid.RowDefinitions.Count - 1);
+            Grid.SetColumn(pick, 1);
+            grid.Children.Add(label);
+            grid.Children.Add(pick);
+        }
+        return grid;
+    }
+
     void OnDevicesChanged() => Dispatcher.BeginInvoke(() => { BuildDevices(); BuildStage(); });
 
     Border EmptyState(string title, string text) => new()
@@ -526,6 +568,10 @@ public partial class LightingPage : UserControl
         DeviceKind.Memory => ("Memory", "\uE964"),
         DeviceKind.FanHub => ("Fans", "\uE9CA"),
         DeviceKind.LedStrip => ("Light strip", "\uE781"),
+        DeviceKind.Cooler => ("CPU cooler", "\uE9CA"),
+        DeviceKind.Mousepad => ("Mousepad", "\uE962"),
+        DeviceKind.Monitor => ("Monitor", "\uE7F4"),
+        DeviceKind.Speaker => ("Speakers", "\uE7F5"),
         _ => ("Other", "\uE772"),
     };
 
@@ -672,6 +718,7 @@ public partial class LightingPage : UserControl
                 if (Module.IsEnabled(d)) text.Children.Add(BrightnessSlider(d));
             }
             if (KeyLayoutRow(d) is { } keys) text.Children.Add(keys);
+            if (ConnectedRows(d) is { } connected) text.Children.Add(connected);
             var icon = new TextBlock
             {
                 Text = kind.Glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 22, Width = 30,
