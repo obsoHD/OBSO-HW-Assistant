@@ -181,6 +181,10 @@ public static partial class ThemeFile
         ["gpu"] = [DeviceKind.Gpu],
         ["memory"] = [DeviceKind.Memory],
         ["strips"] = [DeviceKind.LedStrip],
+        ["cooler"] = [DeviceKind.Cooler],
+        ["mousepad"] = [DeviceKind.Mousepad],
+        ["monitor"] = [DeviceKind.Monitor],
+        ["speakers"] = [DeviceKind.Speaker],
     };
 
     public static readonly IReadOnlyList<string> Categories = ["signature", "nature", "ambient", "party", "neon", "seasonal", "sensor"];

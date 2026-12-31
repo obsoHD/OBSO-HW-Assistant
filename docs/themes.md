@@ -49,7 +49,7 @@ A theme can give each kind of device its own look. Each part may set `palette`, 
 `brightness`, `intensity` and `direction`; anything it leaves out comes from the theme. Devices without a part use
 the theme itself.
 
-Parts: `keyboard`, `mouse`, `headset`, `fans`, `motherboard`, `gpu`, `memory`, `strips`.
+Parts: `keyboard`, `mouse`, `headset`, `fans`, `motherboard`, `gpu`, `memory`, `strips`, `cooler`, `mousepad`, `monitor`, `speakers`.
 
 ```json
 {
