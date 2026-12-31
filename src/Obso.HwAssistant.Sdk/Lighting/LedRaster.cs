@@ -10,7 +10,8 @@ namespace Obso.HwAssistant.Sdk.Lighting;
 /// <param name="Height">Lit body height in pixels.</param>
 /// <param name="Corner">Corner radius in pixels.</param>
 /// <param name="Glow">How far the halo reaches beyond the body, in pixels.</param>
-public readonly record struct LedSprite(float X, float Y, float Width, float Height, float Corner, float Glow);
+/// <param name="Ambient">Only a faint wash of light (on a wall or desk), without a lit body.</param>
+public readonly record struct LedSprite(float X, float Y, float Width, float Height, float Corner, float Glow, bool Ambient = false);
 
 /// <summary>
 /// Turns LED colours into pixels for an on-screen preview: premultiplied BGRA (WPF's Pbgra32), light
@@ -22,6 +23,7 @@ public sealed class LedRaster
 {
     const double BodyLevel = 0.92; // a lit cap is slightly darker than its LED, like real keycaps
     const double GlowLevel = 0.34;
+    const double AmbientLevel = 0.2;
 
     readonly int[] _start;  // per LED: first entry; _start[n] = end
     readonly int[] _offset; // pixel index
@@ -56,7 +58,7 @@ public sealed class LedRaster
                     double d = outside + Math.Min(Math.Max(qx, qy), 0) - r;
                     double body = Math.Clamp(0.5 - d, 0, 1);
                     double halo = glow > 0 && d > 0 && d < glow ? (1 - d / glow) * (1 - d / glow) : 0;
-                    double c = body * BodyLevel + (1 - body) * halo * GlowLevel;
+                    double c = s.Ambient ? (d <= 0 ? 1 : halo) * AmbientLevel : body * BodyLevel + (1 - body) * halo * GlowLevel;
                     byte b = (byte)Math.Round(Math.Clamp(c, 0, 1) * 255);
                     if (b == 0) continue;
                     offsets.Add(y * width + x);

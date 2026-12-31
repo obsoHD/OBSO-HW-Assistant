@@ -223,12 +223,16 @@ calibration pass is below ([Key calibration](#key-calibration)).
 
 ### Stage and effect gallery
 
-The top of the Lighting page (research notes: [research/effects.md](research/effects.md), section D):
+The lights switch and the stage stay in view at the top of the Lighting page; Themes, Effects, Devices
+and "Games and schedule" are tabs below them (research notes: [research/effects.md](research/effects.md), section D):
 
-- **Stage.** A picture of the user's devices where the engine places them on the canvas: key caps
-  from the key-geometry file (with legends when there is room), fan rings, strips, a mouse shell.
-  Detected devices that OBSO doesn't light are dim dashed outlines with their state; with nothing
-  detected it shows an example keyboard and fan. `Controls/LightingStage` draws the silhouettes once
+- **Stage.** A picture of a PC on a desk: a case seen through its glass side with the cooler, memory,
+  graphics card and fans where they normally sit, and the keyboard and mouse in front. `PcScene` (SDK)
+  decides where each zone and LED goes, as pure, tested functions. It is only a picture: effects still
+  see the canvas positions, so it doesn't change what the hardware shows. What is plugged into a
+  board's ARGB header can't be detected, so the first one is drawn as the CPU cooler and labelled with
+  the header's name. Pointing at a device card outlines its part; clicking a part opens its card. With
+  nothing detected it shows an example keyboard and fan. `Controls/LightingStage` draws the parts once
   as vectors and the light from one `WriteableBitmap`, filled by `LedRaster` (SDK): each LED's pixels
   and coverage are worked out when the layout or size changes, so a frame is a clear plus one pass,
   without allocating, and is skipped when the colours didn't change (still themes cost nothing).
@@ -236,8 +240,8 @@ The top of the Lighting page (research notes: [research/effects.md](research/eff
   copied (under a per-device lock, no allocation) into a buffer that `CopyFrame` reads, so the stage
   shows exactly what was sent, including brightness, dimming and lights-off. The page turns the
   mirror on only while it is shown.
-- **Previews** (pointing at or focusing an effect card, or using the controls of an effect not yet
-  applied) are drawn by `StagePreview` (SDK): a `LightingEngine` with `Manual = true` (no thread)
+- **Previews.** Clicking a theme or an effect only shows it on the stage; Apply sends it to the devices
+  and Cancel drops it. They are drawn by `StagePreview` (SDK): a `LightingEngine` with `Manual = true` (no thread)
   painting virtual twins of the stage's devices, so layers, masks and canvas positions behave exactly
   as on the hardware, and nothing is ever sent to a device. A "PREVIEW" pill says so. When no device
   is lit, the stage simulates the active theme the same way ("SIMULATED").
@@ -245,7 +249,7 @@ The top of the Lighting page (research notes: [research/effects.md](research/eff
   visible and the window not minimised; the stage is redrawn at most 30 times a second, the one
   animated card thumbnail 20. Measured in Release on the development PC (harness outside the repo):
   a stage frame with 5 devices and 260 LEDs (preview render, raster and bitmap copy) takes about
-  0.2 ms; `LedRaster` alone at 900 × 260 pixels about 0.5 ms with every LED lit
+  0.2 ms before the PC scene and 0.96 ms with it; `LedRaster` alone at 900 × 260 pixels about 0.5 ms with every LED lit
   (`EffectGalleryTests`). Even with WPF's own composition on top, that is well under 1 % of the CPU.
   Allocation tests measure with `Allocations.Measure` (best of three runs): a collection started by
   another test can make the per-thread counter jump by a few KB although nothing was allocated.

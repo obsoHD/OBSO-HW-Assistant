@@ -19,8 +19,9 @@ namespace ObsoHwAssistant.Controls;
 /// <param name="Points">Canvas positions per zone, as effects see them.</param>
 /// <param name="Placement">Where the device sits on the canvas.</param>
 /// <param name="Note">Short state shown after the name ("off", "in use elsewhere"), or null.</param>
+/// <param name="ZoneNames">The zones' names, to tell a board's ARGB headers from its own LEDs in the PC scene.</param>
 public sealed record StageItem(string Name, DeviceKind Kind, bool Lit, DeviceGeometry Geometry, KeyLayout? Keys,
-    LedPoint[][] Points, Placement Placement, string? Note = null);
+    LedPoint[][] Points, Placement Placement, string? Note = null, IReadOnlyList<string>? ZoneNames = null);
 
 /// <summary>
 /// A live picture of lighting devices: silhouettes drawn once as vectors (chassis, key caps, fan
@@ -29,7 +30,7 @@ public sealed record StageItem(string Name, DeviceKind Kind, bool Lit, DeviceGeo
 /// the colours didn't change. No WPF element per LED, nothing allocated per frame. The owner decides
 /// when to draw (and stops when the page is hidden).
 /// </summary>
-public sealed class LightingStage : FrameworkElement
+public sealed partial class LightingStage : FrameworkElement
 {
     static readonly Brush ChassisFill = Frozen(Color.FromRgb(0x19, 0x19, 0x18));
     static readonly Brush CapFill = Frozen(Color.FromRgb(0x25, 0x25, 0x23));
@@ -48,6 +49,8 @@ public sealed class LightingStage : FrameworkElement
     int[][] _zoneStart = []; // [item][zone] → index into _colors
     Rgb[] _colors = [];
     Rgb[] _shown = [];
+    Rgb[] _drawn = []; // the LEDs, then one average colour per ambient sprite
+    readonly List<(int Start, int Count)> _ambient = []; // the LEDs each ambient sprite averages
     bool _dirty = true;
     LedRaster? _raster;
     WriteableBitmap? _bitmap;
@@ -114,7 +117,7 @@ public sealed class LightingStage : FrameworkElement
         if (!_dirty && MemoryMarshal.AsBytes(_colors.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(_shown.AsSpan()))) return;
         _dirty = false;
         _colors.CopyTo(_shown, 0);
-        _raster.Draw(_colors, _pixels);
+        _raster.Draw(WithAmbient(), _pixels);
         _bitmap.Lock();
         try
         {
@@ -125,6 +128,21 @@ public sealed class LightingStage : FrameworkElement
             _bitmap.AddDirtyRect(new Int32Rect(0, 0, w, h));
         }
         finally { _bitmap.Unlock(); }
+    }
+
+    /// <summary>The LED colours, followed by the average colour of each zone that spills light into the scene.</summary>
+    ReadOnlySpan<Rgb> WithAmbient()
+    {
+        if (_ambient.Count == 0) return _colors;
+        _colors.CopyTo(_drawn, 0);
+        for (int a = 0; a < _ambient.Count; a++)
+        {
+            var (start, count) = _ambient[a];
+            int r = 0, g = 0, b = 0;
+            foreach (var c in _colors.AsSpan(start, count)) { r += c.R; g += c.G; b += c.B; }
+            _drawn[_colors.Length + a] = new Rgb((byte)(r / count), (byte)(g / count), (byte)(b / count));
+        }
+        return _drawn;
     }
 
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
@@ -139,6 +157,7 @@ public sealed class LightingStage : FrameworkElement
         if (_below is not null) dc.DrawDrawing(_below);
         if (_bitmap is not null) dc.DrawImage(_bitmap, new Rect(0, 0, ActualWidth, ActualHeight));
         if (_above is not null) dc.DrawDrawing(_above);
+        DrawHighlight(dc);
     }
 
     /// <summary>Canvas → DIP transform for the current items and size.</summary>
@@ -162,7 +181,7 @@ public sealed class LightingStage : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         if (w < 4 || h < 4 || _items.Count == 0)
         {
-            _raster = null; _bitmap = null; _below = _above = null; _hits = [];
+            _raster = null; _bitmap = null; _below = _above = null; _hits = []; _ambient.Clear(); _places.Clear();
             InvalidateVisual();
             return;
         }
@@ -195,7 +214,13 @@ public sealed class LightingStage : FrameworkElement
         _hits = [];
         using (var bg = below.Open())
         using (var fg = above.Open())
-            for (int i = 0; i < _items.Count; i++) DrawItem(i, _items[i], fit, bg, fg, sprites, ls, dip);
+            if (_scene) DrawScene(bg, fg, sprites, w, h, ls, dip);
+            else
+            {
+                _ambient.Clear();
+                _places.Clear();
+                for (int i = 0; i < _items.Count; i++) DrawItem(i, _items[i], fit, bg, fg, sprites, ls, dip);
+            }
         below.Freeze();
         above.Freeze();
         _below = below;
@@ -203,6 +228,7 @@ public sealed class LightingStage : FrameworkElement
 
         int pw = Math.Max(1, (int)Math.Ceiling(w * ls)), ph = Math.Max(1, (int)Math.Ceiling(h * ls));
         _raster = new LedRaster(pw, ph, sprites);
+        _drawn = new Rgb[_colors.Length + _ambient.Count];
         _pixels = new int[pw * ph];
         _bitmap = new WriteableBitmap(pw, ph, 96 * ls, 96 * ls, PixelFormats.Pbgra32, null);
         InvalidateVisual();

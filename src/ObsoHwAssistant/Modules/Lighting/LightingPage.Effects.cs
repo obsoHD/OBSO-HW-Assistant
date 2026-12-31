@@ -33,7 +33,7 @@ public partial class LightingPage
         public ToggleButton Star { get; } = star;
     }
 
-    enum StageMode { None, Live, Preview, Simulated }
+    enum StageMode { None, Live, Dark, Preview, Simulated }
 
     const double StageInterval = 1 / 30.0;
     const double ThumbInterval = 1 / 20.0;
@@ -55,13 +55,12 @@ public partial class LightingPage
     Window? _window;
     EffectInfo _selected = EffectGallery.All[0];
     string _filter = "all";
-    CardView? _hovered; // pointer or keyboard focus: previewed on the stage, thumbnail animates
-    bool _controlsActive;
+    CardView? _hovered; // pointer or keyboard focus: its thumbnail animates
+    object? _pick; // clicked but not applied yet, so only on the picture: a LightingTheme or the selected EffectInfo
+    readonly Dictionary<string, int> _stageIndex = new(StringComparer.Ordinal); // device entry id → stage item
     int _knobVersion;
-    object? _stageTheme; // what _stagePreview was given last: a theme, or the EffectInfo previewed (at _stageVersion)
-    int _stageVersion;
+    object? _stageTheme; // the theme _stagePreview was given last
     StageMode _mode = StageMode.None;
-    EffectInfo? _pillEffect;
     double _lastStage = double.NegativeInfinity, _lastThumb = double.NegativeInfinity;
     LightingTheme? _thumbTheme;
     object? _thumbRigTheme;
@@ -86,12 +85,9 @@ public partial class LightingPage
         ApplyFilter();
 
         Palette.Changed += () => KnobsChanged();
-        ControlsPanel.MouseEnter += (_, _) => _controlsActive = true;
-        ControlsPanel.MouseLeave += (_, _) => _controlsActive = ControlsPanel.IsKeyboardFocusWithin;
-        ControlsPanel.IsKeyboardFocusWithinChanged += (_, e) => _controlsActive = (bool)e.NewValue || ControlsPanel.IsMouseOver;
         IsVisibleChanged += (_, _) => UpdateRunning();
         _saveTimer.Tick += (_, _) => SaveNow();
-        SelectEffect(_selected, apply: false);
+        SelectEffect(_selected);
         _effectsReady = true;
     }
 
@@ -210,6 +206,8 @@ public partial class LightingPage
         _stagePreview?.Dispose();
         _stagePreview = null;
         _slots.Clear();
+        _stageIndex.Clear();
+        Stage.Highlight = -1;
         _stageTheme = null;
         var items = new List<StageItem>();
         var found = Module.Devices.GroupBy(d => d.Entry.Id, StringComparer.Ordinal).Select(g => g.First()).ToList();
@@ -225,8 +223,9 @@ public partial class LightingPage
             var name = $"{d.Entry.Vendor} {d.Entry.Product}";
             int twin = preview.Add(name, d.Entry.Kind, zones, geo);
             var note = device is null ? StateNote(Module.StateOf(d, out _)) : null;
+            _stageIndex[d.Entry.Id] = items.Count;
             items.Add(new StageItem(name, d.Entry.Kind, device is not null, geo, geo.Zones.Count > 0 && geo.Zones[0].Shape == LayoutShape.Keys ? keys : null,
-                preview.Points(twin), preview.PlacementOf(twin), note));
+                preview.Points(twin), preview.PlacementOf(twin), note, [.. zones.Select(z => z.Name)]));
             _slots.Add(new StageSlot(twin, device, device is not null));
             shown.Add(d.Entry.Id);
             if (device is not null) lit++;
@@ -260,41 +259,82 @@ public partial class LightingPage
         _anyLit = lit > 0;
         Stage.Items = items;
         AutomationProperties.SetHelpText(Stage, string.Join(", ", items.Select(i => i.Lit ? i.Name : $"{i.Name} ({i.Note ?? "example"})")));
-        StageNote.Text = found.Count == 0 ? "No lighting devices found, so the stage shows an example keyboard and fan with your theme."
-            : lit == 0 ? "None of your devices is lit by OBSO yet: switch one on under Devices. Until then the stage shows how your theme would look."
-            : lit == items.Count ? $"{lit} {(lit == 1 ? "device" : "devices")} lit, shown exactly as they're being lit."
-            : $"{lit} of {items.Count} devices lit. Dim outlines aren't lit by OBSO: see Devices.";
+        StageNote.Text = found.Count == 0 ? "No lighting devices found, so this shows an example keyboard and fan with your theme."
+            : lit == 0 ? "None of your devices is lit by OBSO yet: switch one on under Devices. Until then you see how your theme would look."
+            : lit == items.Count ? $"{lit} {(lit == 1 ? "device" : "devices")} connected and controlled by OBSO."
+            : $"{lit} of {items.Count} devices controlled by OBSO. See Devices for the others.";
         _mode = StageMode.None;
         BuildTargets();
     }
 
-    /// <summary>
-    /// What the stage previews instead of the live picture: the card under the pointer (unless it is
-    /// the effect on the devices), or the selected effect while its controls are in use, until applied.
-    /// </summary>
-    EffectInfo? PreviewTarget()
+    /// <summary>The theme to draw for what was picked: the theme itself, or what applying the selected effect would give. Cached until a knob moves.</summary>
+    LightingTheme? PickedTheme
     {
-        // The effect just applied is on the devices already: show them live, not a preview of it
-        bool applied = _appliedEffect is not null && _appliedEffect == _selected.Id;
-        if (_hovered is { } h) return applied && h.Info.Id == _appliedEffect ? null : h.Info;
-        return _controlsActive && !applied ? _selected : null;
+        get
+        {
+            if (_pick is null) return null;
+            if (_pick is LightingTheme t) return t;
+            if (_pickedVersion == _knobVersion && ReferenceEquals(_pickedFor, _pick)) return _picked;
+            _pickedVersion = _knobVersion;
+            _pickedFor = _pick;
+            try
+            {
+                var mask = SelectedMask();
+                _picked = ThemeComposer.Apply(Module.EffectiveTheme, ChoiceFor(_selected.Id), mask is null ? null : [mask], ThemeComposer.LiveId, label: LabelOf);
+            }
+            catch (ThemeException) { _picked = ThemeFor(_selected); }
+            return _picked;
+        }
+    }
+    LightingTheme? _picked;
+    object? _pickedFor;
+    int _pickedVersion = -1;
+
+    /// <summary>Shows a theme or the selected effect on the picture only, until it is applied or cancelled; null = back to the real thing.</summary>
+    void Preview(object? pick)
+    {
+        if (ReferenceEquals(_pick, pick)) return;
+        bool galleryPick = _pick is LightingTheme && pick is EffectInfo; // its card is still marked under Themes
+        _pick = pick;
+        _pickedFor = null;
+        UpdateApplyButton();
+        if (galleryPick) BuildGallery();
+        else UpdateActive();
+    }
+
+    void ApplyPreview_Click(object sender, RoutedEventArgs e)
+    {
+        switch (_pick)
+        {
+            case EffectInfo: Apply(); break;
+            case LightingTheme t:
+                _pick = null;
+                Module.SetActive(t.Id);
+                _lastSeenTheme = Module.EffectiveTheme;
+                SeedFromTheme(_lastSeenTheme);
+                BuildGallery();
+                break;
+        }
+    }
+
+    void CancelPreview_Click(object sender, RoutedEventArgs e)
+    {
+        bool effect = _pick is EffectInfo;
+        Preview(null);
+        if (effect) SeedFromTheme(Module.EffectiveTheme); // the controls go back to what the devices show
+        else BuildGallery();
     }
 
     void StageTick(double now)
     {
         Module.MirrorFrames(true);
         if (_stagePreview is not { } preview) return;
-        var previewing = PreviewTarget();
         StageMode mode;
-        if (previewing is not null)
+        if (PickedTheme is { } picked)
         {
-            if (!ReferenceEquals(_stageTheme, previewing) || _stageVersion != _knobVersion)
-            {
-                preview.SetTheme(ThemeFor(previewing));
-                _stageTheme = previewing;
-                _stageVersion = _knobVersion;
-            }
-            preview.SetSensor(previewing.Inputs.HasFlag(EffectInputs.Sensor) ? 0.5 + 0.5 * Math.Sin(now * 0.9) : null);
+            if (!ReferenceEquals(_stageTheme, picked)) { preview.SetTheme(picked); _stageTheme = picked; }
+            // Without a reading, sweep through the range so a sensor theme shows what it does
+            preview.SetSensor(picked.Sensor is null ? null : Module.SensorFor(picked) ?? 0.5 + 0.5 * Math.Sin(now * 0.9));
             preview.Brightness = 1;
             preview.Render(now);
             CopyPreview(preview, onlyLit: _anyLit);
@@ -311,7 +351,7 @@ public partial class LightingPage
                     if (slot.Device is null || !Module.CopyFrame(slot.Device, z, span)) span.Clear();
                 }
             }
-            mode = StageMode.Live;
+            mode = Module.IsDark ? StageMode.Dark : StageMode.Live;
         }
         else
         {
@@ -324,7 +364,7 @@ public partial class LightingPage
             mode = StageMode.Simulated;
         }
         Stage.Present();
-        ShowPill(mode, previewing);
+        ShowPill(mode);
     }
 
     void CopyPreview(StagePreview preview, bool onlyLit)
@@ -341,22 +381,21 @@ public partial class LightingPage
         }
     }
 
-    void ShowPill(StageMode mode, EffectInfo? previewing)
+    void ShowPill(StageMode mode)
     {
-        if (_mode == mode && ReferenceEquals(_pillEffect, previewing)) return;
+        if (_mode == mode) return;
         _mode = mode;
-        _pillEffect = previewing;
         var (text, bg, fg, tip) = mode switch
         {
-            StageMode.Preview => ($"PREVIEW · {previewing!.Name.ToUpperInvariant()}", "InfoBg", "InfoText", "Only shown here. Your devices keep their lighting until you click the effect or Apply."),
+            StageMode.Preview => ("PREVIEW", "InfoBg", "InfoText", "Only shown here. Your devices keep their lighting until you click Apply."),
             StageMode.Live => ("LIVE", "OkBg", "OkText", "Exactly the colours being sent to your devices."),
+            StageMode.Dark => ("LIGHTS OFF", "NeutralBg", "NeutralText", Module.LightsOn ? "Off for now because of your settings under Games and schedule." : "Turn them back on with the switch above."),
             _ => ("SIMULATED", "NeutralBg", "NeutralText", "No device is lit by OBSO yet, so this shows how the theme would look."),
         };
         StagePillText.Text = text;
         StagePill.Background = (Brush)FindResource(bg);
         StagePillText.Foreground = StagePillDot.Fill = (Brush)FindResource(fg);
         StagePill.ToolTip = tip;
-        StageCaption.Text = mode == StageMode.Preview ? "PREVIEWING" : "ON YOUR DEVICES";
         AutomationProperties.SetName(StagePill, text);
     }
 
@@ -410,9 +449,9 @@ public partial class LightingPage
             ToolTip = info.Effect.Description,
         };
         AutomationProperties.SetName(card, $"{info.Name} effect, {info.Category}");
-        AutomationProperties.SetHelpText(card, $"{info.Effect.Description} Click to light your devices with it.");
+        AutomationProperties.SetHelpText(card, $"{info.Effect.Description} Click to preview it on the picture, then apply it.");
         var view = new CardView(info, card, thumb, star);
-        card.Click += (_, e) => { if (ReferenceEquals(e.OriginalSource, card)) SelectEffect(info, apply: true); };
+        card.Click += (_, e) => { if (ReferenceEquals(e.OriginalSource, card)) PickEffect(info); };
         card.MouseEnter += (_, _) => Hover(view, true);
         card.MouseLeave += (_, _) => Hover(view, card.IsKeyboardFocusWithin);
         card.IsKeyboardFocusWithinChanged += (_, e) => Hover(view, (bool)e.NewValue || card.IsMouseOver);
@@ -571,20 +610,27 @@ public partial class LightingPage
         ApplyFilter();
     }
 
-    /// <summary>Below about 880 DIPs the controls move under the gallery.</summary>
+    /// <summary>Below about 700 DIPs the controls move under the gallery.</summary>
     void EffectsLayout_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        bool narrow = e.NewSize.Width < 880;
+        bool narrow = e.NewSize.Width < 700;
         Grid.SetRow(ControlsPanel, narrow ? 1 : 0);
         Grid.SetColumn(ControlsPanel, narrow ? 0 : 2);
         ControlsPanel.Margin = narrow ? new Thickness(0, 6, 0, 0) : new Thickness(0);
-        ControlsColumn.Width = new GridLength(narrow ? 0 : 330);
+        ControlsColumn.Width = new GridLength(narrow ? 0 : 300);
         ControlsGap.Width = new GridLength(narrow ? 0 : 16);
     }
 
     // ── Controls ──
 
-    void SelectEffect(EffectInfo info, bool apply)
+    /// <summary>An effect card was clicked: select it and show it on the picture (unless the devices show it already).</summary>
+    void PickEffect(EffectInfo info)
+    {
+        SelectEffect(info);
+        Preview(_appliedEffect == info.Id ? null : info);
+    }
+
+    void SelectEffect(EffectInfo info)
     {
         if (_selected.Id != info.Id) _appliedEffect = null;
         _selected = info;
@@ -604,7 +650,6 @@ public partial class LightingPage
         SensorRow.Visibility = info.Inputs.HasFlag(EffectInputs.Sensor) ? Visibility.Visible : Visibility.Collapsed;
         UpdateKnobTexts();
         UpdateApplyButton();
-        if (apply) Apply();
     }
 
     void UpdateKnobTexts()
@@ -635,6 +680,7 @@ public partial class LightingPage
         _thumbsDirtyAt = _clock.Elapsed.TotalSeconds;
         if (_hovered is { } h) _thumbTheme = ThemeFor(h.Info);
         if (_appliedEffect == _selected.Id) Apply();
+        else Preview(_selected);
     }
 
     /// <summary>Starts the controls from what a theme shows (its top layer when it has layers).</summary>
@@ -656,7 +702,7 @@ public partial class LightingPage
         }
         finally { _loadingKnobs = false; }
         var info = EffectGallery.Find(look.Effect.Id) ?? EffectGallery.All[0];
-        SelectEffect(info, apply: false);
+        SelectEffect(info);
         // A plain theme: moving a knob edits it live (it becomes "My lighting")
         _appliedEffect = t.ResolvedLayers.Count == 0 && t.Parts is null ? info.Id : null;
         UpdateApplyButton();
@@ -670,6 +716,7 @@ public partial class LightingPage
         var t = Module.EffectiveTheme;
         if (ReferenceEquals(t, _lastSeenTheme)) return;
         _lastSeenTheme = t;
+        if (_pick is EffectInfo) _pick = null; // the controls it was made with are about to change
         UpdateActive();
         if (t is not null && t.Id != _ownThemeId) SeedFromTheme(t);
     }
@@ -721,6 +768,8 @@ public partial class LightingPage
     {
         if (!_effectsReady || _loadingKnobs) return;
         _appliedEffect = null; // a new target only takes effect on Apply
+        _knobVersion++;
+        Preview(_selected);
         UpdateApplyButton();
     }
 
@@ -729,6 +778,7 @@ public partial class LightingPage
         if (ApplyButton is null) return;
         var mask = SelectedMask();
         ApplyButton.Content = mask is null ? "Apply to all devices" : $"Apply to {TargetName()}";
+        ApplyPreviewButton.Content = _pick is EffectInfo && mask is not null ? ApplyButton.Content : "Apply";
         AutomationProperties.SetName(ApplyButton, $"Apply {_selected.Name} to {(mask is null ? "all devices" : TargetName())}");
     }
 
@@ -753,6 +803,7 @@ public partial class LightingPage
             _saveTimer.Stop();
             _saveTimer.Start();
             _appliedEffect = _selected.Id;
+            _pick = null;
             UpdateActive();
             EffectStatus.Foreground = (Brush)FindResource("Muted");
             EffectStatus.Text = mask is null ? $"{_selected.Name} is on all your devices. Changes apply as you make them."

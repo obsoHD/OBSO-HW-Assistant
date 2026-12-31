@@ -56,6 +56,49 @@ public partial class LightingPage : UserControl
         };
     }
 
+    // ── Page: sections, the lights switch and the picture ──
+
+    /// <summary>The picture takes about two fifths of the page, so the section below keeps room to browse.</summary>
+    void Page_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        StageFrame.Height = Math.Clamp(e.NewSize.Height * 0.4, 190, 440);
+
+    void Tab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (AutomationPanel is null) return; // still loading
+        ThemesPanel.Visibility = ThemesTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        EffectsPanel.Visibility = EffectsTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        DevicesPanel.Visibility = DevicesTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        AutomationPanel.Visibility = AutomationTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        ThemeStatus.Visibility = Visibility.Collapsed; // it was about the section just left
+    }
+
+    void Power_Click(object sender, RoutedEventArgs e) => Module.SetLightsOn(PowerButton.IsChecked == true);
+
+    void AddThemes_Click(object sender, RoutedEventArgs e) =>
+        AddThemesPanel.Visibility = AddThemes.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+    string? DeviceAt(Point p) => Stage.ItemAt(p) is >= 0 and var i ? _stageIndex.FirstOrDefault(x => x.Value == i).Key : null;
+
+    void Stage_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        var id = DeviceAt(e.GetPosition(Stage));
+        Stage.Highlight = id is null ? -1 : _stageIndex[id];
+        Stage.Cursor = id is null ? null : System.Windows.Input.Cursors.Hand;
+    }
+
+    void Stage_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e) => Stage.Highlight = -1;
+
+    /// <summary>Clicking a part opens its device under Devices.</summary>
+    void Stage_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (DeviceAt(e.GetPosition(Stage)) is not { } id || !_deviceCards.TryGetValue(id, out var card)) return;
+        DevicesTab.IsChecked = true;
+        foreach (var other in _deviceCards.Values) other.BorderBrush = (Brush)FindResource(other == card ? "Accent" : "Line");
+        Dispatcher.BeginInvoke(card.BringIntoView, DispatcherPriority.Loaded);
+    }
+
+    // ── Themes ──
+
     void BuildGallery()
     {
         Gallery.Children.Clear();
@@ -77,16 +120,23 @@ public partial class LightingPage : UserControl
                 DockPanel.SetDock(del, Dock.Right);
                 meta.Children.Add(del);
             }
-            meta.Children.Add(new TextBlock { Text = entry.BuiltIn ? $"{Effects.Find(t.Effect)?.Name} · built-in" : $"{Effects.Find(t.Effect)?.Name} · by {(t.Author.Length > 0 ? t.Author : "unknown")}", Style = (Style)FindResource("Hint"), TextTrimming = TextTrimming.CharacterEllipsis });
+            if (t.Id == activeId)
+            {
+                var on = Badge("ACTIVE", "OkBg", "OkText", "The theme your devices use now.");
+                on.Margin = new Thickness(8, 0, 0, 0);
+                DockPanel.SetDock(on, Dock.Right);
+                meta.Children.Add(on);
+            }
+            meta.Children.Add(new TextBlock { Text = entry.BuiltIn ? $"{Effects.Find(t.Effect)?.Name} · built-in" : $"{Effects.Find(t.Effect)?.Name} · by {(t.Author.Length > 0 ? t.Author : "unknown")}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis });
             var card = new RadioButton
             {
                 Style = (Style)FindResource("ThemeCard"), GroupName = "theme", Width = 214, Margin = new Thickness(0, 0, 10, 10),
-                IsChecked = t.Id == activeId, ToolTip = t.Description.Length > 0 ? t.Description : null,
+                IsChecked = t.Id == ((_pick as LightingTheme)?.Id ?? activeId), ToolTip = t.Description.Length > 0 ? t.Description : null,
                 Content = new StackPanel { Children = { strip, new TextBlock { Text = t.Name, Style = (Style)FindResource("ItemTitle") }, meta } },
             };
             System.Windows.Automation.AutomationProperties.SetName(card, t.Name);
-            System.Windows.Automation.AutomationProperties.SetHelpText(card, t.Description);
-            card.Checked += (_, _) => { _shownActive = t.Id; Module.SetActive(t.Id); UpdateActive(); SeedFromTheme(Module.EffectiveTheme); };
+            System.Windows.Automation.AutomationProperties.SetHelpText(card, $"{t.Description} {(t.Id == activeId ? "Active now." : "Click to preview it on the picture, then apply it.")}");
+            card.Checked += (_, _) => Preview(t.Id == Module.EffectiveTheme?.Id ? null : t);
             void Hover(bool on)
             {
                 if (on) _hoverStrip = (t, strip);
@@ -136,10 +186,15 @@ public partial class LightingPage : UserControl
     void UpdateActive()
     {
         _shownActive = Module.ActiveTheme?.Id;
-        var t = Module.EffectiveTheme;
-        ActiveName.Text = t?.Name ?? "No theme";
-        ActiveDescription.Text = t is null ? "Pick a theme below." : t.Description;
-        ActiveEffect.Text = t == null ? "" : t.ResolvedLayers.Count > 0
+        var t = PickedTheme ?? Module.EffectiveTheme;
+        bool preview = _pick is not null;
+        PreviewButtons.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
+        ActiveName.Text = _pick is EffectInfo e ? e.Name : t?.Name ?? "No theme";
+        ActiveDescription.Text = preview
+            ? Module.LightsOn ? "Only on this picture so far. Apply it to light your devices with it." : "Only on this picture so far. Your lights are off, so once applied it shows when you turn them on."
+            : t is null ? "Pick a theme below." : t.Description;
+        ActiveDescription.ToolTip = ActiveDescription.Text;
+        ActiveName.ToolTip = t == null ? null : t.ResolvedLayers.Count > 0
             ? $"{t.ResolvedLayers.Count} layers · brightness {t.Brightness:P0}"
             : $"{Effects.Find(t.Effect)?.Name} · speed {t.Speed:P0} · {(Effects.Find(t.Effect)?.IntensityMeaning ?? "intensity").ToLowerInvariant()} {t.Intensity:P0} · brightness {t.Brightness:P0}";
         var needsSensor = t?.Sensor != null;
@@ -152,6 +207,7 @@ public partial class LightingPage : UserControl
     void DeleteTheme(LightingTheme t)
     {
         if (MessageBox.Show(Window.GetWindow(this), $"Delete the theme \"{t.Name}\"?", "OBSO HW Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if ((_pick as LightingTheme)?.Id == t.Id) Preview(null);
         try { Module.Library.Delete(t.Id); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowStatus(Reason(ex), error: true); }
         BuildGallery();
@@ -308,7 +364,7 @@ public partial class LightingPage : UserControl
     {
         _loadingAuto = true;
         var s = _app.Settings.Lighting;
-        LightsOnToggle.IsChecked = !s.LightsOff;
+        PowerButton.IsChecked = !s.LightsOff;
         OffScreen.IsChecked = s.OffWhenScreenOff;
         OffLocked.IsChecked = s.OffWhenLocked;
         DimOn.IsChecked = s.DimEnabled;
@@ -352,28 +408,30 @@ public partial class LightingPage : UserControl
         var s = _app.Settings.Lighting;
         s.OffWhenScreenOff = OffScreen.IsChecked == true;
         s.OffWhenLocked = OffLocked.IsChecked == true;
-        if (sender == LightsOnToggle) Module.SetLightsOn(LightsOnToggle.IsChecked == true);
-        else Module.DarkSettingsChanged();
+        Module.DarkSettingsChanged();
     }
+
+    bool? _shownLightsOn;
 
     /// <summary>Every tick and settings change: the tray or a hotkey may have changed the theme or switched the lights.</summary>
     void OnAppChanged()
     {
-        if (LightsOnToggle.IsChecked != Module.LightsOn) LightsOnToggle.IsChecked = Module.LightsOn;
+        if (PowerButton.IsChecked != Module.LightsOn) PowerButton.IsChecked = Module.LightsOn;
+        if (_shownLightsOn != Module.LightsOn) { _shownLightsOn = Module.LightsOn; UpdateActive(); }
         if (_shownActive != Module.ActiveTheme?.Id) BuildGallery();
         if (_shownGame != _app.Game?.Exe || _shownGameTheme != Module.GameTheme?.Id) BuildGames();
         UpdateDimStatus();
         EffectsAppChanged();
     }
 
-    /// <summary>A small per-device brightness slider with its percentage, for a device row (docked right).</summary>
+    /// <summary>A small per-device brightness slider with its percentage, for a device card.</summary>
     StackPanel BrightnessSlider(FoundDevice d)
     {
         int now = Module.BrightnessOf(d);
         var text = new TextBlock { Text = $"{now} %", Style = (Style)FindResource("Hint"), Width = 38, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
         var slider = new Slider
         {
-            Minimum = 0, Maximum = 100, Value = now, Width = 110, VerticalAlignment = VerticalAlignment.Center,
+            Minimum = 0, Maximum = 100, Value = now, Width = 200, VerticalAlignment = VerticalAlignment.Center,
             SmallChange = 5, LargeChange = 10, TickFrequency = 5, IsSnapToTickEnabled = true,
             ToolTip = "Brightness of this device, on top of the theme's own",
         };
@@ -384,9 +442,11 @@ public partial class LightingPage : UserControl
             text.Text = $"{p} %";
             Module.SetBrightness(d, p);
         };
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center, Children = { slider, text } };
-        DockPanel.SetDock(panel, Dock.Right);
-        return panel;
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0),
+            Children = { new TextBlock { Text = "Brightness", Style = (Style)FindResource("Hint"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) }, slider, text },
+        };
     }
 
     void OnDevicesChanged() => Dispatcher.BeginInvoke(() => { BuildDevices(); BuildStage(); });
@@ -453,9 +513,30 @@ public partial class LightingPage : UserControl
         return panel;
     }
 
+    readonly Dictionary<string, Border> _deviceCards = new(StringComparer.Ordinal);
+
+    /// <summary>What a device is, in plain words, and an icon for it (Segoe Fluent Icons / MDL2 Assets).</summary>
+    static (string Name, string Glyph) KindOf(DeviceKind kind) => kind switch
+    {
+        DeviceKind.Keyboard => ("Keyboard", "\uE765"),
+        DeviceKind.Mouse => ("Mouse", "\uE962"),
+        DeviceKind.Headset => ("Headset", "\uE7F6"),
+        DeviceKind.Gpu => ("Graphics card", "\uE950"),
+        DeviceKind.Motherboard => ("Motherboard lights and headers", "\uE950"),
+        DeviceKind.Memory => ("Memory", "\uE964"),
+        DeviceKind.FanHub => ("Fans", "\uE9CA"),
+        DeviceKind.LedStrip => ("Light strip", "\uE781"),
+        _ => ("Other", "\uE772"),
+    };
+
     void BuildDevices()
     {
         DeviceList.Children.Clear();
+        _deviceCards.Clear();
+        int litCount = Module.Devices.Count(d => Module.StateOf(d, out _) == DeviceState.Lit);
+        bool attention = Module.ScanError is not null || Module.Devices.Any(d => Module.StateOf(d, out _) is DeviceState.Blocked or DeviceState.Failed);
+        DevicesTab.Content = Module.Devices.Count == 0 ? "Devices" : $"Devices  {litCount}/{Module.Devices.Count}{(attention ? "  ⚠" : "")}";
+        DevicesTab.ToolTip = Module.Devices.Count == 0 ? null : $"{litCount} of {Module.Devices.Count} lit by OBSO{(attention ? "; one needs attention" : "")}";
         if (Module.ScanError is { } err)
             DeviceList.Children.Add(EmptyState("Couldn't list devices", $"{err}. Click Rescan to try again."));
         else if (Module.Devices.Count == 0)
@@ -561,34 +642,54 @@ public partial class LightingPage : UserControl
                 Style = (Style)FindResource("StatusChip"), Background = (Brush)FindResource(bg), ToolTip = tip,
                 Child = new TextBlock { Style = (Style)FindResource("ChipText"), Text = label, Foreground = (Brush)FindResource(fg) },
             };
-            DockPanel.SetDock(chip, Dock.Right);
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            row.Children.Add(chip);
+            var kind = KindOf(d.Entry.Kind);
+            var fullName = $"{d.Entry.Vendor} {d.Entry.Product}";
+            chip.Margin = new Thickness(10, 0, 0, 0);
+            chip.VerticalAlignment = VerticalAlignment.Center;
+            var heading = new DockPanel { LastChildFill = false, Children = { new TextBlock { Text = fullName, Style = (Style)FindResource("ItemTitle"), VerticalAlignment = VerticalAlignment.Center }, chip } };
+            var text = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    heading,
+                    new TextBlock { Text = state == DeviceState.Lit ? kind.Name : $"{kind.Name} · {detail}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0), ToolTip = Where(d) },
+                },
+            };
+            var row = new DockPanel();
             if (Module.HasDriver(d))
             {
                 var device = d;
                 var toggle = new CheckBox
                 {
                     Style = (Style)FindResource("Toggle"), IsChecked = Module.IsEnabled(d), VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 12, 0), ToolTip = "On: OBSO HW Assistant lights this device. Off: it's left alone.",
+                    Margin = new Thickness(16, 0, 0, 0), ToolTip = "On: OBSO HW Assistant lights this device. Off: it's left alone.",
                 };
-                System.Windows.Automation.AutomationProperties.SetName(toggle, $"Light {d.Entry.Vendor} {d.Entry.Product} with OBSO HW Assistant");
+                System.Windows.Automation.AutomationProperties.SetName(toggle, $"Light {fullName} with OBSO HW Assistant");
                 toggle.Click += (_, _) => Module.SetEnabled(device, toggle.IsChecked == true);
                 DockPanel.SetDock(toggle, Dock.Right);
                 row.Children.Add(toggle);
-                if (Module.IsEnabled(d)) row.Children.Add(BrightnessSlider(d));
+                if (Module.IsEnabled(d)) text.Children.Add(BrightnessSlider(d));
             }
-            var text = new StackPanel
-            {
-                Children =
-                {
-                    new TextBlock { Text = $"{d.Entry.Vendor} {d.Entry.Product}", Style = (Style)FindResource("ItemTitle"), ToolTip = $"{d.Entry.Vendor} {d.Entry.Product}" },
-                    new TextBlock { Text = $"{d.Entry.Kind} · {Where(d)} · {detail}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap },
-                },
-            };
             if (KeyLayoutRow(d) is { } keys) text.Children.Add(keys);
+            var icon = new TextBlock
+            {
+                Text = kind.Glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 22, Width = 30,
+                Foreground = (Brush)FindResource(state == DeviceState.Lit ? "Text" : "Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 14, 0),
+            };
+            DockPanel.SetDock(icon, Dock.Left);
+            row.Children.Add(icon);
             row.Children.Add(text);
-            DeviceList.Children.Add(row);
+            var card = new Border
+            {
+                Background = (Brush)FindResource("Card"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1.5),
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 12, 16, 12), Margin = new Thickness(0, 0, 0, 8), Child = row,
+            };
+            var id = d.Entry.Id;
+            card.MouseEnter += (_, _) => Stage.Highlight = _stageIndex.GetValueOrDefault(id, -1);
+            card.MouseLeave += (_, _) => Stage.Highlight = -1;
+            _deviceCards[id] = card;
+            DeviceList.Children.Add(card);
         }
     }
 }
